@@ -81,7 +81,9 @@ Questo file è la **memoria di lavoro**: si aggiorna a ogni passo concluso, segn
 
 ## Fase 7 — Dal predicato alla feature ⚠️ richiede autorizzazione
 
-- [ ] **7.1 Lift del predicato** (`avgR(pred) − avgR(complemento)`, IC bootstrap) in `artifacts/`, nessun effetto sulla selezione.
+> Autorizzazione concessa dall'utente il 2026-11-28 per **7.2** e per la **Fase 8**; restano da fare un passo per volta, con flag spenta di default dove previsto.
+
+- [x] **7.1 Lift del predicato** (`avgR(pred) − avgR(complemento)`, IC bootstrap) in `artifacts/`, nessun effetto sulla selezione. *(fatto 2026-11-28)* `src/server/aiPredicateLift.ts` (puro) + `npm run -s ai:predicate-lift` → `artifacts/audit/predicate-lift-2026-11-28.json`. Per ognuno dei 14 predicati chiusi confronta i trade **decisivi** (chiusi, `WIN`/`LOSS`, `rMultiple` finito, `id` non vuoto — gli stessi criteri di `scanLearningPredicates`) che soddisfano il predicato con quelli che non lo soddisfano, e mette l'intervallo bootstrap della **differenza** (`bootstrapMeanDifferenceInterval`, seed fissa). Sotto 10 trade decisivi per lato il verdetto è `insufficient` e `liftR` resta `null`: le medie si vedono, il numero pubblicato no. **Misurato:** `shared_radar_state.json` non esiste in questo workspace, quindi 0 trade letti e 0 decisivi — nessun lift calcolabile; il report lo dichiara invece di produrre 14 righe a zero. **Limiti dichiarati:** la famiglia di 14 predicati non è corretta per confronti multipli (qui è diagnostica, non un gate); il lift è misurato su trade del diario, non sugli esiti forward dello shadow; nessun effetto su selezione, gate o punteggi (modulo non importato dal percorso di scoring).
 - [ ] **7.2 Peso additivo dietro `AI_PREDICATE_WEIGHT=1`** (default off), tetto ±4 punti su 100, solo regole attive con IC sopra zero; con flag spento output identico (snapshot test).
 
 ## Fase 8 — Sperimentale ⚠️ adozione solo con autorizzazione
@@ -138,6 +140,7 @@ Nessun numero di score cambia: sono i guardrail delle chiamate ai modelli. Una c
 | 2026-11-28 | 2.7 notizie: refresh forzato spostato dopo i guardrail gratuiti (trimestrale odierna, feed error) | vedi commit | 1 test nuovo sull'ordine dei veto; lint, build, `test:ai-shadow` |
 | 2026-11-28 | 2.4 pannello catalizzatore: bande, alto-vs-zero con IC, falsi veti, quota `text-legacy` (+ `vetoReason`/`vetoSource` nel log) | vedi commit | 1 test calibrazione + 1 test di render; lint, build, `test:ai-calibration`, `test:ai-shadow`, `test:ai-desk` |
 | 2026-11-28 | 2.4 misura sui dati reali: log AI assente (0 righe) su 57 esiti forward → tutti gli aggregati a `n=0`; nessuna riga in `text-legacy` per assenza del campo | `artifacts/audit/catalyst-panel-2026-11-28.json` | script in sola lettura, `lint` |
+| 2026-11-28 | 7.1 lift dei predicati: `avgR(pred) − avgR(complemento)` con IC bootstrap, report in `artifacts/audit/` | `artifacts/audit/predicate-lift-2026-11-28.json` | 4 test nuovi (`test:ai-predicate` in CI); diario assente → 0 trade, dichiarato |
 | 2026-11-28 | Fase 4 correzioni: rinnovo agganciato + mapping reale | `dc74673` | test su scansione vera, contatore preservato |
 | 2026-11-28 | Fase 4 (scadenza, revoca, prompt senza %) | `9ba80bc` | tsc, lint, ai-desk (23 nuove asserzioni), memoria scope/attribuzione |
 | 2026-11-28 | 3.1-3.2 memoria per-utente + autore + dataset | `258aaa4` | tsc, lint, ai_memory_scope (17), attribuzione, ai-desk, learningValidator, specialization, ai_shadow_log |

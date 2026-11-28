@@ -1,0 +1,152 @@
+{
+  "generatedAt": "2026-11-28T23:52:21.954Z",
+  "version": "ai-predicate-lift@1",
+  "source": "assente",
+  "journalPath": "shared_radar_state.json",
+  "tradesSeen": 0,
+  "decisiveTrades": 0,
+  "minPerSide": 10,
+  "rows": [
+    {
+      "predicateId": "MARKET_EU",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "MARKET_US",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "SESSION_EU",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "SESSION_US",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "DIRECTION_LONG",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "DIRECTION_SHORT",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "LEVERAGE_5",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "LEVERAGE_10",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "LEVERAGE_15",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "LEVERAGE_20",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "LEVERAGE_25",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "ENTRY_SNAPSHOT_0915",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "ENTRY_UNFROZEN_LATE",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    },
+    {
+      "predicateId": "ENTRY_MANUAL_FREEZE",
+      "nPredicate": 0,
+      "nComplement": 0,
+      "avgRPredicate": null,
+      "avgRComplement": null,
+      "liftR": null,
+      "ci": null,
+      "verdict": "insufficient"
+    }
+  ],
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Sotto il minimo per lato il lift è null e il verdetto è insufficient; il complemento sono i trade decisivi che non soddisfano il predicato."
+}
