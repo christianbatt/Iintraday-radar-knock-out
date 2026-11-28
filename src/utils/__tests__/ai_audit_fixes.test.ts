@@ -82,6 +82,82 @@ describe('AI Audit Fixes Regression Suite', () => {
     assert.strictEqual(cal.catalystLift.verdict, 'insufficient');
   });
 
+  it('F1b (2.4): bande, alto-vs-zero con IC, falsi veti e quota text-legacy', () => {
+    const rows = [
+      { id: 'b1', bonus: 15, decision: 'AZIONE', vetoSource: null, r: 1.6, ticker: 'AAA.MI' },
+      { id: 'b2', bonus: 8, decision: 'AZIONE', vetoSource: null, r: 0.6, ticker: 'BBB.MI' },
+      { id: 'b3', bonus: 0, decision: 'SCARTO', vetoSource: null, r: 0.5, ticker: 'CCC.MI' },
+      { id: 'b4', bonus: 0, decision: 'SCARTO', vetoSource: 'deterministic', r: -1.0, ticker: 'DDD.MI' },
+      { id: 'b5', bonus: 5, decision: 'SCARTO', vetoSource: 'llm', r: -0.4, ticker: 'EEE.MI' },
+      { id: 'b6', bonus: 0, decision: 'AZIONE', vetoSource: null, r: -0.2, ticker: 'FFF.MI' },
+    ];
+    const entries = rows.map((row, index) => ({
+      id: row.id,
+      timestamp: new Date(T0 + index * 60_000).toISOString(),
+      ticker: row.ticker,
+      market: 'EU',
+      direction: 'LONG',
+      source: 'catalyst',
+      aiOutcome: `catalizzatore ${row.id}`,
+      aiCategory: `newsBonus=${row.bonus};dirMatch=aligned;regime=aligned`,
+      candidateKey: `run1:${row.ticker}`,
+      decision: row.decision,
+      vetoSource: row.vetoSource,
+      evaluated: true,
+      discarded: false,
+    }));
+    const forward = rows.map((row, index) => ({
+      key: `s-${row.id}`,
+      ticker: row.ticker,
+      decidedAtMs: T0 + index * 60_000 + 10_000,
+      r: row.r,
+      status: 'TARGET' as const,
+    }));
+    const build = () =>
+      buildAiCalibration({
+        entries,
+        forward,
+        nowMs: T0 + 3600_000,
+        generatedAt: new Date(T0 + 3600_000).toISOString(),
+        minSample: 30,
+      });
+    const cal = build();
+    assert.strictEqual(cal.catalystLift.matchedCatalysts, 6);
+
+    // Bande dichiarate: zero 3 righe, 1-7 una, 8-15 due.
+    const bandOf = (band: string) => cal.catalystLift.bands.find((b) => b.band === band);
+    assert.strictEqual(bandOf('0')?.n, 3);
+    assert.strictEqual(bandOf('1-7')?.n, 1);
+    assert.strictEqual(bandOf('8-15')?.n, 2);
+    assert.ok((bandOf('8-15')?.meanRNet ?? 0) > (bandOf('0')?.meanRNet ?? 0));
+
+    // Edge alto-vs-zero con IC bootstrap, deterministico su due costruzioni.
+    const edge = cal.catalystLift.highVsZero;
+    assert.ok(edge, 'con due righe per lato l\'edge e\' calcolabile');
+    assert.strictEqual(edge?.nHigh, 2);
+    assert.strictEqual(edge?.nZero, 3);
+    assert.ok((edge?.edgeRNet ?? 0) > 0);
+    assert.ok((edge?.lower ?? 0) <= (edge?.edgeRNet ?? 0));
+    assert.ok((edge?.upper ?? 0) >= (edge?.edgeRNet ?? 0));
+    assert.strictEqual(edge?.confidence, 0.95);
+    assert.deepStrictEqual(build().catalystLift.highVsZero, edge);
+
+    // Falsi veti: delle 3 righe scartate una ha chiuso in positivo.
+    assert.strictEqual(cal.catalystLift.falseVetoes.vetoed, 3);
+    assert.strictEqual(cal.catalystLift.falseVetoes.n, 1);
+    assert.strictEqual(cal.catalystLift.falseVetoes.sharePct, 33.3);
+    assert.ok((cal.catalystLift.falseVetoes.meanRNet ?? 0) > 0);
+
+    // Fonte del veto: una deterministica, una llm, una solo prosa.
+    assert.deepStrictEqual(cal.catalystLift.vetoSourceMix, {
+      vetoed: 3,
+      deterministic: 1,
+      llm: 1,
+      textLegacy: 1,
+      textLegacyPct: 33.3,
+    });
+  });
+
   it('F2: aiScanEvaluation anchors timestamps to evaluatedAtMs and supports source=scan', () => {
     resetLastScanCandidates();
     setLastScanCandidates(

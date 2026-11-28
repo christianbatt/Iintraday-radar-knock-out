@@ -5318,6 +5318,16 @@ confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel conte
         promptVersion: AI_CATALYST_PROMPT_VERSION,
         model: usedCatalystModel,
         memoryRuleIds,
+        // ADDITIVO (2.4): senza il motivo e la sua fonte nel log, la quota di
+        // veti che dipendono ancora dalla sola prosa non e' misurabile.
+        vetoReason:
+          typeof parsed.vetoReason === 'string' && parsed.vetoReason.length > 0
+            ? parsed.vetoReason
+            : null,
+        vetoSource:
+          parsed.vetoSource === 'deterministic' || parsed.vetoSource === 'llm'
+            ? parsed.vetoSource
+            : null,
       },
       path.join(process.cwd(), AI_SHADOW_LOG_RELATIVE_PATH)
     );

@@ -159,7 +159,50 @@ export interface ShadowAiCalibrationView {
     bonusLiftRNet?: number | null;
     alignmentLiftRNet?: number | null;
     verdict?: 'insufficient' | 'evidence';
+    /** ADDITIVO (2.4): R netto per banda dichiarata del bonus. */
+    bands?: {
+      band?: string;
+      n?: number;
+      meanRNet?: number | null;
+    }[];
+    /** ADDITIVO (2.4): edge alto (8-15) meno zero, con IC bootstrap. */
+    highVsZero?: {
+      nHigh?: number;
+      nZero?: number;
+      edgeRNet?: number;
+      lower?: number;
+      upper?: number;
+      confidence?: number;
+    } | null;
+    /** ADDITIVO (2.4): veti su righe che poi sono andate in positivo. */
+    falseVetoes?: {
+      vetoed?: number;
+      n?: number;
+      sharePct?: number | null;
+      meanRNet?: number | null;
+    } | null;
+    /** ADDITIVO (2.4): quota di veti decisi dalla sola prosa (`text-legacy`). */
+    vetoSourceMix?: {
+      vetoed?: number;
+      deterministic?: number;
+      llm?: number;
+      textLegacy?: number;
+      textLegacyPct?: number | null;
+    } | null;
   } | null;
+}
+
+/** Riga "alto vs zero" del catalizzatore: ΔR netto con il suo intervallo. */
+export function formatCatalystHighVsZero(
+  edge: NonNullable<NonNullable<ShadowAiCalibrationView['catalystLift']>['highVsZero']>
+): string {
+  const delta = typeof edge.edgeRNet === 'number' ? edge.edgeRNet : null;
+  const width = typeof edge.confidence === 'number' ? Math.round(edge.confidence * 100) : 95;
+  const ci =
+    typeof edge.lower === 'number' && typeof edge.upper === 'number'
+      ? `IC${width}% [${edge.lower}, ${edge.upper}]`
+      : 'IC non calcolabile';
+  return `alto (8-15) vs zero: ΔR netto ${delta === null ? '—' : delta} · ${ci} · n=${edge.nHigh ?? 0} vs ${edge.nZero ?? 0}`;
 }
 
 /** Taglio diagnostico della calibrazione: prompt o modello, mai verdetto. */
@@ -408,6 +451,48 @@ export const ShadowAiCalibrationBlock: React.FC<{ calibration: ShadowAiCalibrati
         {calibration.catalystLift?.alignmentLiftRNet == null
           ? '—'
           : calibration.catalystLift.alignmentLiftRNet}
+      </p>
+    )}
+    {(calibration.catalystLift?.bands ?? []).some((band) => (band.n ?? 0) > 0) && (
+      <p className="text-[10px] text-slate-500" data-testid="shadow-ai-calibration-catalyst-bands">
+        bande bonus catalizzatore:{' '}
+        {(calibration.catalystLift?.bands ?? [])
+          .filter((band) => (band.n ?? 0) > 0)
+          .map(
+            (band) =>
+              `${band.band ?? '?'} n=${band.n ?? 0} R netto ${band.meanRNet ?? '—'}`
+          )
+          .join(' · ')}
+      </p>
+    )}
+    {calibration.catalystLift?.highVsZero && (
+      <p className="text-[10px] text-slate-500" data-testid="shadow-ai-calibration-catalyst-high-vs-zero">
+        catalizzatore {formatCatalystHighVsZero(calibration.catalystLift.highVsZero)}
+      </p>
+    )}
+    {(calibration.catalystLift?.falseVetoes?.vetoed ?? 0) > 0 && (
+      <p className="text-[10px] text-slate-500" data-testid="shadow-ai-calibration-catalyst-false-vetoes">
+        veti che avrebbero pagato: n={calibration.catalystLift?.falseVetoes?.n ?? 0} su{' '}
+        {calibration.catalystLift?.falseVetoes?.vetoed ?? 0} (
+        {calibration.catalystLift?.falseVetoes?.sharePct == null
+          ? '—'
+          : calibration.catalystLift.falseVetoes.sharePct}
+        %) · R netto medio{' '}
+        {calibration.catalystLift?.falseVetoes?.meanRNet == null
+          ? '—'
+          : calibration.catalystLift.falseVetoes.meanRNet}
+      </p>
+    )}
+    {(calibration.catalystLift?.vetoSourceMix?.vetoed ?? 0) > 0 && (
+      <p className="text-[10px] text-slate-500" data-testid="shadow-ai-calibration-catalyst-veto-source">
+        fonte del veto (n={calibration.catalystLift?.vetoSourceMix?.vetoed ?? 0}): deterministico{' '}
+        {calibration.catalystLift?.vetoSourceMix?.deterministic ?? 0} · llm{' '}
+        {calibration.catalystLift?.vetoSourceMix?.llm ?? 0} · solo prosa (text-legacy){' '}
+        {calibration.catalystLift?.vetoSourceMix?.textLegacy ?? 0} (
+        {calibration.catalystLift?.vetoSourceMix?.textLegacyPct == null
+          ? '—'
+          : calibration.catalystLift.vetoSourceMix.textLegacyPct}
+        %)
       </p>
     )}
     {(calibration.strata ?? []).some((stratum) => stratum.contradicts === true) && (

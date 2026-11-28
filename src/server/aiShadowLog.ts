@@ -103,6 +103,14 @@ export interface AiShadowLogEntry {
    * campo l'effetto di una regola e' indistinguibile dall'effetto del prompt.
    */
   memoryRuleIds?: string[] | null;
+  /**
+   * ADDITIVO (2.4): motivo strutturato del veto (`NO_NEWS`, `COUNTER_REGIME`) e
+   * chi lo ha deciso. Senza questi campi la quota di veti che dipendono ancora
+   * dalla sola prosa (`text-legacy`) non e' misurabile: resta nel corpo della
+   * risposta HTTP e si perde.
+   */
+  vetoReason?: string | null;
+  vetoSource?: 'deterministic' | 'llm' | null;
 }
 
 /** Tetto degli id conservati per riga (piu' di cosi' non ne vengono iniettati). */
@@ -235,6 +243,12 @@ function normalizeEntries(input: unknown): AiShadowLogEntry[] {
         model:
           typeof r.model === 'string' && r.model.trim().length > 0 ? r.model.trim() : null,
         memoryRuleIds: normalizeMemoryRuleIds(r.memoryRuleIds),
+        vetoReason:
+          typeof r.vetoReason === 'string' && r.vetoReason.trim().length > 0
+            ? r.vetoReason.trim()
+            : null,
+        vetoSource:
+          r.vetoSource === 'deterministic' || r.vetoSource === 'llm' ? r.vetoSource : null,
       });
       continue;
     }

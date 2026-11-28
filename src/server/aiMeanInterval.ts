@@ -9,6 +9,12 @@
 export const AI_MEAN_INTERVAL_ITERATIONS = 2000;
 export const AI_MEAN_INTERVAL_SEED = 0x5eed1a7e;
 export const AI_MEAN_INTERVAL_CONFIDENCE = 0.95;
+/**
+ * Scostamento della seed usato per la DIFFERENZA fra due medie: se condividesse
+ * la seed dell'intervallo di una singola media, i due numeri nel pannello
+ * sembrerebbero indipendenti senza esserlo.
+ */
+export const AI_MEAN_DIFFERENCE_SEED_OFFSET = 3;
 
 /** PRNG deterministico (mulberry32): stessa seed, stesso risultato. */
 function mulberry32(seed: number): () => number {
@@ -50,6 +56,76 @@ function round4(value: number): number {
  * Nota onesta: descrive l'incertezza campionaria del segno, non una probabilità
  * di profitto.
  */
+export interface MeanDifferenceInterval {
+  difference: number;
+  lower: number;
+  upper: number;
+  meanA: number;
+  meanB: number;
+  nA: number;
+  nB: number;
+  method: 'bootstrap-percentile';
+  iterations: number;
+  seed: number;
+  confidence: number;
+}
+
+/**
+ * Intervallo percentile della DIFFERENZA fra le medie di due gruppi (2.4):
+ * l'edge "bonus alto meno bonus zero" senza il quale un +0,3 R non si distingue
+ * da rumore. Ogni replica ricampiona i due gruppi e sottrae le medie, quindi
+ * l'intervallo e' quello della differenza, non due intervalli accostati.
+ *
+ * `null` se uno dei gruppi ha meno di due valori: con un solo numero per lato
+ * l'intervallo sarebbe una certezza finta.
+ */
+export function bootstrapMeanDifferenceInterval(
+  a: readonly number[],
+  b: readonly number[],
+  options: { iterations?: number; seed?: number; confidence?: number } = {}
+): MeanDifferenceInterval | null {
+  const cleanA = a.filter((value) => Number.isFinite(value));
+  const cleanB = b.filter((value) => Number.isFinite(value));
+  if (cleanA.length < 2 || cleanB.length < 2) return null;
+  const iterations = Math.max(100, Math.floor(options.iterations ?? AI_MEAN_INTERVAL_ITERATIONS));
+  const seed = Number.isFinite(options.seed)
+    ? Number(options.seed)
+    : AI_MEAN_INTERVAL_SEED + AI_MEAN_DIFFERENCE_SEED_OFFSET;
+  const confidence =
+    Number.isFinite(options.confidence) && Number(options.confidence) > 0 && Number(options.confidence) < 1
+      ? Number(options.confidence)
+      : AI_MEAN_INTERVAL_CONFIDENCE;
+
+  const random = mulberry32(seed);
+  const differences: number[] = new Array(iterations);
+  const nA = cleanA.length;
+  const nB = cleanB.length;
+  for (let i = 0; i < iterations; i += 1) {
+    let sumA = 0;
+    for (let j = 0; j < nA; j += 1) sumA += cleanA[Math.floor(random() * nA)];
+    let sumB = 0;
+    for (let j = 0; j < nB; j += 1) sumB += cleanB[Math.floor(random() * nB)];
+    differences[i] = sumA / nA - sumB / nB;
+  }
+  differences.sort((x, y) => x - y);
+  const alpha = (1 - confidence) / 2;
+  const meanA = cleanA.reduce((sum, value) => sum + value, 0) / nA;
+  const meanB = cleanB.reduce((sum, value) => sum + value, 0) / nB;
+  return {
+    difference: round4(meanA - meanB),
+    lower: round4(percentile(differences, alpha)),
+    upper: round4(percentile(differences, 1 - alpha)),
+    meanA: round4(meanA),
+    meanB: round4(meanB),
+    nA,
+    nB,
+    method: 'bootstrap-percentile',
+    iterations,
+    seed,
+    confidence,
+  };
+}
+
 export function bootstrapMeanInterval(
   values: readonly number[],
   options: { iterations?: number; seed?: number; confidence?: number } = {}

@@ -26,6 +26,45 @@ describe('ShadowAISection — flag di config', () => {
   });
 });
 
+describe('ShadowAISection — catalizzatore (2.4)', () => {
+  it('mostra bande, alto-vs-zero, falsi veti e quota text-legacy con n visibile', () => {
+    const out = renderToStaticMarkup(
+      React.createElement(ShadowAISection, {
+        flag: 'on',
+        entries: [],
+        calibration: {
+          available: true,
+          catalystLift: {
+            matchedCatalysts: 6,
+            verdict: 'insufficient',
+            bands: [
+              { band: '0', n: 3, meanRNet: -0.4 },
+              { band: '8-15', n: 2, meanRNet: 1.1 },
+            ],
+            highVsZero: { nHigh: 2, nZero: 3, edgeRNet: 1.5, lower: 0.2, upper: 2.8, confidence: 0.95 },
+            falseVetoes: { vetoed: 3, n: 1, sharePct: 33.3, meanRNet: 0.14 },
+            vetoSourceMix: {
+              vetoed: 3,
+              deterministic: 1,
+              llm: 1,
+              textLegacy: 1,
+              textLegacyPct: 33.3,
+            },
+          },
+        },
+      })
+    );
+    assert.ok(out.includes('shadow-ai-calibration-catalyst-bands'));
+    assert.ok(out.includes('0 n=3'));
+    assert.ok(out.includes('alto (8-15) vs zero'));
+    assert.ok(out.includes('IC95% [0.2, 2.8]'));
+    assert.ok(out.includes('n=2 vs 3'));
+    assert.ok(out.includes('veti che avrebbero pagato'));
+    assert.ok(out.includes('33.3'));
+    assert.ok(out.includes('solo prosa (text-legacy)'));
+  });
+});
+
 describe('ShadowAISection — nuovi casi', () => {
   it('flag off: non renderizza e non fa fetch', () => {
     let called = false;

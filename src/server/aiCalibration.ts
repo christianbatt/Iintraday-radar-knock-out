@@ -43,7 +43,7 @@ import {
   validateAiDeskSample,
   type AiDeskValidation,
 } from './aiDeskValidator';
-import { bootstrapMeanInterval } from './aiMeanInterval';
+import { bootstrapMeanDifferenceInterval, bootstrapMeanInterval } from './aiMeanInterval';
 import {
   AI_TRADE_COST_DECLARED_R,
   AI_TRADE_COST_FEE_R,
@@ -209,6 +209,9 @@ export interface AiCalibrationEntry {
   model?: string | null;
   /** ADDITIVO: categoria strutturata (es. `newsBonus=10;dirMatch=aligned;regime=aligned` per source='catalyst'). */
   aiCategory?: string | null;
+  /** ADDITIVO (2.4): motivo strutturato del veto e chi lo ha deciso. */
+  vetoReason?: string | null;
+  vetoSource?: string | null;
 }
 
 export interface AiCalibrationForwardPoint {
@@ -481,6 +484,32 @@ export interface AiCalibrationCatalystBucket {
   winRateNetPct: number | null;
 }
 
+/** Bande dichiarate del bonus (2.4): zero, basso, alto. */
+export type AiCatalystBonusBand = '0' | '1-7' | '8-15';
+
+export const AI_CATALYST_BONUS_BANDS: readonly AiCatalystBonusBand[] = ['0', '1-7', '8-15'];
+
+/** Banda del bonus, dagli interi che l'handler scrive (`newsBonus=N`). */
+export function catalystBonusBand(bonus: number): AiCatalystBonusBand {
+  if (!Number.isFinite(bonus) || bonus <= 0) return '0';
+  return bonus >= 8 ? '8-15' : '1-7';
+}
+
+export interface AiCalibrationCatalystBand extends AiCalibrationCatalystBucket {
+  band: AiCatalystBonusBand;
+}
+
+/** Edge "bonus alto meno zero" con il suo intervallo bootstrap (2.4). */
+export interface AiCalibrationCatalystEdge {
+  nHigh: number;
+  nZero: number;
+  edgeRNet: number;
+  lower: number;
+  upper: number;
+  iterations: number;
+  confidence: number;
+}
+
 export interface AiCalibrationCatalystLift {
   matchedCatalysts: number;
   withBonus: AiCalibrationCatalystBucket;
@@ -492,6 +521,25 @@ export interface AiCalibrationCatalystLift {
   alignmentLiftR: number | null;
   alignmentLiftRNet: number | null;
   verdict: 'insufficient' | 'evidence';
+  /** ADDITIVO (2.4): R netto per banda dichiarata del bonus. */
+  bands: AiCalibrationCatalystBand[];
+  /** ADDITIVO (2.4): edge alto (8-15) meno zero, con IC bootstrap; `null` se un lato ha n<2. */
+  highVsZero: AiCalibrationCatalystEdge | null;
+  /** ADDITIVO (2.4): veti su righe che poi sono andate in positivo (R netto > 0). */
+  falseVetoes: {
+    vetoed: number;
+    n: number;
+    sharePct: number | null;
+    meanRNet: number | null;
+  };
+  /** ADDITIVO (2.4): da dove arriva il veto; `textLegacy` = solo prosa, nessun campo. */
+  vetoSourceMix: {
+    vetoed: number;
+    deterministic: number;
+    llm: number;
+    textLegacy: number;
+    textLegacyPct: number | null;
+  };
 }
 
 export interface AiCalibrationResponse {
@@ -1149,7 +1197,15 @@ export function buildAiCalibration(input: {
   const matchedOrders = new Set<number>();
   const usedPointKeys = new Set<string>();
   const joined: AiCalibrationJoin[] = [];
-  const catalystMatchedRows: Array<{ r: number; rNet: number; newsBonus: number; dirMatch: string | null }> = [];
+  const catalystMatchedRows: Array<{
+    r: number;
+    rNet: number;
+    newsBonus: number;
+    dirMatch: string | null;
+    /** ADDITIVO (2.4): decisione e provenienza del veto, per falsi veti e quota legacy. */
+    decision: string;
+    vetoSource: string | null;
+  }> = [];
   let nearMissMatched = 0;
   let rejectedMatched = 0;
   for (const pair of pairs) {
@@ -1179,6 +1235,11 @@ export function buildAiCalibration(input: {
         rNet: rNetVal,
         newsBonus: bonusMatch ? Number(bonusMatch[1]) : 0,
         dirMatch: dirMatch ? dirMatch[1].toLowerCase() : null,
+        decision: classifyEntryDecision(entry),
+        vetoSource:
+          typeof entry.vetoSource === 'string' && entry.vetoSource.trim().length > 0
+            ? entry.vetoSource.trim()
+            : null,
       });
     }
     joined.push({
@@ -1232,6 +1293,66 @@ export function buildAiCalibration(input: {
   const catWithoutBonus = summarizeCatalystBucket(catalystMatchedRows.filter((row) => row.newsBonus <= 0));
   const catAligned = summarizeCatalystBucket(catalystMatchedRows.filter((row) => row.dirMatch === 'aligned'));
   const catOpposed = summarizeCatalystBucket(catalystMatchedRows.filter((row) => row.dirMatch === 'opposed'));
+  // 2.4: bande dichiarate del bonus, non un "con/senza" binario che nasconde
+  // quanto pesa un catalizzatore forte rispetto a uno debole.
+  const catBands: AiCalibrationCatalystBand[] = AI_CATALYST_BONUS_BANDS.map((band) => ({
+    band,
+    ...summarizeCatalystBucket(
+      catalystMatchedRows.filter((row) => catalystBonusBand(row.newsBonus) === band)
+    ),
+  }));
+  const highBandNetR = catalystMatchedRows
+    .filter((row) => catalystBonusBand(row.newsBonus) === '8-15')
+    .map((row) => row.rNet);
+  const zeroBandNetR = catalystMatchedRows
+    .filter((row) => catalystBonusBand(row.newsBonus) === '0')
+    .map((row) => row.rNet);
+  const highVsZeroInterval = bootstrapMeanDifferenceInterval(highBandNetR, zeroBandNetR);
+  const highVsZero: AiCalibrationCatalystEdge | null = highVsZeroInterval
+    ? {
+        nHigh: highVsZeroInterval.nA,
+        nZero: highVsZeroInterval.nB,
+        edgeRNet: highVsZeroInterval.difference,
+        lower: highVsZeroInterval.lower,
+        upper: highVsZeroInterval.upper,
+        iterations: highVsZeroInterval.iterations,
+        confidence: highVsZeroInterval.confidence,
+      }
+    : null;
+  // 2.4: un veto su una riga che poi ha chiuso in positivo e' un veto che ha
+  // tolto un trade vincente. Non e' una prova che il veto fosse sbagliato:
+  // e' il caso da guardare, contato con il suo denominatore.
+  const catalystVetoedRows = catalystMatchedRows.filter((row) => row.decision === 'SCARTO');
+  const catalystFalseVetoRows = catalystVetoedRows.filter((row) => row.rNet > 0);
+  const falseVetoes = {
+    vetoed: catalystVetoedRows.length,
+    n: catalystFalseVetoRows.length,
+    sharePct:
+      catalystVetoedRows.length > 0
+        ? round((catalystFalseVetoRows.length / catalystVetoedRows.length) * 100, 1)
+        : null,
+    meanRNet:
+      catalystFalseVetoRows.length > 0
+        ? round(mean(catalystFalseVetoRows.map((row) => row.rNet)), 4)
+        : null,
+  };
+  const catalystVetoSources = {
+    deterministic: catalystVetoedRows.filter((row) => row.vetoSource === 'deterministic').length,
+    llm: catalystVetoedRows.filter((row) => row.vetoSource === 'llm').length,
+  };
+  const catalystTextLegacyVetoes = catalystVetoedRows.filter(
+    (row) => row.vetoSource !== 'deterministic' && row.vetoSource !== 'llm'
+  ).length;
+  const vetoSourceMix = {
+    vetoed: catalystVetoedRows.length,
+    deterministic: catalystVetoSources.deterministic,
+    llm: catalystVetoSources.llm,
+    textLegacy: catalystTextLegacyVetoes,
+    textLegacyPct:
+      catalystVetoedRows.length > 0
+        ? round((catalystTextLegacyVetoes / catalystVetoedRows.length) * 100, 1)
+        : null,
+  };
   const catalystLift: AiCalibrationCatalystLift = {
     matchedCatalysts: catalystMatchedRows.length,
     withBonus: catWithBonus,
@@ -1256,6 +1377,10 @@ export function buildAiCalibration(input: {
         : null,
     verdict:
       catWithBonus.n >= minSample && catWithoutBonus.n >= minSample ? 'evidence' : 'insufficient',
+    bands: catBands,
+    highVsZero,
+    falseVetoes,
+    vetoSourceMix,
   };
 
   const buckets = bucketOf(joined);
