@@ -155,6 +155,7 @@ import {
   mergeNewsByRecency,
   NEWS_TODAY_AGE_HOURS,
   newsAgeHours,
+  newsEnrichmentCooldownMinutes,
   newsBonusPolicy,
   newsRecencyBand,
   normalizeFuturesPayload,
@@ -2083,6 +2084,10 @@ async function getFutures(bypassCache: boolean = false) {
   return futures;
 }
 
+// Giri di arricchimento a vuoto consecutivi per ticker: decide il
+// raffreddamento, cosi' un ticker senza notizie non costa tre HTTP ogni 120s.
+const newsEmptyEnrichmentAttempts = new Map<string, number>();
+
 // Fetch 100% REAL news from Google News RSS & Finnhub (Zero mock)
 async function fetchNewsForTicker(ticker: string, name: string): Promise<NewsItem[]> {
   const cacheKey = `news:${ticker}`;
@@ -2294,8 +2299,20 @@ async function fetchNewsForTicker(ticker: string, name: string): Promise<NewsIte
     }
   }
 
-  // Cache breve: le notizie devono essere fresche, non una fotografia di 10 minuti fa.
-  cache.set(cacheKey, newsList, 120);
+  // Cache breve quando c'e' una notizia di oggi: la freschezza vale piu' della
+  // banda di rete. Quando il pool resta senza nulla entro 24h, invece, la cache
+  // dura quanto il raffreddamento: e' la cache stessa a impedire che ogni 120s
+  // ripartano le tre chiamate HTTP per un ticker che non ha notizie. Il
+  // raffreddamento cresce (10 -> 20 -> 40 -> 60 minuti) sui giri a vuoto e si
+  // azzera appena arriva una notizia fresca.
+  if (hasNewsWithinHours(newsList, nowMs, NEWS_TODAY_AGE_HOURS)) {
+    newsEmptyEnrichmentAttempts.delete(cacheKey);
+    cache.set(cacheKey, newsList, 120);
+  } else {
+    const emptyAttempts = (newsEmptyEnrichmentAttempts.get(cacheKey) ?? 0) + 1;
+    newsEmptyEnrichmentAttempts.set(cacheKey, emptyAttempts);
+    cache.set(cacheKey, newsList, newsEnrichmentCooldownMinutes(emptyAttempts) * 60);
+  }
   return newsList;
 }
 

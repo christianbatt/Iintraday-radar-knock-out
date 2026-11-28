@@ -257,25 +257,35 @@ export function newsRecencyBand(ageHours: number): NewsRecencyBand {
  * azioni legali o regolatorie, sospensioni, aumento di capitale, dividendo
  * straordinario. Deliberatamente NON include "rassegna", "analisi", "previsione"
  * o commenti generici: sono notizie che non spostano il prezzo di oggi.
+ *
+ * Le parole ambigue pretendono la formula che indica l'evento, non la parola
+ * nuda: `fine` vale solo come sanzione ("fine of 2 mln"), `utili` solo come
+ * risultato ("utili in calo"), `fire`/`strike` solo nell'accezione operativa
+ * ("on fire", "workers strike"). Con la parola nuda un "a fine giornata",
+ * un "strumenti utili" o un "fire safety" alzavano il tetto del bonus a 15.
  */
 export const NEWS_INTRADAY_MOVER_PATTERNS: readonly RegExp[] = [
   /\bupgrade\b|\bdowngrade\b|\bprice\s*target\b|\btarget\s*price\b|\boutperform\b|\bunderperform\b/i,
   /\brialzo\s+del\s+prezzo\s+obiettivo\b|\babbassamento\s+del\s+prezzo\s+obiettivo\b|\bgiudizio\b/i,
-  /\bcontract\b|\bcontracts\b|\border\s+intake\b|\bcommessa\b|\bcontratto\b|\bcontratti\b|\bordini\b/i,
-  /\bguidance\b|\bprevisione\s+sui\s+ricavi\b|\btaglia\s+le\s+stime\b|\balza\s+le\s+stime\b/i,
-  /\bearnings\b|\bquarterly\s+results\b|\bconti\s+trimestrali\b|\butili\b|\bprofit\s+warning\b/i,
-  /\bacquisition\b|\bacquisizione\b|\bmerger\b|\bmerger\s+agreement\b|\bfusione\b|\bstake\b|\bopa\b/i,
+  /\bcontract\s+(?:win|wins|award|awarded|worth|valued|signed)\b|\border\s+intake\b|\bcommessa\b|\bcontratto\s+(?:da|del|con|sottoscritto|firmato)\b|\bnuovi\s+ordini\b/i,
+  /\bguidance\b|\bprevisione\s+sui\s+ricavi\b|\b(?:taglia|alza|rivede)\s+(?:le\s+)?stime\b|\bprofit\s+warning\b/i,
+  /\bearnings\b|\bquarterly\s+results\b|\bconti\s+(?:trimestrali|semestrali|del\s+trimestre)\b|\butili\s+(?:in\s+(?:calo|crescita|aumento|flessione)|trimestrali|consolidati|del\s+(?:trimestre|semestre|periodo))\b/i,
+  /\bacquisition\b|\bacquisizione\b|\bmerger\b|\bmerger\s+agreement\b|\bfusione\b|\bopa\b|\bstake\s+(?:in|del|nel)\b/i,
   /\bcapital\s+increase\b|\baumento\s+di\s+capitale\b|\bdividend\b|\bdividendo\b|\bbuyback\b|\briacquisto\s+di\s+azioni\b/i,
-  /\blawsuit\b|\binvestigation\b|\bantitrust\b|\bfine\b|\bsanzione\b|\bindagine\b|\btrading\s+halt\b|\bsospensione\b/i,
+  /\blawsuit\b|\binvestigation\b|\bantitrust\b|\bprobe\b|\benforcement\s+action\b|\bmulta\b|\bsanzione\b|\bindagine\b|\bfine\s+(?:of|by|for|imposed|levied)\b|\btrading\s+halt\b|\bsospensione\s+(?:del\s+)?(?:titolo|contrattazioni)\b/i,
   /\bceo\b.*\b(resigns|steps\s+down|dismissed)\b|\bdimissioni\b|\bcda\s+straordinario\b/i,
-  /\boutage\b|\brecall\b|\bstrike\b|\bsciopero\b|\bfire\b|\bincendio\b/i,
+  /\boutage\b|\brecall\b|\b(?:workers?|staff)\s+strike\b|\bstrike\s+(?:action|at\s+the|over)\b|\bsciopero\b|\bon\s+fire\b|\bcatches\s+fire\b|\bincendio\b/i,
 ];
 
-/** Vero quando il titolo contiene un evento in grado di muovere il prezzo intraday. */
+/**
+ * Vero quando il **titolo** contiene un evento in grado di muovere il prezzo
+ * intraday. Solo il titolo: il sommario delle news aggregate contiene spesso
+ * citazioni di contesto ("upgrade", "utili") di articoli diversi o di giorni
+ * prima, e bastava una parola nel sommario per alzare il tetto del bonus.
+ */
 export function isIntradayMovingHeadline(item: FilterableNewsItem | null | undefined): boolean {
-  if (!item || typeof item.title !== 'string') return false;
-  const haystack = `${item.title} ${item.summary ?? ''}`;
-  return NEWS_INTRADAY_MOVER_PATTERNS.some((pattern) => pattern.test(haystack));
+  if (!item || typeof item.title !== 'string' || item.title.trim().length === 0) return false;
+  return NEWS_INTRADAY_MOVER_PATTERNS.some((pattern) => pattern.test(item.title));
 }
 
 /** Età in ore di una notizia, `null` se la data manca o non è leggibile. */
@@ -378,6 +388,29 @@ export function newsBonusPolicy(
   }
 
   return { ceiling, freshestAgeHours, hasIntradayMover, hasPrimaryWire, bandCounts, reason };
+}
+
+/**
+ * Attesa prima di ritentare l'arricchimento dei feed per un ticker che, dopo
+ * tutti i tentativi, non ha ancora una notizia entro 24h. Cresce a ogni giro a
+ * vuoto e si azzera appena entra una notizia di oggi: senza questo limite un
+ * ticker senza notizie costa tre richieste HTTP (Finnhub, RSS IT, RSS US) ogni
+ * 120 secondi, perche' il pool resta vuoto e le tre guardie si riaprono sempre.
+ */
+export const NEWS_ENRICH_BACKOFF_MINUTES: readonly number[] = [10, 20, 40, 60];
+
+/**
+ * Minuti di raffreddamento dopo `emptyAttempts` arricchimenti a vuoto
+ * consecutivi (1 = primo giro). Deterministico e senza stato: il contatore per
+ * ticker vive nel chiamante, insieme alla cache.
+ */
+export function newsEnrichmentCooldownMinutes(emptyAttempts: number): number {
+  const steps = NEWS_ENRICH_BACKOFF_MINUTES;
+  const last = steps[steps.length - 1];
+  if (!Number.isFinite(emptyAttempts)) return last;
+  if (emptyAttempts <= 1) return steps[0];
+  const index = Math.min(Math.floor(emptyAttempts) - 1, steps.length - 1);
+  return steps[index];
 }
 
 /** Vero se il pool contiene almeno una notizia piu' giovane di `hours`. */

@@ -13,11 +13,13 @@ import {
   isIntradayMovingHeadline,
   mergeNewsByRecency,
   NEWS_BONUS_CEILING,
+  NEWS_ENRICH_BACKOFF_MINUTES,
   NEWS_INTRADAY_AGE_HOURS,
   NEWS_MAX_AGE_HOURS,
   NEWS_TODAY_AGE_HOURS,
   newsAgeHours,
   newsBonusPolicy,
+  newsEnrichmentCooldownMinutes,
   newsRecencyBand,
 } from '../newsFilter';
 
@@ -64,6 +66,66 @@ test('P11 importanza: solo gli eventi che muovono il prezzo contano', () => {
   assert.equal(isIntradayMovingHeadline(item({ title: 'Rassegna stampa: i titoli da seguire oggi', summary: '' })), false);
   assert.equal(isIntradayMovingHeadline(item({ title: 'Analisi tecnica: Enel sopra la media mobile', summary: '' })), false);
   assert.equal(isIntradayMovingHeadline(null), false);
+});
+
+test('P11 rilevatore: conta solo il titolo, non il sommario', () => {
+  // Il sommario delle news aggregate cita spesso "upgrade" di altri articoli.
+  const summaryOnly = item({
+    title: 'Enel, presentazione della nuova campagna commerciale',
+    summary: 'Upgrade a buy e prezzo obiettivo alzato da Banca Akros.',
+  });
+  assert.equal(isIntradayMovingHeadline(summaryOnly), false);
+  assert.equal(newsBonusPolicy([summaryOnly], NOW).hasIntradayMover, false);
+  assert.equal(newsBonusPolicy([summaryOnly], NOW).ceiling, NEWS_BONUS_CEILING.intradayContext);
+});
+
+test('P11 rilevatore: "fine", "utili" e "fire" generici non alzano il tetto a 15', () => {
+  const falsePositives = [
+    'Enel: a fine giornata il titolo chiude poco mosso',
+    'Strumenti utili per orientarsi nella Borsa di oggi',
+    'Fire safety: nuove norme per gli impianti industriali',
+    'Utili indicazioni dalla rassegna dei broker',
+    'Il consiglio di amministrazione si riunisce a fine mese',
+  ];
+  for (const title of falsePositives) {
+    const headline = item({ title, summary: '' });
+    assert.equal(isIntradayMovingHeadline(headline), false, title);
+    const policy = newsBonusPolicy([headline], NOW);
+    assert.equal(policy.hasIntradayMover, false, title);
+    assert.equal(policy.ceiling, NEWS_BONUS_CEILING.intradayContext, title);
+  }
+
+  // Gli eventi veri restano riconosciuti, comprese le accezioni corrette.
+  const truePositives = [
+    'Antitrust, multa da 100 mln a Stellantis',
+    'Enel, utili in calo nel trimestre',
+    'Enel, utili del semestre sopra le attese',
+    'Incendio in un impianto di Enel: produzione ferma',
+    'Stellantis, un dipendente su tre in sciopero',
+    'Banca X, multa da 2 mln della Consob',
+  ];
+  for (const title of truePositives) {
+    assert.equal(isIntradayMovingHeadline(item({ title, summary: '' })), true, title);
+  }
+});
+
+test('P11 arricchimento: il raffreddamento cresce sui giri a vuoto e ha un tetto', () => {
+  assert.equal(newsEnrichmentCooldownMinutes(0), 10);
+  assert.equal(newsEnrichmentCooldownMinutes(1), 10);
+  assert.equal(newsEnrichmentCooldownMinutes(2), 20);
+  assert.equal(newsEnrichmentCooldownMinutes(3), 40);
+  assert.equal(newsEnrichmentCooldownMinutes(4), 60);
+  assert.equal(newsEnrichmentCooldownMinutes(99), 60);
+  assert.equal(newsEnrichmentCooldownMinutes(Number.POSITIVE_INFINITY), 60);
+  const top = NEWS_ENRICH_BACKOFF_MINUTES[NEWS_ENRICH_BACKOFF_MINUTES.length - 1];
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    const minutes = newsEnrichmentCooldownMinutes(attempt);
+    assert.ok(minutes >= 10 && minutes <= top, `cooldown ${minutes} fuori scala al giro ${attempt}`);
+    // mai piu' corto del giro precedente
+    if (attempt > 1) {
+      assert.ok(minutes >= newsEnrichmentCooldownMinutes(attempt - 1));
+    }
+  }
 });
 
 test('P11 tetto del bonus: decide eta e importanza, non la buona volonta del modello', () => {
