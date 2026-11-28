@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-11-28T23:51:28.417Z",
+  "source": "shadow_ai_log.jsonl + artifacts/shadow_v1_live/{signals,near_miss,rejected}.jsonl",
+  "aiLog": {
+    "path": "shadow_ai_log.jsonl",
+    "exists": false,
+    "rows": 0,
+    "bySource": {}
+  },
+  "forwardPoints": 57,
+  "calibration": {
+    "matched": 0,
+    "matchedCatalysts": 0,
+    "bands": [
+      {
+        "band": "0",
+        "n": 0,
+        "meanR": null,
+        "meanRNet": null,
+        "winRateNetPct": null
+      },
+      {
+        "band": "1-7",
+        "n": 0,
+        "meanR": null,
+        "meanRNet": null,
+        "winRateNetPct": null
+      },
+      {
+        "band": "8-15",
+        "n": 0,
+        "meanR": null,
+        "meanRNet": null,
+        "winRateNetPct": null
+      }
+    ],
+    "highVsZero": null,
+    "falseVetoes": {
+      "vetoed": 0,
+      "n": 0,
+      "sharePct": null,
+      "meanRNet": null
+    },
+    "vetoSourceMix": {
+      "vetoed": 0,
+      "deterministic": 0,
+      "llm": 0,
+      "textLegacy": 0,
+      "textLegacyPct": null
+    }
+  },
+  "legacy": {
+    "catalystRows": 0,
+    "catalystVetoRows": 0,
+    "vetoRowsWithoutStructuredSource": 0,
+    "vetoSourceFieldPresent": 0,
+    "vetoRowsWithReasonButNoSource": 0,
+    "note": "Le righe scritte prima di 3a98fda non hanno vetoSource: finiscono in text-legacy per costruzione, non perché il veto sia stato davvero deciso dalla prosa."
+  }
+}
