@@ -156,7 +156,7 @@ import {
   NEWS_TODAY_AGE_HOURS,
   newsAgeHours,
   newsEnrichmentCooldownMinutes,
-  canForceNewsRefresh,
+  shouldForceNewsRefresh,
   parseNewsRefreshFlag,
   newsBonusPolicy,
   newsRecencyBand,
@@ -4742,45 +4742,23 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
     }
 
     const realNews: NewsItem[] = Array.isArray(news) ? news : [];
-    // Il client puo' chiedere il pool aggiornato adesso: con il raffreddamento
-    // fino a 30 minuti un ticker che riceve un catalizzatore vero resterebbe
-    // invisibile fino al giro successivo. Il refresh e' additivo: se i feed non
-    // rispondono resta il pool mandato dal client.
+    // Il client puo' chiedere il pool aggiornato adesso, ma il refresh costa tre
+    // richieste HTTP e parte piu' sotto, dopo i guardrail gratuiti: qui si legge
+    // solo il flag.
     const forceNewsRefresh =
       parseNewsRefreshFlag(req.body?.refreshNews) || parseNewsRefreshFlag(req.query?.refreshNews);
-    if (forceNewsRefresh) {
-      const newsCacheKey = `news:${String(candidate.ticker)}`;
-      const refreshAtMs = Date.now();
-      if (canForceNewsRefresh(newsForcedRefreshAtMs.get(newsCacheKey) ?? null, refreshAtMs)) {
-        // Il timestamp si registra prima del tentativo: un feed che risponde
-        // male non deve essere martellato a ogni richiesta.
-        newsForcedRefreshAtMs.set(newsCacheKey, refreshAtMs);
-        try {
-          const fetchedNews = await fetchNewsForTicker(
-            String(candidate.ticker),
-            String(candidate.name || candidate.ticker),
-            { forceRefresh: true }
-          );
-          const mergedNews = mergeNewsByRecency(realNews, fetchedNews, 5);
-          realNews.length = 0;
-          realNews.push(...mergedNews);
-        } catch {
-          // refresh best-effort: il pool del client resta valido
-        }
-      }
-    }
     const nowMs = Date.now();
-    const freshCheck = filterRelevantFreshNews(
+    let freshCheck = filterRelevantFreshNews(
       realNews,
       String(candidate.ticker),
       String(candidate.name || ''),
       nowMs,
       72
     );
-    const verifiedNews = freshCheck.fresh;
+    let verifiedNews = freshCheck.fresh;
     // Tetto del bonus calcolato su eta' e importanza delle notizie del pool:
     // solo un evento recente puo' valere punti, una notizia vecchia vale 0.
-    const bonusPolicy = newsBonusPolicy(verifiedNews, nowMs);
+    let bonusPolicy = newsBonusPolicy(verifiedNews, nowMs);
 
     const hasTodayEarnings = candidate.daysToEarnings === 0 && Boolean(candidate.nextEarningsDate);
     const hasImminentEarnings =
@@ -4837,6 +4815,48 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
         fonti: verifiedNews.map((n) => ({ title: n.title, url: n.url, source: n.source, time: n.publishedAt })),
         newsBonusScore: 0,
       });
+    }
+
+    // Refresh forzato: solo dopo i due guardrail gratuiti qui sopra (trimestrale
+    // odierna, feed error/warmup), che veterebbero comunque la richiesta senza
+    // bisogno di feed, e prima del veto NO_NEWS, che dal pool aggiornato deve
+    // poter vedere la notizia appena uscita. Additivo e best-effort: se i feed
+    // non rispondono resta il pool mandato dal client.
+    if (
+      shouldForceNewsRefresh({
+        requested: forceNewsRefresh,
+        hasTodayEarnings,
+        feedBlocked: hasFeedError || candidateSetupScore.warmupIncomplete,
+        lastForcedAtMs: newsForcedRefreshAtMs.get(`news:${String(candidate.ticker)}`) ?? null,
+        nowMs: Date.now(),
+      })
+    ) {
+      const newsCacheKey = `news:${String(candidate.ticker)}`;
+      // Il timestamp si registra prima del tentativo: un feed che risponde male
+      // non deve essere martellato a ogni richiesta.
+      newsForcedRefreshAtMs.set(newsCacheKey, Date.now());
+      try {
+        const fetchedNews = await fetchNewsForTicker(
+          String(candidate.ticker),
+          String(candidate.name || candidate.ticker),
+          { forceRefresh: true }
+        );
+        const mergedNews = mergeNewsByRecency(realNews, fetchedNews, 5);
+        realNews.length = 0;
+        realNews.push(...mergedNews);
+        // Il pool e' cambiato: filtro e tetto si ricalcolano sul pool nuovo.
+        freshCheck = filterRelevantFreshNews(
+          realNews,
+          String(candidate.ticker),
+          String(candidate.name || ''),
+          nowMs,
+          72
+        );
+        verifiedNews = freshCheck.fresh;
+        bonusPolicy = newsBonusPolicy(verifiedNews, nowMs);
+      } catch {
+        // refresh best-effort: resta il pool del client
+      }
     }
 
     // Guardrail 3: Assenza di notizie fresche (<=72h) e pertinenti al ticker -> rigoroso NESSUN_TRADE lato catalizzatore

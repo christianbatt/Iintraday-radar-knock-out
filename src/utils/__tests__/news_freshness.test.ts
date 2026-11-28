@@ -21,6 +21,7 @@ import {
   newsBonusPolicy,
   newsEnrichmentCooldownMinutes,
   canForceNewsRefresh,
+  shouldForceNewsRefresh,
   NEWS_FORCED_REFRESH_MIN_MINUTES,
   parseNewsRefreshFlag,
   newsRecencyBand,
@@ -171,6 +172,23 @@ test('P11 refresh forzato: il server lo concede una volta ogni 3 minuti per tick
   // La condizione con cui il client manda il flag: pool senza nulla entro 24h.
   assert.equal(!hasNewsWithinHours([item({ publishedAt: hoursAgo(40) })], NOW, NEWS_TODAY_AGE_HOURS), true);
   assert.equal(!hasNewsWithinHours([item({ publishedAt: hoursAgo(2) })], NOW, NEWS_TODAY_AGE_HOURS), false);
+});
+
+test('P11 refresh forzato: i guardrail gratuiti vengono prima dei feed', () => {
+  const base = { requested: true, hasTodayEarnings: false, feedBlocked: false, nowMs: NOW };
+  // Nessun veto: il refresh parte (primo tentativo).
+  assert.equal(shouldForceNewsRefresh(base), true);
+  // Trimestrale odierna: il candidato sarebbe vetato comunque, non si scarica nulla.
+  assert.equal(shouldForceNewsRefresh({ ...base, hasTodayEarnings: true }), false);
+  // Feed in errore o warm-up incompleto: stesso veto immediato, nessun HTTP.
+  assert.equal(shouldForceNewsRefresh({ ...base, feedBlocked: true }), false);
+  // Veto e richiesta insieme: resta falso, l'ordine non dipende dai flag.
+  assert.equal(shouldForceNewsRefresh({ ...base, hasTodayEarnings: true, feedBlocked: true }), false);
+  // Senza richiesta del client il refresh non parte mai, nemmeno se tutto e' pulito.
+  assert.equal(shouldForceNewsRefresh({ ...base, requested: false }), false);
+  // Chi passa i guardrail resta comunque limitato dal throttle per ticker.
+  assert.equal(shouldForceNewsRefresh({ ...base, lastForcedAtMs: NOW - 60_000 }), false);
+  assert.equal(shouldForceNewsRefresh({ ...base, lastForcedAtMs: NOW - 5 * 60_000 }), true);
 });
 
 test('P11 tetto del bonus: decide eta e importanza, non la buona volonta del modello', () => {

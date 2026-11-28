@@ -439,6 +439,30 @@ export function canForceNewsRefresh(
   return elapsedMs >= minIntervalMinutes * 60_000;
 }
 
+export interface ForcedNewsRefreshInput {
+  /** Il client ha chiesto un pool aggiornato adesso. */
+  requested: boolean;
+  /** Trimestrale odierna: veto immediato, senza chiamare i feed. */
+  hasTodayEarnings: boolean;
+  /** Feed in errore o warm-up 5m incompleto: veto immediato, senza chiamare i feed. */
+  feedBlocked: boolean;
+  lastForcedAtMs?: number | null;
+  nowMs: number;
+  minIntervalMinutes?: number;
+}
+
+/**
+ * Decide se il catalizzatore puo' rileggere i feed. L'ordine conta: un candidato
+ * gia' vetato da un guardrail gratuito (trimestrale odierna, feed error, warm-up)
+ * non deve scaricare tre feed HTTP per poi essere scartato comunque.
+ */
+export function shouldForceNewsRefresh(input: ForcedNewsRefreshInput): boolean {
+  if (!input.requested) return false;
+  if (input.hasTodayEarnings) return false;
+  if (input.feedBlocked) return false;
+  return canForceNewsRefresh(input.lastForcedAtMs ?? null, input.nowMs, input.minIntervalMinutes);
+}
+
 /**
  * Legge il flag con cui una richiesta chiede il pool di notizie aggiornato
  * adesso, scavalcando il raffreddamento. Accetta i valori che arrivano da un
