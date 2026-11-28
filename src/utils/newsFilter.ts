@@ -396,8 +396,10 @@ export function newsBonusPolicy(
  * vuoto e si azzera appena entra una notizia di oggi: senza questo limite un
  * ticker senza notizie costa tre richieste HTTP (Finnhub, RSS IT, RSS US) ogni
  * 120 secondi, perche' il pool resta vuoto e le tre guardie si riaprono sempre.
+ * Il tetto e' 30 minuti, non 60: oltre, un catalizzatore vero comparirebbe
+ * troppo tardi, e per non aspettarlo il catalizzatore puo' forzare il refresh.
  */
-export const NEWS_ENRICH_BACKOFF_MINUTES: readonly number[] = [10, 20, 40, 60];
+export const NEWS_ENRICH_BACKOFF_MINUTES: readonly number[] = [10, 20, 30];
 
 /**
  * Minuti di raffreddamento dopo `emptyAttempts` arricchimenti a vuoto
@@ -411,6 +413,18 @@ export function newsEnrichmentCooldownMinutes(emptyAttempts: number): number {
   if (emptyAttempts <= 1) return steps[0];
   const index = Math.min(Math.floor(emptyAttempts) - 1, steps.length - 1);
   return steps[index];
+}
+
+/**
+ * Legge il flag con cui una richiesta chiede il pool di notizie aggiornato
+ * adesso, scavalcando il raffreddamento. Accetta i valori che arrivano da un
+ * body JSON o da una query string; tutto il resto vale "nessun refresh".
+ */
+export function parseNewsRefreshFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true;
+  if (typeof value !== 'string') return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
 }
 
 /** Vero se il pool contiene almeno una notizia piu' giovane di `hours`. */

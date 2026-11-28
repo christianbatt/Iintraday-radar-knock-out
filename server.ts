@@ -156,6 +156,7 @@ import {
   NEWS_TODAY_AGE_HOURS,
   newsAgeHours,
   newsEnrichmentCooldownMinutes,
+  parseNewsRefreshFlag,
   newsBonusPolicy,
   newsRecencyBand,
   normalizeFuturesPayload,
@@ -2089,10 +2090,19 @@ async function getFutures(bypassCache: boolean = false) {
 const newsEmptyEnrichmentAttempts = new Map<string, number>();
 
 // Fetch 100% REAL news from Google News RSS & Finnhub (Zero mock)
-async function fetchNewsForTicker(ticker: string, name: string): Promise<NewsItem[]> {
+async function fetchNewsForTicker(
+  ticker: string,
+  name: string,
+  options: { forceRefresh?: boolean } = {}
+): Promise<NewsItem[]> {
   const cacheKey = `news:${ticker}`;
-  const cached = cache.get<NewsItem[]>(cacheKey);
-  if (cached) return cached.data;
+  if (options.forceRefresh) {
+    // Refresh esplicito: si riparte da zero, la cache del raffreddamento non vale.
+    newsEmptyEnrichmentAttempts.delete(cacheKey);
+  } else {
+    const cached = cache.get<NewsItem[]>(cacheKey);
+    if (cached) return cached.data;
+  }
 
   const upper = ticker.toUpperCase();
   const isSpaceX = upper === 'SPACEX' || upper === 'SPCX';
@@ -2303,8 +2313,9 @@ async function fetchNewsForTicker(ticker: string, name: string): Promise<NewsIte
   // banda di rete. Quando il pool resta senza nulla entro 24h, invece, la cache
   // dura quanto il raffreddamento: e' la cache stessa a impedire che ogni 120s
   // ripartano le tre chiamate HTTP per un ticker che non ha notizie. Il
-  // raffreddamento cresce (10 -> 20 -> 40 -> 60 minuti) sui giri a vuoto e si
-  // azzera appena arriva una notizia fresca.
+  // raffreddamento cresce (10 -> 20 -> 30 minuti) sui giri a vuoto e si
+  // azzera appena arriva una notizia fresca. Il catalizzatore puo' chiedere un
+  // refresh esplicito (`refreshNews`) e scavalcarlo quando serve subito.
   if (hasNewsWithinHours(newsList, nowMs, NEWS_TODAY_AGE_HOURS)) {
     newsEmptyEnrichmentAttempts.delete(cacheKey);
     cache.set(cacheKey, newsList, 120);
@@ -4727,6 +4738,26 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
     }
 
     const realNews: NewsItem[] = Array.isArray(news) ? news : [];
+    // Il client puo' chiedere il pool aggiornato adesso: con il raffreddamento
+    // fino a 30 minuti un ticker che riceve un catalizzatore vero resterebbe
+    // invisibile fino al giro successivo. Il refresh e' additivo: se i feed non
+    // rispondono resta il pool mandato dal client.
+    const forceNewsRefresh =
+      parseNewsRefreshFlag(req.body?.refreshNews) || parseNewsRefreshFlag(req.query?.refreshNews);
+    if (forceNewsRefresh) {
+      try {
+        const fetchedNews = await fetchNewsForTicker(
+          String(candidate.ticker),
+          String(candidate.name || candidate.ticker),
+          { forceRefresh: true }
+        );
+        const mergedNews = mergeNewsByRecency(realNews, fetchedNews, 5);
+        realNews.length = 0;
+        realNews.push(...mergedNews);
+      } catch {
+        // refresh best-effort: il pool del client resta valido
+      }
+    }
     const nowMs = Date.now();
     const freshCheck = filterRelevantFreshNews(
       realNews,

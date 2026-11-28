@@ -20,6 +20,7 @@ import {
   newsAgeHours,
   newsBonusPolicy,
   newsEnrichmentCooldownMinutes,
+  parseNewsRefreshFlag,
   newsRecencyBand,
 } from '../newsFilter';
 
@@ -109,23 +110,44 @@ test('P11 rilevatore: "fine", "utili" e "fire" generici non alzano il tetto a 15
   }
 });
 
-test('P11 arricchimento: il raffreddamento cresce sui giri a vuoto e ha un tetto', () => {
+test('P11 arricchimento: il raffreddamento cresce sui giri a vuoto e si ferma a 30 minuti', () => {
   assert.equal(newsEnrichmentCooldownMinutes(0), 10);
   assert.equal(newsEnrichmentCooldownMinutes(1), 10);
   assert.equal(newsEnrichmentCooldownMinutes(2), 20);
-  assert.equal(newsEnrichmentCooldownMinutes(3), 40);
-  assert.equal(newsEnrichmentCooldownMinutes(4), 60);
-  assert.equal(newsEnrichmentCooldownMinutes(99), 60);
-  assert.equal(newsEnrichmentCooldownMinutes(Number.POSITIVE_INFINITY), 60);
+  assert.equal(newsEnrichmentCooldownMinutes(3), 30);
+  assert.equal(newsEnrichmentCooldownMinutes(4), 30);
+  assert.equal(newsEnrichmentCooldownMinutes(99), 30);
+  assert.equal(newsEnrichmentCooldownMinutes(Number.POSITIVE_INFINITY), 30);
   const top = NEWS_ENRICH_BACKOFF_MINUTES[NEWS_ENRICH_BACKOFF_MINUTES.length - 1];
+  assert.equal(top, 30, 'il tetto e\' 30 minuti: oltre, una notizia vera arriverebbe troppo tardi');
   for (let attempt = 1; attempt <= 20; attempt++) {
     const minutes = newsEnrichmentCooldownMinutes(attempt);
-    assert.ok(minutes >= 10 && minutes <= top, `cooldown ${minutes} fuori scala al giro ${attempt}`);
+    assert.ok(minutes >= 10 && minutes <= 30, `cooldown ${minutes} fuori scala al giro ${attempt}`);
     // mai piu' corto del giro precedente
     if (attempt > 1) {
       assert.ok(minutes >= newsEnrichmentCooldownMinutes(attempt - 1));
     }
   }
+});
+
+test('P11 refresh forzato: il flag e\' esplicito e il pool aggiornato conta subito', () => {
+  for (const value of [true, 1, '1', 'true', ' TRUE ']) {
+    assert.equal(parseNewsRefreshFlag(value), true, String(value));
+  }
+  for (const value of [false, 0, '', 'no', null, undefined, {}, []]) {
+    assert.equal(parseNewsRefreshFlag(value), false, String(value));
+  }
+  // Ticker fermo al raffreddamento: il pool del client e' vecchio, quello letto
+  // adesso porta un catalizzatore vero che deve valere gia' per questa analisi.
+  const stalePool = [
+    item({ title: 'Enel: presentazione della campagna commerciale', summary: '', publishedAt: hoursAgo(40) }),
+  ];
+  assert.equal(newsBonusPolicy(stalePool, NOW).ceiling, 0);
+  const refreshed = mergeNewsByRecency(stalePool, [item({ publishedAt: hoursAgo(1) })], 5);
+  const policy = newsBonusPolicy(refreshed, NOW);
+  assert.equal(policy.ceiling, NEWS_BONUS_CEILING.intradayMover);
+  assert.equal(policy.hasIntradayMover, true);
+  assert.equal(policy.freshestAgeHours, 1);
 });
 
 test('P11 tetto del bonus: decide eta e importanza, non la buona volonta del modello', () => {
