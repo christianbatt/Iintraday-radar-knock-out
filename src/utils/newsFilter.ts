@@ -416,6 +416,30 @@ export function newsEnrichmentCooldownMinutes(emptyAttempts: number): number {
 }
 
 /**
+ * Distanza minima fra due refresh forzati dello stesso ticker. Il flag arriva
+ * dal client, quindi senza questo limite una pagina aperta a lungo potrebbe
+ * rifare tre HTTP per ticker a ogni richiesta: il raffreddamento normale non
+ * basta piu', perche' il refresh lo scavalca per definizione.
+ */
+export const NEWS_FORCED_REFRESH_MIN_MINUTES = 3;
+
+/**
+ * Vero se un refresh forzato puo' partire: nessun refresh precedente, oppure
+ * l'ultimo e' abbastanza vecchio. Un orologio che torna indietro non blocca.
+ */
+export function canForceNewsRefresh(
+  lastForcedAtMs: number | null | undefined,
+  nowMs: number,
+  minIntervalMinutes: number = NEWS_FORCED_REFRESH_MIN_MINUTES
+): boolean {
+  if (typeof lastForcedAtMs !== 'number' || !Number.isFinite(lastForcedAtMs)) return true;
+  if (!Number.isFinite(nowMs)) return false;
+  const elapsedMs = nowMs - lastForcedAtMs;
+  if (elapsedMs < 0) return true;
+  return elapsedMs >= minIntervalMinutes * 60_000;
+}
+
+/**
  * Legge il flag con cui una richiesta chiede il pool di notizie aggiornato
  * adesso, scavalcando il raffreddamento. Accetta i valori che arrivano da un
  * body JSON o da una query string; tutto il resto vale "nessun refresh".

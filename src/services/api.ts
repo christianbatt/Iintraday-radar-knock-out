@@ -141,12 +141,13 @@ export async function fetchTickerNews(ticker: string, name: string): Promise<New
 export async function analyzeCatalystWithGemini(
   candidate: RawQuoteData,
   news: NewsItem[],
-  futures: any
+  futures: any,
+  options: { refreshNews?: boolean } = {}
 ): Promise<GeminiCatalystAnalysis> {
   const res = await fetchWithFirebaseAuth('/api/analyze-catalyst', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ candidate, news, futures }),
+    body: JSON.stringify({ candidate, news, futures, refreshNews: options.refreshNews === true }),
   });
   return safeJson<GeminiCatalystAnalysis>(res, 'Errore durante l\'analisi del catalizzatore');
 }

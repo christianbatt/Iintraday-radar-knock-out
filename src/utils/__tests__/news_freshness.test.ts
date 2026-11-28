@@ -20,6 +20,8 @@ import {
   newsAgeHours,
   newsBonusPolicy,
   newsEnrichmentCooldownMinutes,
+  canForceNewsRefresh,
+  NEWS_FORCED_REFRESH_MIN_MINUTES,
   parseNewsRefreshFlag,
   newsRecencyBand,
 } from '../newsFilter';
@@ -148,6 +150,27 @@ test('P11 refresh forzato: il flag e\' esplicito e il pool aggiornato conta subi
   assert.equal(policy.ceiling, NEWS_BONUS_CEILING.intradayMover);
   assert.equal(policy.hasIntradayMover, true);
   assert.equal(policy.freshestAgeHours, 1);
+});
+
+test('P11 refresh forzato: il server lo concede una volta ogni 3 minuti per ticker', () => {
+  assert.equal(NEWS_FORCED_REFRESH_MIN_MINUTES, 3);
+  // primo refresh: nessun precedente registrato
+  assert.equal(canForceNewsRefresh(null, NOW), true);
+  assert.equal(canForceNewsRefresh(undefined, NOW), true);
+  assert.equal(canForceNewsRefresh(Number.NaN, NOW), true);
+  // refresh troppo ravvicinati: il client insiste, il server no
+  assert.equal(canForceNewsRefresh(NOW, NOW), false);
+  assert.equal(canForceNewsRefresh(NOW - 30_000, NOW), false);
+  assert.equal(canForceNewsRefresh(NOW - 2 * 60_000, NOW), false);
+  // passati i 3 minuti si puo' rileggere
+  assert.equal(canForceNewsRefresh(NOW - NEWS_FORCED_REFRESH_MIN_MINUTES * 60_000, NOW), true);
+  assert.equal(canForceNewsRefresh(NOW - 10 * 60_000, NOW), true);
+  // orologio indietro o `now` non valido: non si blocca per sempre ne' si sblocca a caso
+  assert.equal(canForceNewsRefresh(NOW + 60_000, NOW), true);
+  assert.equal(canForceNewsRefresh(NOW, Number.NaN), false);
+  // La condizione con cui il client manda il flag: pool senza nulla entro 24h.
+  assert.equal(!hasNewsWithinHours([item({ publishedAt: hoursAgo(40) })], NOW, NEWS_TODAY_AGE_HOURS), true);
+  assert.equal(!hasNewsWithinHours([item({ publishedAt: hoursAgo(2) })], NOW, NEWS_TODAY_AGE_HOURS), false);
 });
 
 test('P11 tetto del bonus: decide eta e importanza, non la buona volonta del modello', () => {

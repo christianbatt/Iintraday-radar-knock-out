@@ -156,6 +156,7 @@ import {
   NEWS_TODAY_AGE_HOURS,
   newsAgeHours,
   newsEnrichmentCooldownMinutes,
+  canForceNewsRefresh,
   parseNewsRefreshFlag,
   newsBonusPolicy,
   newsRecencyBand,
@@ -2088,6 +2089,9 @@ async function getFutures(bypassCache: boolean = false) {
 // Giri di arricchimento a vuoto consecutivi per ticker: decide il
 // raffreddamento, cosi' un ticker senza notizie non costa tre HTTP ogni 120s.
 const newsEmptyEnrichmentAttempts = new Map<string, number>();
+// Ultimo refresh forzato per ticker: il flag arriva dal client, quindi i feed
+// non si rileggono piu' spesso di una volta ogni pochi minuti per ticker.
+const newsForcedRefreshAtMs = new Map<string, number>();
 
 // Fetch 100% REAL news from Google News RSS & Finnhub (Zero mock)
 async function fetchNewsForTicker(
@@ -4745,17 +4749,24 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
     const forceNewsRefresh =
       parseNewsRefreshFlag(req.body?.refreshNews) || parseNewsRefreshFlag(req.query?.refreshNews);
     if (forceNewsRefresh) {
-      try {
-        const fetchedNews = await fetchNewsForTicker(
-          String(candidate.ticker),
-          String(candidate.name || candidate.ticker),
-          { forceRefresh: true }
-        );
-        const mergedNews = mergeNewsByRecency(realNews, fetchedNews, 5);
-        realNews.length = 0;
-        realNews.push(...mergedNews);
-      } catch {
-        // refresh best-effort: il pool del client resta valido
+      const newsCacheKey = `news:${String(candidate.ticker)}`;
+      const refreshAtMs = Date.now();
+      if (canForceNewsRefresh(newsForcedRefreshAtMs.get(newsCacheKey) ?? null, refreshAtMs)) {
+        // Il timestamp si registra prima del tentativo: un feed che risponde
+        // male non deve essere martellato a ogni richiesta.
+        newsForcedRefreshAtMs.set(newsCacheKey, refreshAtMs);
+        try {
+          const fetchedNews = await fetchNewsForTicker(
+            String(candidate.ticker),
+            String(candidate.name || candidate.ticker),
+            { forceRefresh: true }
+          );
+          const mergedNews = mergeNewsByRecency(realNews, fetchedNews, 5);
+          realNews.length = 0;
+          realNews.push(...mergedNews);
+        } catch {
+          // refresh best-effort: il pool del client resta valido
+        }
       }
     }
     const nowMs = Date.now();

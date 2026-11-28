@@ -52,6 +52,7 @@ import {
   pushSharedAppState,
   fetchMacroCalendar,
 } from './services/api';
+import { hasNewsWithinHours, NEWS_TODAY_AGE_HOURS } from './utils/newsFilter';
 import {
   auth,
   signInWithGoogle,
@@ -739,7 +740,11 @@ export default function App() {
         newsItems = await fetchTickerNews(ticker, candidate.quote.name);
         setNewsCache((prev) => ({ ...prev, [ticker]: newsItems }));
       }
-      const res = await analyzeCatalystWithGemini(candidate.quote, newsItems, marketFutures);
+      // Pool del ticker senza nulla entro 24h: e' il caso in cui il raffreddamento
+      // nasconderebbe un catalizzatore appena uscito, quindi si chiede il refresh
+      // (il server lo concede al massimo una volta ogni pochi minuti per ticker).
+      const refreshNews = !hasNewsWithinHours(newsItems, Date.now(), NEWS_TODAY_AGE_HOURS);
+      const res = await analyzeCatalystWithGemini(candidate.quote, newsItems, marketFutures, { refreshNews });
       setCatalystCache((prev) => ({ ...prev, [ticker]: res }));
       return res;
     } catch (err) {
@@ -1322,7 +1327,8 @@ export default function App() {
     if (!catalystCache[ticker]) {
       setIsLoadingCatalyst(true);
       try {
-        const res = await analyzeCatalystWithGemini(cand.quote, newsItems, futures);
+        const refreshNews = !hasNewsWithinHours(newsItems, Date.now(), NEWS_TODAY_AGE_HOURS);
+        const res = await analyzeCatalystWithGemini(cand.quote, newsItems, futures, { refreshNews });
         setCatalystCache((prev) => ({ ...prev, [ticker]: res }));
       } catch (err) {
         console.error('Errore catalyst Gemini:', err);
@@ -1341,7 +1347,8 @@ export default function App() {
     try {
       const newsItems = await fetchTickerNews(ticker, cand.quote.name);
       setNewsCache((prev) => ({ ...prev, [ticker]: newsItems }));
-      const res = await analyzeCatalystWithGemini(cand.quote, newsItems, futures);
+      const refreshNews = !hasNewsWithinHours(newsItems, Date.now(), NEWS_TODAY_AGE_HOURS);
+      const res = await analyzeCatalystWithGemini(cand.quote, newsItems, futures, { refreshNews });
       setCatalystCache((prev) => ({ ...prev, [ticker]: res }));
 
       // Update setups if active candidate is either top EU or top US
