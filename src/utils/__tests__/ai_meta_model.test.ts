@@ -26,6 +26,7 @@ import {
   dayStratifiedAuc,
   decideMetaModelVerdict,
   leakageProbe,
+  regimeStratifiedAuc,
   evaluateMetaModel,
   outOfFoldPredictions,
   predictProbability,
@@ -444,5 +445,58 @@ describe('leakage probe (follow-up punto 1)', () => {
     const a = leakageProbe(samples, { iterations: 150, bootstrapResamples: 150 }, { shuffles: 30 });
     const b = leakageProbe(samples, { iterations: 150, bootstrapResamples: 150 }, { shuffles: 30 });
     assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+  });
+});
+
+describe('regime stratification (follow-up punto 4)', () => {
+  it('separa volatilità e trend: un regime perfetto e uno invertito non si annullano', () => {
+    const rows: import('../../server/aiMetaModel').AiMetaPrediction[] = [];
+    for (let day = 0; day < 6; day += 1) {
+      const vol = day % 3 === 0 ? 0.01 : day % 3 === 1 ? 0.03 : 0.05;
+      for (let index = 0; index < 40; index += 1) {
+        const label: 0 | 1 = index % 2 === 0 ? 1 : 0;
+        // Bassa volatilità: probabilità segue l'etichetta; alta: la ribalta.
+        const probability =
+          vol === 0.01 ? (label === 1 ? 0.9 : 0.1) : vol === 0.05 ? (label === 1 ? 0.1 : 0.9) : 0.5;
+        rows.push({
+          fold: day,
+          day: `2026-11-${String(10 + day).padStart(2, '0')}`,
+          t0: day * DAY + index,
+          label,
+          probability,
+          vol20: vol,
+          ret20: index % 2 === 0 ? 0.02 : -0.02,
+        });
+      }
+    }
+    const strata = regimeStratifiedAuc(rows, { bootstrapResamples: 200 });
+    const low = strata.find((s) => s.dimension === 'volatility' && s.value === 'low');
+    const high = strata.find((s) => s.dimension === 'volatility' && s.value === 'high');
+    assert.ok(low && high);
+    assert.equal(low.auc, 1, 'bassa volatilità: ranking perfetto');
+    assert.equal(high.auc, 0, 'alta volatilità: ranking invertito');
+    assert.equal(
+      strata.filter((s) => s.dimension === 'volatility').reduce((n, s) => n + s.n, 0),
+      rows.length,
+      'ogni riga finisce in un regime di volatilità'
+    );
+    const up = strata.find((s) => s.dimension === 'trend' && s.value === 'up');
+    const down = strata.find((s) => s.dimension === 'trend' && s.value === 'down');
+    assert.ok(up && down);
+    assert.equal(up.n + down.n, rows.length, 'trend up/down coprono tutte le righe');
+    // Determinismo: stessi input, stessi intervalli.
+    const again = regimeStratifiedAuc(rows, { bootstrapResamples: 200 });
+    assert.deepEqual(JSON.parse(JSON.stringify(again)), JSON.parse(JSON.stringify(strata)));
+  });
+
+  it('il report include i regimi senza cambiare il verdetto', () => {
+    const samples = [0, 1, 2, 3].flatMap((day) =>
+      buildDay(day, 60, (index) => (index % 2 === 0 ? 2 : -2), (index) => (index % 2 === 0 ? 1 : 0), 2)
+    );
+    const report = evaluateMetaModel(samples, { iterations: 150, bootstrapResamples: 150 });
+    assert.ok(Array.isArray(report.regimes));
+    assert.ok(report.regimes.some((s) => s.dimension === 'volatility'));
+    assert.ok(report.regimes.some((s) => s.dimension === 'trend'));
+    assert.equal(report.verdict, 'kept', 'il verdetto resta quello dei giorni valutati');
   });
 });

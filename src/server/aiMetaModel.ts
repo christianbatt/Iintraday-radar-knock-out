@@ -295,6 +295,9 @@ export interface AiMetaPrediction {
   ticker?: string;
   label: 0 | 1;
   probability: number;
+  /** Feature di regime (diagnostica): volatilità a 20 barre e rendimento a 20. */
+  vol20?: number;
+  ret20?: number;
 }
 
 /**
@@ -465,6 +468,72 @@ export function dayStratifiedAuc(
   };
 }
 
+export interface AiRegimeStratum {
+  dimension: 'volatility' | 'trend';
+  value: string;
+  n: number;
+  auc: number | null;
+  aucCi: DayClusterInterval | null;
+  vsChance: ChanceRelation;
+}
+
+function quantileSorted(sorted: readonly number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const position = (sorted.length - 1) * p;
+  const lower = Math.floor(position);
+  const upper = Math.ceil(position);
+  if (lower === upper) return sorted[lower];
+  return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+}
+
+/**
+ * AUC per regime, con lo stesso intervallo per giorno usato dal verdetto.
+ *
+ * Perché serve: il verdetto dice SE il modello ordina; questa vista dice DOVE.
+ * Il nullo può nascondere un regime in cui funziona e uno in cui va al contrario:
+ * una media su tutti i giorni li cancella. Diagnostica, non cambia il verdetto.
+ *
+ * Volatilità: terzili GLOBALI di `vol_20` (low/mid/high), così i gruppi sono
+ * confrontabili fra giorni e non dipendono dal fold. Trend: segno di `ret_20`.
+ */
+export function regimeStratifiedAuc(
+  predictions: readonly AiMetaPrediction[],
+  config: Partial<AiMetaModelConfig> = {}
+): AiRegimeStratum[] {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const withRegime = predictions.filter(
+    (row) => Number.isFinite(row.vol20) && Number.isFinite(row.ret20)
+  );
+  const strata: AiRegimeStratum[] = [];
+  const push = (dimension: AiRegimeStratum['dimension'], value: string, rows: AiMetaPrediction[]) => {
+    const labels = rows.map((row) => row.label);
+    const probabilities = rows.map((row) => row.probability);
+    const aucCi = bootstrapDayAucInterval(rows, cfg);
+    strata.push({
+      dimension,
+      value,
+      n: rows.length,
+      auc: rocAuc(labels, probabilities),
+      aucCi,
+      vsChance: chanceRelation(aucCi),
+    });
+  };
+  const vols = withRegime.map((row) => row.vol20 as number).sort((a, b) => a - b);
+  const q1 = quantileSorted(vols, 1 / 3);
+  const q2 = quantileSorted(vols, 2 / 3);
+  push('volatility', 'low', withRegime.filter((row) => (row.vol20 as number) <= q1));
+  push(
+    'volatility',
+    'mid',
+    withRegime.filter((row) => (row.vol20 as number) > q1 && (row.vol20 as number) <= q2)
+  );
+  push('volatility', 'high', withRegime.filter((row) => (row.vol20 as number) > q2));
+  push('trend', 'up', withRegime.filter((row) => (row.ret20 as number) > 0));
+  push('trend', 'down', withRegime.filter((row) => (row.ret20 as number) < 0));
+  push('trend', 'flat', withRegime.filter((row) => (row.ret20 as number) === 0));
+  return strata;
+}
+
 export interface AiMetaModelFoldReport {
   /** Indice progressivo del blocco, in ordine di calendario. */
   fold: number;
@@ -521,6 +590,8 @@ export interface AiMetaModelReport {
     /** Intervallo primario: ricampiona i giorni (cluster), non le righe. */
     dayAucCi: DayClusterInterval | null;
   };
+  /** AUC per regime (volatilità, trend): dice dove il modello ordina, non se. */
+  regimes: AiRegimeStratum[];
   /** Archiviato solo se l'intervallo per giorno sta TUTTO sotto 0,5. */
   archived: boolean;
   /**
@@ -672,6 +743,8 @@ function walkForwardFolds(
         ticker: sample.ticker,
         label: sample.label,
         probability: probabilities[index],
+        vol20: sample.features[3],
+        ret20: sample.features[2],
       });
     });
     folds.push({ ...base, evaluated: true, auc: rocAuc(labels, probabilities), brier: brierScore(labels, probabilities) });
@@ -739,6 +812,7 @@ export function evaluateMetaModel(
     },
     vsChance: primary.vsChance,
     dayStratified,
+    regimes: regimeStratifiedAuc(predictions, cfg),
     archived: primary.archived,
     verdict: primary.verdict,
     note:

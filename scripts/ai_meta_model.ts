@@ -72,6 +72,13 @@ console.log(
     `[IC ${ci ? `${ci.lower}–${ci.upper}` : '—'}] · Brier ${report.pooled.brier ?? '—'} ` +
     `(costante ${report.pooled.brierBaseline ?? '—'}) · vs caso: ${report.pooled.vsChance} — non decide`
 );
+for (const regime of report.regimes) {
+  const ci = regime.aucCi;
+  console.log(
+    `  regime ${regime.dimension}=${regime.value}: n ${regime.n} · AUC ${regime.auc ?? '—'} ` +
+      `[IC per giorno ${ci ? `${ci.lower}–${ci.upper}` : '—'}] · vs caso: ${regime.vsChance}`
+  );
+}
 if (report.verdict === 'insufficient') {
   console.log('campione o etichette insufficienti: il modello non è valutabile e non si dichiara nulla di più.');
 }
