@@ -1,0 +1,100 @@
+{
+  "source": {
+    "dataset": "artifacts/datasets/events-2026-11-29.json",
+    "bars": "artifacts/shadow_v1_live/bars.json",
+    "datasetExists": true
+  },
+  "features": [
+    "ret_1",
+    "ret_5",
+    "ret_20",
+    "vol_20",
+    "range_last",
+    "bar_of_day"
+  ],
+  "sampleCounts": {
+    "includedUpper": 505,
+    "includedLower": 846,
+    "excludedVertical": 477,
+    "excludedUnresolved": 96,
+    "excludedMissingFeatures": 12
+  },
+  "version": "ai-meta-model@1",
+  "config": {
+    "folds": 5,
+    "embargoBars": 48,
+    "iterations": 400,
+    "learningRate": 0.2,
+    "l2": 0.01
+  },
+  "samples": 1351,
+  "positives": 505,
+  "negatives": 846,
+  "folds": [
+    {
+      "fold": 0,
+      "trainSize": 0,
+      "testSize": 271,
+      "purged": 132,
+      "embargoed": 151,
+      "evaluated": false,
+      "auc": null,
+      "brier": null
+    },
+    {
+      "fold": 1,
+      "trainSize": 148,
+      "testSize": 271,
+      "purged": 203,
+      "embargoed": 108,
+      "evaluated": true,
+      "auc": 0.6847,
+      "brier": 0.2996
+    },
+    {
+      "fold": 2,
+      "trainSize": 312,
+      "testSize": 271,
+      "purged": 271,
+      "embargoed": 122,
+      "evaluated": true,
+      "auc": 0.658,
+      "brier": 0.2045
+    },
+    {
+      "fold": 3,
+      "trainSize": 643,
+      "testSize": 271,
+      "purged": 102,
+      "embargoed": 177,
+      "evaluated": true,
+      "auc": 0.3596,
+      "brier": 0.2554
+    },
+    {
+      "fold": 4,
+      "trainSize": 908,
+      "testSize": 267,
+      "purged": 50,
+      "embargoed": 0,
+      "evaluated": true,
+      "auc": 0.5744,
+      "brier": 0.3594
+    }
+  ],
+  "pooled": {
+    "n": 1080,
+    "auc": 0.4386,
+    "brier": 0.2794,
+    "brierBaseline": 0.2289
+  },
+  "archived": true,
+  "verdict": "archived",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Feature causali, standardizzazione sul solo training, purge ed embargo applicati; sotto AUC 0,5 il modello è archiviato e non va usato per decidere.",
+  "limitations": [
+    "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
+    "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",
+    "Le barriere (2% / 2% / 48 barre) e la soglia CUSUM sono ipotesi di 8.1, non livelli operativi.",
+    "Il modello non è usato da nessun percorso di produzione: il report serve a decidere se ha senso proseguire (8.3)."
+  ]
+}
