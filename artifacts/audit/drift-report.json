@@ -1,0 +1,12 @@
+{
+  "input": "artifacts/audit/calibration-history.jsonl",
+  "points": 0,
+  "used": 0,
+  "window": 10,
+  "thresholdZ": 2,
+  "minPoints": 3,
+  "latest": null,
+  "evaluated": [],
+  "drift": false,
+  "note": "Confronto con i soli punti precedenti (finestra mobile), z-score a due code. Con serie corte la deviazione è rumorosa: sotto minPoints non si allarma. Un allarme dice che la metrica è cambiata, non perché."
+}
