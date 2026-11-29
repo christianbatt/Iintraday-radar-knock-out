@@ -116,7 +116,17 @@
   },
   "pooledVsWithinDay": {
     "pooledAuc": 0.459,
-    "weightedMeanDayAuc": 0.5052,
+    "meanDayAuc": 0.4915,
+    "evaluatedDays": 5,
+    "dayAucCi": {
+      "level": 0.95,
+      "lower": 0.4037,
+      "upper": 0.5911,
+      "resamples": 1000,
+      "skipped": 0,
+      "clusters": 5,
+      "clustersSkipped": 0
+    },
     "normalizedAuc": 0.5031,
     "normalizedAucCi": {
       "level": 0.95,
@@ -699,7 +709,7 @@
     "Periodo: prima metà (2026-11-19, 2026-11-20, 2026-11-23) AUC 0.4459, seconda metà (2026-11-24, 2026-11-25) AUC 0.5132; differenza 0.0673 (IC -0.0082–0.143).",
     "Giorni: 4 sotto 0,5 e 1 sopra; 1 con IC tutto sotto 0,5, 1 con IC tutto sopra.",
     "Classe: probabilità media UPPER 0.3117 vs LOWER 0.3528; recall a 0,5 UPPER 0.059, LOWER 0.8277; balanced accuracy 0.4434.",
-    "Pool contro giorni: AUC pooled 0.459, media pesata delle AUC giornaliere 0.5052, AUC sui ranghi dentro il giorno 0.5031 (IC 0.466–0.5403).",
+    "Pool contro giorni: AUC pooled 0.459, media delle AUC giornaliere con un giorno un peso 0.4915 (IC per giorno 0.4037–0.5911), AUC sui ranghi dentro il giorno 0.5031 (IC per righe, ottimistico: 0.466–0.5403).",
     "Ticker: 12 su 20 con almeno 20 eventi hanno AUC sotto 0,5.",
     "Quota UPPER e probabilità media per giorno: corr -0.3626.",
     "Covariate del giorno: corr(quota UPPER, AUC) -0.1036, corr(ret_1 medio, AUC) -0.4804, corr(vol_20 media, AUC) -0.384."

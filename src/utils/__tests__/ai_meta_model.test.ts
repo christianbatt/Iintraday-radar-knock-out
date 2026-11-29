@@ -147,7 +147,7 @@ describe('8.2 meta-modello logistico', () => {
     assert.ok(detailed.every((row) => row.ticker === 'AAA'));
     assert.equal(new Set(detailed.map((row) => row.day)).size, 4, 'il primo giorno non entra nelle predizioni');
     // Lettura dentro il giorno: presente e distinta dal pool.
-    assert.ok(report.dayStratified.weightedMeanDayAuc !== null);
+    assert.ok(report.dayStratified.meanDayAuc !== null);
     assert.ok(report.dayStratified.normalizedAuc !== null);
   });
 
@@ -200,8 +200,7 @@ describe('8.2 meta-modello logistico', () => {
       `per giorno ${first.lower}–${first.upper} contro per righe ${rowWise.lower}–${rowWise.upper}`
     );
     const summary = dayStratifiedAuc(dayPredictions, { bootstrapResamples: 200 });
-    assert.equal(summary.weightedMeanDayAuc, 0.5);
-    assert.equal(summary.unweightedMeanDayAuc, 0.5);
+    assert.equal(summary.meanDayAuc, 0.5);
     assert.equal(summary.evaluatedDays, 4);
     assert.ok(summary.dayAucCi && summary.normalizedAucCi);
     // Un giorno a classe singola non è un cluster utilizzabile: resta fuori.
@@ -218,6 +217,28 @@ describe('8.2 meta-modello logistico', () => {
     const withSingle = bootstrapDayAucInterval(singleClass, { bootstrapResamples: 100 });
     assert.ok(withSingle);
     assert.equal(withSingle.clusters, 4, 'il giorno a classe singola non entra nei cluster');
+  });
+
+  it('un solo estimando: ogni giorno pesa uguale, non ogni evento', () => {
+    // Giorno piccolo e perfetto, giorno grande e ribaltato: pesando gli eventi il
+    // punto sarebbe ~0,05, pesando i giorni è 0,5.
+    const small = Array.from({ length: 10 }, (_, index) => ({
+      fold: 0,
+      day: '2026-11-10',
+      t0: index,
+      label: (index % 2 === 0 ? 1 : 0) as 0 | 1,
+      probability: index % 2 === 0 ? 0.9 : 0.1,
+    }));
+    const big = Array.from({ length: 200 }, (_, index) => ({
+      fold: 1,
+      day: '2026-11-11',
+      t0: DAY + index,
+      label: (index % 2 === 0 ? 1 : 0) as 0 | 1,
+      probability: index % 2 === 0 ? 0.1 : 0.9,
+    }));
+    const summary = dayStratifiedAuc([...small, ...big], { bootstrapResamples: 200 });
+    assert.equal(summary.evaluatedDays, 2);
+    assert.equal(summary.meanDayAuc, 0.5, 'un giorno, un peso');
   });
 
   it('AUC sotto 0,5 archivia; intervallo che contiene 0,5 dice "indistinguibile"', () => {
@@ -273,6 +294,25 @@ describe('8.2 meta-modello logistico', () => {
     assert.equal(withinDays.vsChance, 'indistinguishable');
     assert.equal(decideMetaModelVerdict(null, null).verdict, 'insufficient');
     assert.equal(decideMetaModelVerdict(null, null).vsChance, 'unknown');
+    // Il punto non decide: sotto 0,5 con l'IC che copre il caso non si archivia...
+    const belowButCovered = decideMetaModelVerdict(0.4915, {
+      level: 0.95,
+      lower: 0.38,
+      upper: 0.59,
+      resamples: 2000,
+      skipped: 0,
+    });
+    assert.equal(belowButCovered.verdict, 'indistinguishable');
+    assert.equal(belowButCovered.archived, false);
+    // ...e sopra 0,5 con l'IC che copre il caso non si promuove.
+    const aboveButCovered = decideMetaModelVerdict(0.51, {
+      level: 0.95,
+      lower: 0.44,
+      upper: 0.58,
+      resamples: 2000,
+      skipped: 0,
+    });
+    assert.equal(aboveButCovered.verdict, 'indistinguishable');
 
     // End-to-end: probabilità più alte nei giorni con più LOWER, ranking perfetto
     // dentro ogni giorno. Il pooled crolla per composizione; il verdetto no.
@@ -297,7 +337,7 @@ describe('8.2 meta-modello logistico', () => {
     // Le AUC dei singoli giorni sono 1: i ranghi percentile dentro il giorno lo
     // dicono (0,68 perché le coppie fra giorni valgono mezzo), mentre il pool
     // scende a 0,19 per la sola composizione.
-    assert.equal(composition.dayStratified.weightedMeanDayAuc, 1);
+    assert.equal(composition.dayStratified.meanDayAuc, 1);
     assert.ok(
       (composition.dayStratified.normalizedAuc as number) > 0.6,
       `dentro i giorni ${composition.dayStratified.normalizedAuc}`

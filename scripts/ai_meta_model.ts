@@ -62,10 +62,10 @@ const primary = report.dayStratified;
 const primaryCi = primary.dayAucCi;
 const normalizedCi = primary.normalizedAucCi;
 console.log(
-  `primaria, media delle AUC giornaliere: ${primary.weightedMeanDayAuc ?? '—'} ` +
+  `primaria, media delle AUC giornaliere (un giorno un peso): ${primary.meanDayAuc ?? '—'} ` +
     `[IC per giorno ${primaryCi ? `${primaryCi.lower}–${primaryCi.upper}` : '—'} su ` +
-    `${primaryCi?.clusters ?? 0} giorni] · a pesi uguali ${primary.unweightedMeanDayAuc ?? '—'} ` +
-    `→ ${report.verdict}${report.archived ? ' (archiviato: AUC sotto 0,5)' : ''} · vs caso: ${report.vsChance}`
+    `${primaryCi?.clusters ?? 0} giorni] ` +
+    `→ ${report.verdict}${report.archived ? ' (archiviato: IC tutto sotto 0,5)' : ''} · vs caso: ${report.vsChance}`
 );
 console.log(
   `diagnostica, pooled out-of-fold: n ${report.pooled.n} · AUC ${report.pooled.auc ?? '—'} ` +

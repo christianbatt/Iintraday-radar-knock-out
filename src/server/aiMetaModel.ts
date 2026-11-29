@@ -31,11 +31,10 @@ import { IND_BAR_MS } from '../config/tradingParams';
 import type { SampleSpan } from '../knowledge/shadowAlgorithms';
 
 /**
- * Cambia con le unità o la semantica del report: `@5` = verdetto sull'AUC dentro
- * il giorno con intervallo ricampionato per GIORNO (cluster bootstrap), pooled e
- * AUC pooled dei ranghi declassati a diagnostica.
+ * Cambia con le unità o la semantica del report: `@6` = verdetto sull'intervallo
+ * per giorno e un solo estimando (media delle AUC giornaliere, un giorno un peso).
  */
-export const AI_META_MODEL_VERSION = 'ai-meta-model@5';
+export const AI_META_MODEL_VERSION = 'ai-meta-model@6';
 
 /** Feature: rendimenti passati, volatilità passata, range, ora del giorno. */
 export const AI_META_MODEL_FEATURE_NAMES = [
@@ -371,8 +370,9 @@ export interface DayClusterInterval extends BootstrapInterval {
  * i.i.d. sulle righe tratta 1.173 osservazioni correlate come 1.173 prove
  * indipendenti e restringe l'intervallo senza motivo. Qui si estraggono i giorni
  * con reimmissione (unità indipendenti) e, dentro ogni giorno estratto, le righe,
- * così l'intervallo tiene entrambi i livelli di variabilità. Con pochi giorni
- * valutati l'intervallo è grossolano: non va letto come asintotico.
+ * così l'intervallo tiene entrambi i livelli di variabilità. Ogni giorno estratto
+ * pesa uguale, come nel punto: la numerosità del giorno non è un peso.
+ * Con pochi giorni valutati l'intervallo è grossolano: non va letto come asintotico.
  */
 export function bootstrapDayAucInterval(
   predictions: readonly AiMetaPrediction[],
@@ -386,8 +386,8 @@ export function bootstrapDayAucInterval(
   let skippedClusters = 0;
   let emptyReplicates = 0;
   for (let replicate = 0; replicate < cfg.bootstrapResamples; replicate += 1) {
-    let weighted = 0;
-    let total = 0;
+    let sum = 0;
+    let used = 0;
     for (let draw = 0; draw < entries.length; draw += 1) {
       const entry = entries[Math.floor(rng() * entries.length)];
       const size = entry.labels.length;
@@ -403,10 +403,10 @@ export function bootstrapDayAucInterval(
         skippedClusters += 1;
         continue;
       }
-      weighted += auc * size;
-      total += size;
+      sum += auc;
+      used += 1;
     }
-    if (total > 0) values.push(weighted / total);
+    if (used > 0) values.push(sum / used);
     else emptyReplicates += 1;
   }
   if (values.length === 0) return null;
@@ -425,25 +425,27 @@ export function bootstrapDayAucInterval(
 }
 
 /**
- * AUC "dentro il giorno": media pesata delle AUC dei singoli giorni (metrica
- * primaria, con il suo intervallo per giorno) e AUC sui ranghi percentile dentro
- * ogni giorno (diagnostica).
+ * AUC "dentro il giorno": media delle AUC dei singoli giorni, **un giorno un
+ * peso** (metrica primaria, con il suo intervallo per giorno), e AUC sui ranghi
+ * percentile dentro ogni giorno (diagnostica).
+ *
+ * Un solo estimando, dichiarato: "l'AUC di una giornata tipica". Pesare per
+ * numero di eventi risponderebbe a un'altra domanda (l'evento medio) e darebbe a
+ * una giornata da 329 eventi più voce di una da 167: il giorno è l'unità
+ * indipendente, quindi pesa uguale. La media pesata per eventi non è riportata,
+ * per non lasciare due punti di riferimento che possono stare ai lati opposti di
+ * 0,5.
  *
  * Serve a separare l'abilità di ordinare gli eventi di una stessa giornata dal
  * fatto che il modello dia probabilità più alte in giorni con più UPPER: il pool
  * dei due effetti è quello che può portare un AUC pooled sotto 0,5 senza alcun
  * segnale invertito.
- *
- * La media a pesi uguali per giorno è riportata per mostrare quanto la scelta dei
- * pesi muova il punto: con pochi giorni, pesare per eventi o per giorno sposta di
- * poco e l'intervallo per giorno è molto più largo di quella differenza.
  */
 export function dayStratifiedAuc(
   predictions: readonly AiMetaPrediction[],
   config: Partial<AiMetaModelConfig> = {}
 ): {
-  weightedMeanDayAuc: number | null;
-  unweightedMeanDayAuc: number | null;
+  meanDayAuc: number | null;
   evaluatedDays: number;
   /** Primario: ricampiona i giorni. */
   dayAucCi: DayClusterInterval | null;
@@ -454,8 +456,6 @@ export function dayStratifiedAuc(
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
   const entries = dayAucEntries(predictions);
   const evaluated = entries.filter((entry) => entry.auc !== null);
-  const weighted = evaluated.reduce((total, entry) => total + (entry.auc as number) * entry.labels.length, 0);
-  const totalSize = evaluated.reduce((total, entry) => total + entry.labels.length, 0);
 
   const normalizedProbabilities: number[] = [];
   const normalizedLabels: number[] = [];
@@ -478,8 +478,7 @@ export function dayStratifiedAuc(
 
   const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
   return {
-    weightedMeanDayAuc: totalSize === 0 ? null : round4(weighted / totalSize),
-    unweightedMeanDayAuc:
+    meanDayAuc:
       evaluated.length === 0
         ? null
         : round4(evaluated.reduce((total, entry) => total + (entry.auc as number), 0) / evaluated.length),
@@ -540,10 +539,8 @@ export interface AiMetaModelReport {
   vsChance: ChanceRelation;
   /** AUC dentro i giorni: separa il ranking intra-giorno dall'effetto di composizione. */
   dayStratified: {
-    /** Media delle AUC giornaliere pesata per numerosità: metrica primaria. */
-    weightedMeanDayAuc: number | null;
-    /** Stessa media a pesi uguali per giorno: sensibilità alla scelta dei pesi. */
-    unweightedMeanDayAuc: number | null;
+    /** Media delle AUC giornaliere, un giorno un peso: metrica primaria. */
+    meanDayAuc: number | null;
     evaluatedDays: number;
     /** Intervallo primario: ricampiona i giorni (cluster), non le righe. */
     dayAucCi: DayClusterInterval | null;
@@ -551,11 +548,12 @@ export interface AiMetaModelReport {
     normalizedAuc: number | null;
     normalizedAucCi: BootstrapInterval | null;
   };
-  /** Sotto AUC 0,5 il meta-modello non si usa: il report dice che è archiviato. */
+  /** Archiviato solo se l'intervallo per giorno sta TUTTO sotto 0,5. */
   archived: boolean;
   /**
-   * `kept` richiede che l'intervallo stia tutto sopra 0,5: un 0,51 con IC che
-   * copre il caso non è un modello utile, è un pareggio.
+   * Deciso dall'intervallo, non dal punto: `archived` se sta tutto sotto 0,5,
+   * `kept` se sta tutto sopra, altrimenti `indistinguishable`. Un 0,49 con IC che
+   * copre il caso non è un modello archiviato, è un pareggio.
    */
   verdict: 'insufficient' | 'archived' | 'indistinguishable' | 'kept';
   note: string;
@@ -568,11 +566,12 @@ export interface MetaModelVerdict {
 }
 
 /**
- * Verdetto dalla metrica PRIMARIA: l'AUC sui ranghi percentile dentro il giorno e
- * il suo intervallo. Il pooled non entra qui, perché la quota di UPPER cambia da
- * giorno a giorno e quella composizione può portarlo sotto 0,5 senza alcun
- * ranking invertito. `archived` resta "AUC puntuale sotto 0,5" (stessa regola di
- * prima, metrica diversa); `kept` richiede l'intervallo tutto sopra 0,5.
+ * Verdetto dall'INTERVALLO della metrica primaria (media delle AUC giornaliere,
+ * un giorno un peso). Il punto non decide: con pochi giorni un 0,49 e un 0,51
+ * sono lo stesso risultato, e metterli in due categorie diverse sarebbe rumore
+ * travestito da regola. `archived` solo se l'intervallo per giorno sta tutto
+ * sotto 0,5; `kept` solo se sta tutto sopra; il resto è un pareggio. `auc` serve
+ * solo a distinguere "non valutabile" da "valutato".
  */
 export function decideMetaModelVerdict(
   auc: number | null,
@@ -580,7 +579,13 @@ export function decideMetaModelVerdict(
 ): MetaModelVerdict {
   const vsChance = chanceRelation(aucCi);
   const verdict: AiMetaModelReport['verdict'] =
-    auc === null ? 'insufficient' : auc < 0.5 ? 'archived' : vsChance === 'above' ? 'kept' : 'indistinguishable';
+    auc === null || vsChance === 'unknown'
+      ? 'insufficient'
+      : vsChance === 'below'
+        ? 'archived'
+        : vsChance === 'above'
+          ? 'kept'
+          : 'indistinguishable';
   return { verdict, vsChance, archived: verdict === 'archived' };
 }
 
@@ -741,7 +746,7 @@ export function evaluateMetaModel(
   // Metrica primaria: media delle AUC giornaliere, con intervallo ricampionato
   // per giorno. Il pooled resta nel report come diagnostica del perché la sua
   // composizione può contraddire il verdetto.
-  const primary = decideMetaModelVerdict(dayStratified.weightedMeanDayAuc, dayStratified.dayAucCi);
+  const primary = decideMetaModelVerdict(dayStratified.meanDayAuc, dayStratified.dayAucCi);
 
   return {
     version: AI_META_MODEL_VERSION,
@@ -767,16 +772,16 @@ export function evaluateMetaModel(
       'Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno ' +
       'UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, ' +
       'standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. ' +
-      'La metrica primaria è la media delle AUC giornaliere pesata per numerosità ' +
-      '(`weightedMeanDayAuc`): sotto 0,5 il modello è archiviato, sopra 0,5 è `kept` solo se ' +
-      'l\'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Il suo intervallo ' +
-      '(`dayAucCi`) ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni ' +
-      'con reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno ' +
-      'condividono regime, barre ed eventi sovrapposti; con pochi giorni valutati l\'intervallo ' +
-      'è grossolano e non va letto come asintotico. `normalizedAuc`/`normalizedAucCi` restano ' +
-      'diagnostici: il pool dei ranghi percentile mescola coppie fra giorni e il bootstrap per ' +
-      'righe è ottimistico. L\'AUC pooled è diagnostica per lo stesso motivo (la quota UPPER ' +
-      'cambia molto da giorno a giorno) e non decide.',
+      'La metrica primaria ha un solo estimando dichiarato, "l\'AUC di una giornata tipica": ' +
+      'media delle AUC giornaliere con un giorno un peso (`meanDayAuc`). Il verdetto lo decide ' +
+      'l\'intervallo per giorno (`dayAucCi`), non il punto: `archived` solo se sta tutto sotto ' +
+      '0,5, `kept` solo se sta tutto sopra, altrimenti `indistinguishable`. L\'intervallo ' +
+      'ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni con ' +
+      'reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno condividono ' +
+      'regime, barre ed eventi sovrapposti; con pochi giorni valutati è grossolano e non va ' +
+      'letto come asintotico. `normalizedAuc`/`normalizedAucCi` e l\'AUC pooled restano ' +
+      'diagnostici (il pool dei ranghi mescola coppie fra giorni, il bootstrap per righe è ' +
+      'ottimistico) e non decidono.',
   };
 }
 
