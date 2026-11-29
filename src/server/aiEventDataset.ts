@@ -172,6 +172,34 @@ export interface AiEventDatasetArtifact extends AiEventDataset {
 }
 
 /** Payload del file: identico a parità di dati, senza campi che cambiano da soli. */
+/**
+ * Riepilogo di un set di colonne multi-orizzonte. `indexes` limita il conteggio
+ * alle righe volute (per esempio un solo giorno nel replay): un solo punto che
+ * sa fare la somma, invece di una copia in ogni chiamante.
+ */
+export function summarizeHorizonColumns(
+  columns: readonly AiEventHorizonColumn[],
+  indexes?: readonly number[]
+): AiEventHorizonSummary[] {
+  return columns.map((column) => {
+    const positions = indexes ?? column.labels.map((_, index) => index);
+    const values = positions.map((index) => column.labels[index] ?? null);
+    const outcomes = positions.map((index) => column.outcomes[index]);
+    const labeledHere = values.filter((value) => value !== null).length;
+    const upperHere = outcomes.filter((outcome) => outcome === 'UPPER').length;
+    return {
+      bars: column.bars,
+      events: positions.length,
+      labeled: labeledHere,
+      upper: upperHere,
+      lower: outcomes.filter((outcome) => outcome === 'LOWER').length,
+      vertical: outcomes.filter((outcome) => outcome === 'VERTICAL').length,
+      unresolved: outcomes.filter((outcome) => outcome === 'UNRESOLVED').length,
+      upperShare: labeledHere > 0 ? round4(upperHere / labeledHere) : null,
+    };
+  });
+}
+
 export function buildAiEventDatasetArtifact(input: {
   barsByTicker: Record<string, readonly KnowledgeBar[]> | Map<string, readonly KnowledgeBar[]>;
   nowMs: number;
@@ -296,20 +324,7 @@ export function buildAiEventDataset(input: {
 
   const labeled = rows.filter((row) => row.label !== null).length;
   const upper = rows.filter((row) => row.outcome === 'UPPER').length;
-  const byHorizon: AiEventHorizonSummary[] = horizonColumns.map((column) => {
-    const labeledHere = column.labels.filter((label) => label !== null).length;
-    const upperHere = column.outcomes.filter((outcome) => outcome === 'UPPER').length;
-    return {
-      bars: column.bars,
-      events: column.labels.length,
-      labeled: labeledHere,
-      upper: upperHere,
-      lower: column.outcomes.filter((outcome) => outcome === 'LOWER').length,
-      vertical: column.outcomes.filter((outcome) => outcome === 'VERTICAL').length,
-      unresolved: column.outcomes.filter((outcome) => outcome === 'UNRESOLVED').length,
-      upperShare: labeledHere > 0 ? round4(upperHere / labeledHere) : null,
-    };
-  });
+  const byHorizon = summarizeHorizonColumns(horizonColumns);
   return {
     version: AI_EVENT_DATASET_VERSION,
     config,

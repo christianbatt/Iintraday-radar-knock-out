@@ -21,6 +21,7 @@ import type { KnowledgeBar } from '../knowledge/shadowAlgorithms';
 import {
   AI_EVENT_DATASET_DEFAULTS,
   buildAiEventDataset,
+  summarizeHorizonColumns,
   type AiEventDatasetConfig,
   type AiEventDatasetRow,
   type AiEventHorizonSummary,
@@ -147,22 +148,7 @@ export function buildDayReplay(input: {
   const labels = rows.map((row) => row.label);
   const upper = rows.filter((row) => row.outcome === 'UPPER').length;
   const labeled = labels.filter((label) => label !== null).length;
-  const byHorizon: AiEventHorizonSummary[] = dataset.horizonLabels.map((column) => {
-    const values = indexes.map((index) => column.labels[index] ?? null);
-    const outcomes = indexes.map((index) => column.outcomes[index]);
-    const labeledHere = values.filter((value) => value !== null).length;
-    const upperHere = outcomes.filter((outcome) => outcome === 'UPPER').length;
-    return {
-      bars: column.bars,
-      events: rows.length,
-      labeled: labeledHere,
-      upper: upperHere,
-      lower: outcomes.filter((outcome) => outcome === 'LOWER').length,
-      vertical: outcomes.filter((outcome) => outcome === 'VERTICAL').length,
-      unresolved: outcomes.filter((outcome) => outcome === 'UNRESOLVED').length,
-      upperShare: labeledHere > 0 ? round4(upperHere / labeledHere) : null,
-    };
-  });
+  const byHorizon = summarizeHorizonColumns(dataset.horizonLabels, indexes);
 
   return {
     version: AI_DAY_REPLAY_VERSION,
