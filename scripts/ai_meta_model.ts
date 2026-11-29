@@ -59,17 +59,22 @@ for (const fold of report.folds) {
 }
 const ci = report.pooled.aucCi;
 const primary = report.dayStratified;
-const primaryCi = primary.normalizedAucCi;
+const primaryCi = primary.dayAucCi;
+const normalizedCi = primary.normalizedAucCi;
 console.log(
-  `primaria, AUC dentro il giorno: ${primary.normalizedAuc ?? '—'} ` +
-    `[IC ${primaryCi ? `${primaryCi.lower}–${primaryCi.upper}` : '—'}] · ` +
-    `media pesata delle AUC giornaliere ${primary.weightedMeanDayAuc ?? '—'} ` +
+  `primaria, media delle AUC giornaliere: ${primary.weightedMeanDayAuc ?? '—'} ` +
+    `[IC per giorno ${primaryCi ? `${primaryCi.lower}–${primaryCi.upper}` : '—'} su ` +
+    `${primaryCi?.clusters ?? 0} giorni] · a pesi uguali ${primary.unweightedMeanDayAuc ?? '—'} ` +
     `→ ${report.verdict}${report.archived ? ' (archiviato: AUC sotto 0,5)' : ''} · vs caso: ${report.vsChance}`
 );
 console.log(
   `diagnostica, pooled out-of-fold: n ${report.pooled.n} · AUC ${report.pooled.auc ?? '—'} ` +
     `[IC ${ci ? `${ci.lower}–${ci.upper}` : '—'}] · Brier ${report.pooled.brier ?? '—'} ` +
     `(costante ${report.pooled.brierBaseline ?? '—'}) · vs caso: ${report.pooled.vsChance} — non decide`
+);
+console.log(
+  `diagnostica, ranghi dentro il giorno: AUC ${primary.normalizedAuc ?? '—'} ` +
+    `[IC per righe ${normalizedCi ? `${normalizedCi.lower}–${normalizedCi.upper}` : '—'}, ottimistico] — non decide`
 );
 if (report.verdict === 'insufficient') {
   console.log('campione o etichette insufficienti: il modello non è valutabile e non si dichiara nulla di più.');

@@ -20,7 +20,7 @@
     "excludedUnresolved": 96,
     "excludedMissingFeatures": 12
   },
-  "version": "ai-meta-model@4",
+  "version": "ai-meta-model@5",
   "config": {
     "embargoBars": 48,
     "iterations": 400,
@@ -122,6 +122,17 @@
   "vsChance": "indistinguishable",
   "dayStratified": {
     "weightedMeanDayAuc": 0.5052,
+    "unweightedMeanDayAuc": 0.4915,
+    "evaluatedDays": 5,
+    "dayAucCi": {
+      "level": 0.95,
+      "lower": 0.4086,
+      "upper": 0.6008,
+      "resamples": 2000,
+      "skipped": 0,
+      "clusters": 5,
+      "clustersSkipped": 0
+    },
     "normalizedAuc": 0.5031,
     "normalizedAucCi": {
       "level": 0.95,
@@ -133,7 +144,7 @@
   },
   "archived": false,
   "verdict": "indistinguishable",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. La metrica primaria è l'AUC dentro il giorno (ranghi percentile per giorno): sotto 0,5 il modello è archiviato, sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. L'AUC pooled resta come diagnostica: mescola giorni con quote UPPER molto diverse e può stare sotto 0,5 senza alcun ranking invertito. Non va usato per decidere.",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. La metrica primaria è la media delle AUC giornaliere pesata per numerosità (`weightedMeanDayAuc`): sotto 0,5 il modello è archiviato, sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Il suo intervallo (`dayAucCi`) ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni con reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno condividono regime, barre ed eventi sovrapposti; con pochi giorni valutati l'intervallo è grossolano e non va letto come asintotico. `normalizedAuc`/`normalizedAucCi` restano diagnostici: il pool dei ranghi percentile mescola coppie fra giorni e il bootstrap per righe è ottimistico. L'AUC pooled è diagnostica per lo stesso motivo (la quota UPPER cambia molto da giorno a giorno) e non decide.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",

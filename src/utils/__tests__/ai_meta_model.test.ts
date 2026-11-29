@@ -19,9 +19,11 @@ import {
   brierScore,
   bootstrapAucDifference,
   bootstrapAucInterval,
+  bootstrapDayAucInterval,
   buildAbsoluteSpans,
   buildEventFeatures,
   calendarWalkForwardBlocks,
+  dayStratifiedAuc,
   decideMetaModelVerdict,
   evaluateMetaModel,
   outOfFoldPredictions,
@@ -164,6 +166,58 @@ describe('8.2 meta-modello logistico', () => {
     const inverted = bootstrapAucInterval(labels, strong.map((p) => 1 - p), { bootstrapResamples: 300 });
     assert.ok(inverted && inverted.upper < 0.5);
     assert.equal(bootstrapAucInterval([1, 1], [0.2, 0.3]), null, 'una sola classe: nessun intervallo');
+  });
+
+  it('IC primario: ricampiona i giorni, non le righe', () => {
+    // Quattro giorni, due con ranking perfetto e due ribaltati: le righe di uno
+    // stesso giorno si muovono insieme, quindi l'incertezza vera è fra giorni.
+    const dayPredictions = [0, 1, 2, 3].flatMap((day) => {
+      const perfect = day % 2 === 0;
+      return Array.from({ length: 40 }, (_, index) => {
+        const label: 0 | 1 = index % 2 === 0 ? 1 : 0;
+        const probability = perfect ? (label === 1 ? 0.8 : 0.2) : (label === 1 ? 0.2 : 0.8);
+        return { fold: day, day: `2026-11-1${day}`, t0: day * DAY + index, label, probability };
+      });
+    });
+    const first = bootstrapDayAucInterval(dayPredictions, { bootstrapResamples: 400 });
+    const second = bootstrapDayAucInterval(dayPredictions, { bootstrapResamples: 400 });
+    assert.deepEqual(second, first, 'stesso seed, stesso intervallo');
+    assert.ok(first);
+    assert.equal(first.clusters, 4);
+    assert.equal(first.resamples, 400);
+    // Metà giornate buone e metà cattive: l'intervallo deve poter arrivare agli
+    // estremi, non stringersi su 0,5 come farebbe il bootstrap i.i.d. sulle righe.
+    assert.ok(first.lower < 0.2, `lower ${first.lower}`);
+    assert.ok(first.upper > 0.8, `upper ${first.upper}`);
+    const rowWise = bootstrapAucInterval(
+      dayPredictions.map((row) => row.label),
+      dayPredictions.map((row) => row.probability),
+      { bootstrapResamples: 400 }
+    );
+    assert.ok(rowWise);
+    assert.ok(
+      first.upper - first.lower > 2 * (rowWise.upper - rowWise.lower),
+      `per giorno ${first.lower}–${first.upper} contro per righe ${rowWise.lower}–${rowWise.upper}`
+    );
+    const summary = dayStratifiedAuc(dayPredictions, { bootstrapResamples: 200 });
+    assert.equal(summary.weightedMeanDayAuc, 0.5);
+    assert.equal(summary.unweightedMeanDayAuc, 0.5);
+    assert.equal(summary.evaluatedDays, 4);
+    assert.ok(summary.dayAucCi && summary.normalizedAucCi);
+    // Un giorno a classe singola non è un cluster utilizzabile: resta fuori.
+    const singleClass = [
+      ...dayPredictions,
+      ...Array.from({ length: 20 }, (_, index) => ({
+        fold: 4,
+        day: '2026-11-14',
+        t0: 4 * DAY + index,
+        label: 1 as const,
+        probability: 0.7,
+      })),
+    ];
+    const withSingle = bootstrapDayAucInterval(singleClass, { bootstrapResamples: 100 });
+    assert.ok(withSingle);
+    assert.equal(withSingle.clusters, 4, 'il giorno a classe singola non entra nei cluster');
   });
 
   it('AUC sotto 0,5 archivia; intervallo che contiene 0,5 dice "indistinguibile"', () => {
