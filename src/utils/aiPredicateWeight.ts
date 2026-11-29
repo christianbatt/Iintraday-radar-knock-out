@@ -13,8 +13,10 @@
  *   (7.1): un lift puntuale positivo senza IC non basta;
  * - il predicato deve descrivere il candidato (mercato, direzione, sessione,
  *   modalità di ingresso, leva): una regola su un altro mercato non pesa;
- * - i punti di una regola sono il lift arrotondato, con segno, entro ±4; la somma
- *   delle regole è a sua volta limitata a ±4 punti su 100.
+ * - i punti di una regola sono il lift arrotondato, entro 4; la somma delle
+ *   regole è a sua volta limitata a 4 punti su 100. Il lato negativo non esiste:
+ *   l'inclusione richiede `ci.lower > 0`, quindi il lift è positivo per
+ *   costruzione e un punto negativo sarebbe codice irraggiungibile.
  *
  * Nessun I/O: regole, lift e candidato arrivano dal chiamante.
  */
@@ -78,6 +80,27 @@ export function predicateIdOfRule(rule: PredicateWeightRule | null | undefined):
   return stripped.length > 0 && stripped !== rule.topic.trim() ? stripped : null;
 }
 
+/**
+ * Regole pesabili: solo quelle con un predicato chiuso, una per predicato.
+ * Serve al chiamante per decidere SE vale la pena calcolare i lift: con regole
+ * solo in prosa (il caso di oggi) il bootstrap non deve girare affatto.
+ */
+export function selectWeightedPredicateRules(rules: readonly PredicateWeightRule[] | null | undefined): {
+  rules: PredicateWeightRule[];
+  predicateIds: string[];
+} {
+  const list = Array.isArray(rules) ? rules : [];
+  const selected: PredicateWeightRule[] = [];
+  const predicateIds: string[] = [];
+  for (const rule of list) {
+    const predicateId = predicateIdOfRule(rule);
+    if (!predicateId || predicateIds.includes(predicateId)) continue;
+    predicateIds.push(predicateId);
+    selected.push(rule);
+  }
+  return { rules: selected, predicateIds };
+}
+
 /** Vero solo se il fatto del candidato soddisfa il predicato chiuso. */
 export function candidateMatchesPredicate(
   candidate: PredicateCandidateFacts | null | undefined,
@@ -117,20 +140,18 @@ export function candidateMatchesPredicate(
 }
 
 /**
- * Punti di una regola: il lift arrotondato con il suo segno, almeno 1 in modulo,
- * al massimo 4. Zero se il lift manca, se non c'è intervallo o se l'intervallo
- * tocca lo zero: un risultato non separato dal rumore non muove il punteggio.
+ * Punti di una regola: il lift arrotondato, almeno 1, al massimo 4. Zero se il
+ * lift manca o non è positivo, se non c'è intervallo o se l'intervallo tocca lo
+ * zero: un risultato non separato dal rumore non muove il punteggio.
  */
 export function pointsForPredicateLift(row: PredicateWeightLiftRow | null | undefined): number {
   if (!row || typeof row.liftR !== 'number' || !Number.isFinite(row.liftR)) return 0;
   const ci = row.ci;
   if (!ci || !Number.isFinite(ci.lower) || !Number.isFinite(ci.upper)) return 0;
-  if (ci.lower <= 0) return 0;
-  const magnitude = Math.min(
-    AI_PREDICATE_WEIGHT_MAX_POINTS,
-    Math.max(1, Math.round(Math.abs(row.liftR)))
-  );
-  return row.liftR < 0 ? -magnitude : magnitude;
+  // `ci.lower > 0` implica già `liftR > 0` (l'intervallo contiene la media),
+  // quindi il lato negativo del vecchio tetto non era raggiungibile.
+  if (ci.lower <= 0 || row.liftR <= 0) return 0;
+  return Math.min(AI_PREDICATE_WEIGHT_MAX_POINTS, Math.max(1, Math.round(row.liftR)));
 }
 
 export interface PredicateWeightApplied {
@@ -148,7 +169,7 @@ export interface PredicateWeightAdjustment {
 /**
  * Punti totali del candidato. Una sola regola per predicato (la memoria può
  * contenere più direttive sullo stesso topic: contarle tutte moltiplicherebbe lo
- * stesso fatto), somma limitata a ±4.
+ * stesso fatto), somma limitata a 4.
  */
 export function computePredicateWeightAdjustment(input: {
   enabled: boolean;
@@ -186,19 +207,20 @@ export function computePredicateWeightAdjustment(input: {
 
   return {
     enabled: true,
-    points: Math.max(-AI_PREDICATE_WEIGHT_MAX_POINTS, Math.min(AI_PREDICATE_WEIGHT_MAX_POINTS, total)),
+    points: Math.min(AI_PREDICATE_WEIGHT_MAX_POINTS, total),
     applied,
   };
 }
 
 /**
- * Applica i punti al punteggio. Con `points === 0` restituisce lo STESSO oggetto:
- * a flag spento l'output non cambia nemmeno per riferimento, quindi uno snapshot
- * non può divergere per una copia.
+ * Applica i punti al punteggio. Con punti non positivi restituisce lo STESSO
+ * oggetto: a flag spento l'output non cambia nemmeno per riferimento, quindi uno
+ * snapshot non può divergere per una copia. I punti negativi non esistono (vedi
+ * `pointsForPredicateLift`), ma se arrivassero qui sarebbero ignorati.
  */
 export function applyWeightToScore<T extends { total: number }>(score: T, points: number): T {
   if (!score || typeof score !== 'object') return score;
-  if (!Number.isFinite(points) || points === 0) return score;
+  if (!Number.isFinite(points) || points <= 0) return score;
   const total = Math.max(0, Math.min(100, Math.round(score.total + points)));
   return { ...score, total };
 }

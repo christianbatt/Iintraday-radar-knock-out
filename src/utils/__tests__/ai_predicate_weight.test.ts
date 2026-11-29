@@ -19,6 +19,7 @@ import {
   isPredicateWeightEnabled,
   pointsForPredicateLift,
   predicateIdOfRule,
+  selectWeightedPredicateRules,
 } from '../aiPredicateWeight';
 
 const score = { total: 62, veto: null, warmupIncomplete: false, scoreBreakdown: { trend: 12 } };
@@ -81,7 +82,40 @@ describe('7.2 peso additivo del predicato', () => {
     assert.equal(pointsForPredicateLift({ predicateId: 'X', liftR: null, ci: { lower: 1, upper: 2 } }), 0);
   });
 
-  it('somma limitata a ±4 e punteggio limitato a 0..100', () => {
+  it('regole senza predicato: il chiamante salta il bootstrap', () => {
+    // Il guard che evita di calcolare i lift quando non servono.
+    assert.deepEqual(selectWeightedPredicateRules([{ topic: 'PERSISTENZA_MOMENTUM' }]), {
+      rules: [],
+      predicateIds: [],
+    });
+    assert.deepEqual(selectWeightedPredicateRules([]), { rules: [], predicateIds: [] });
+    assert.deepEqual(selectWeightedPredicateRules(null), { rules: [], predicateIds: [] });
+    const selected = selectWeightedPredicateRules([
+      { topic: 'PREDICATO_MARKET_EU' },
+      { topic: 'PREDICATO_MARKET_EU' },
+      { topic: 'PROSA' },
+      { topic: 'PREDICATO_DIRECTION_LONG' },
+    ]);
+    assert.deepEqual(selected.predicateIds, ['MARKET_EU', 'DIRECTION_LONG']);
+    assert.equal(selected.rules.length, 2);
+    // Senza regole pesabili l'aggiustamento è zero anche col flag acceso.
+    const adjustment = computePredicateWeightAdjustment({
+      enabled: true,
+      candidate: { market: 'EU' },
+      rules: selected.rules.slice(0, 0),
+      lifts: [{ predicateId: 'MARKET_EU', liftR: 3, ci: { lower: 1, upper: 5 } }],
+    });
+    assert.deepEqual(adjustment, { enabled: true, points: 0, applied: [] });
+  });
+
+  it('il lato negativo non esiste: lift o IC non positivi valgono zero', () => {
+    // `ci.lower > 0` implica lift > 0: un lift negativo con IC positivo non è un
+    // caso reale, e non deve produrre punti negativi.
+    assert.equal(pointsForPredicateLift({ predicateId: 'X', liftR: -2.4, ci: { lower: 0.2, upper: 1 } }), 0);
+    assert.equal(pointsForPredicateLift({ predicateId: 'X', liftR: -2.4, ci: { lower: -4, upper: -0.2 } }), 0);
+  });
+
+  it('somma limitata a 4 e punteggio limitato a 0..100', () => {
     assert.equal(AI_PREDICATE_WEIGHT_MAX_POINTS, 4);
     const adjustment = computePredicateWeightAdjustment({
       enabled: true,
@@ -96,8 +130,11 @@ describe('7.2 peso additivo del predicato', () => {
     assert.equal(adjustment.points, 4);
     assert.equal(adjustment.applied.length, 2);
     assert.equal(applyWeightToScore({ total: 98 }, 4).total, 100);
-    assert.equal(applyWeightToScore({ total: 1 }, -3).total, 0);
     assert.equal(applyWeightToScore({ total: 50 }, 2).total, 52);
+    // Punti non positivi non copiano né spostano: identità.
+    const low = { total: 1 };
+    assert.strictEqual(applyWeightToScore(low, -3), low);
+    assert.strictEqual(applyWeightToScore(low, 0), low);
   });
 
   it('regole duplicate sullo stesso predicato non contano due volte', () => {

@@ -180,6 +180,7 @@ import {
   applyWeightToScore,
   computePredicateWeightAdjustment,
   isPredicateWeightEnabled,
+  selectWeightedPredicateRules,
 } from './src/utils/aiPredicateWeight';
 import type { AiEvidencePack } from './src/knowledge/aiEvidencePack';
 import { isAiDeskEvidenceEnabled } from './src/config/aiDesk';
@@ -4947,22 +4948,29 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
     // lift di quel predicato ha l'intervallo sopra zero. A flag spento
     // `applyWeightToScore` restituisce lo stesso oggetto: nessun effetto.
     const predicateWeightEnabled = isPredicateWeightEnabled();
-    const predicateWeightAdjustment = predicateWeightEnabled
-      ? computePredicateWeightAdjustment({
-          enabled: true,
-          candidate: {
-            market: candMarket,
-            // Direzione dell'operazione implicita nel gap: il modello non ha
-            // ancora risposto quando il punteggio viene composto.
-            direction: (candidate.gapPercent ?? 0) >= 0 ? 'LONG' : 'SHORT',
-          },
-          rules: memoryRulesUsed,
-          // I lift vengono dalla stessa misura di 7.1, sul diario di questo utente.
-          lifts: buildPredicateLift(
-            (getSharedAppState(aiMemoryScopeUidOf(res)).journalEntries ?? []) as TradeJournalEntry[]
-          ).rows,
-        })
-      : { enabled: false, points: 0, applied: [] };
+    // Il bootstrap del lift costa 2000 repliche: si calcola solo se almeno una
+    // regola attiva ha un predicato chiuso. Con regole solo in prosa (il caso di
+    // oggi) la richiesta non deve pagarlo per ottenere zero punti.
+    const predicateWeightRules = predicateWeightEnabled
+      ? selectWeightedPredicateRules(memoryRulesUsed)
+      : { rules: [], predicateIds: [] };
+    const predicateWeightAdjustment =
+      predicateWeightRules.predicateIds.length > 0
+        ? computePredicateWeightAdjustment({
+            enabled: true,
+            candidate: {
+              market: candMarket,
+              // Direzione dell'operazione implicita nel gap: il modello non ha
+              // ancora risposto quando il punteggio viene composto.
+              direction: (candidate.gapPercent ?? 0) >= 0 ? 'LONG' : 'SHORT',
+            },
+            rules: predicateWeightRules.rules,
+            // I lift vengono dalla stessa misura di 7.1, sul diario di questo utente.
+            lifts: buildPredicateLift(
+              (getSharedAppState(aiMemoryScopeUidOf(res)).journalEntries ?? []) as TradeJournalEntry[]
+            ).rows,
+          })
+        : { enabled: predicateWeightEnabled, points: 0, applied: [] };
     const setupScoreForPrompt = applyWeightToScore(
       candidateSetupScore,
       predicateWeightAdjustment.points
