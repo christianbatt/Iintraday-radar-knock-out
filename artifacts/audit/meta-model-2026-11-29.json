@@ -20,7 +20,7 @@
     "excludedUnresolved": 96,
     "excludedMissingFeatures": 12
   },
-  "version": "ai-meta-model@1",
+  "version": "ai-meta-model@2",
   "config": {
     "folds": 5,
     "embargoBars": 48,
@@ -93,7 +93,7 @@
   },
   "archived": true,
   "verdict": "archived",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Feature causali, standardizzazione sul solo training, purge ed embargo applicati; sotto AUC 0,5 il modello è archiviato e non va usato per decidere.",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; sotto AUC 0,5 il modello è archiviato e non va usato per decidere.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",

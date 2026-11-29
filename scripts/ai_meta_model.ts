@@ -16,7 +16,6 @@ import path from 'node:path';
 
 import type { KnowledgeBar } from '../src/knowledge/shadowAlgorithms';
 import {
-  AI_META_MODEL_DEFAULTS,
   AI_META_MODEL_FEATURE_NAMES,
   buildEventFeatures,
   evaluateMetaModel,
@@ -35,7 +34,6 @@ interface DatasetRow {
   t0?: unknown;
   t1?: unknown;
   label?: unknown;
-  outcome?: unknown;
 }
 
 function readBarsByTicker(): Record<string, KnowledgeBar[]> {
@@ -63,7 +61,13 @@ const rows = Array.isArray(dataset.rows) ? dataset.rows : [];
 
 const samples: AiMetaSample[] = [];
 // `included*` sono i campioni entrati; `excluded*` quelli lasciati fuori, con il perché.
-const counts = { includedUpper: 0, includedLower: 0, excludedVertical: 0, excludedUnresolved: 0, excludedMissingFeatures: 0 };
+const counts = {
+  includedUpper: 0,
+  includedLower: 0,
+  excludedVertical: 0,
+  excludedUnresolved: 0,
+  excludedMissingFeatures: 0,
+};
 for (const row of rows) {
   const ticker = typeof row.ticker === 'string' ? row.ticker : null;
   const eventIndex = typeof row.eventIndex === 'number' ? row.eventIndex : null;
@@ -84,12 +88,12 @@ for (const row of rows) {
     counts.excludedMissingFeatures += 1;
     continue;
   }
-  // La finestra per la purga è in TEMPO (t0 → t1), non in indici di barra del
-  // ticker: gli indici locali di ticker diversi non sono confrontabili.
+  // La finestra per la purga è in TEMPO (t0 → t1): la conversione in slot
+  // assoluti la fa il modulo, qui si passano solo millisecondi.
   samples.push({
     t0,
     t1: typeof row.t1 === 'number' && Number.isFinite(row.t1) ? row.t1 : null,
-    features: [...features],
+    features,
     label: label === 1 ? 1 : 0,
   });
   if (label === 1) counts.includedUpper += 1;

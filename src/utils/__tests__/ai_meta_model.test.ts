@@ -36,7 +36,7 @@ function sample(index: number, features: number[], label: 0 | 1, horizon = 48): 
 
 function bars(closes: readonly number[]): KnowledgeBar[] {
   return closes.map((close, index) => ({
-    t: 1_700_000_000_000 + index * 300_000,
+    t: 1_700_000_000_000 + index * BAR_MS,
     o: close,
     h: close * 1.002,
     l: close * 0.998,
@@ -143,10 +143,9 @@ describe('8.2 meta-modello logistico', () => {
     // predice al contrario sul test. È il caso che un AUC onesto deve esporre.
     const regimeFlip = Array.from({ length: 200 }, (_, index) => {
       const feature = ((index * 7) % 20) / 10 - 1;
-      const firstHalf = index < 100;
       const positive = feature > 0;
-      const label = (firstHalf ? positive : !positive) ? 1 : 0;
-      return sample(index, [feature], label as 0 | 1);
+      const label: 0 | 1 = (index < 100 ? positive : !positive) ? 1 : 0;
+      return sample(index, [feature], label);
     });
     const bad = evaluateMetaModel(regimeFlip, { folds: 2, iterations: 200 });
     assert.ok((bad.pooled.auc as number) < 0.5, `AUC ${bad.pooled.auc}`);

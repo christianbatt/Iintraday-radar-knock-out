@@ -1,34 +1,33 @@
 /**
  * META-MODELLO LOGISTICO (punto 8.2) — cammina in avanti, non guarda avanti.
  *
- * Cosa fa: prende i campioni event-based di 8.1, costruisce feature **causali**
- * (solo barre fino all'evento) e stima una regressione logistica con validazione
- * walk-forward purged: per ogni blocco di test il modello vede solo il passato,
- * con purge dei campioni la cui finestra si sovrappone al test ed embargo dopo la
- * fine del test (`purgedKFold` di `shadowAlgorithms`, AFML cap. 7).
+ * Prende i campioni event-based di 8.1, costruisce feature **causali** (solo barre
+ * fino all'evento) e stima una regressione logistica con validazione walk-forward
+ * purged: per ogni blocco di test il modello vede solo il passato, con purge dei
+ * campioni la cui finestra si sovrappone al test ed embargo dopo la fine del test
+ * (`purgedKFold` di `shadowAlgorithms`, AFML cap. 7).
+ *
+ * UNITÀ DI TEMPO, una sola: i campioni hanno istanti in millisecondi (`t0`, `t1`);
+ * per la purga si convertono in slot di barra assoluti (`floor(tempo / barMs)`).
+ * Mai indici di barra locali: ogni ticker ha il proprio array che parte da zero.
  *
  * Perché è diagnostica e non una feature: questo modulo non è importato dal
  * percorso di scoring, dai gate o dagli handler. Il report in `artifacts/` dice
- * se il meta-modello batte il caso, e sotto AUC 0,5 il report si dichiara
- * `archived`: nessuno lo usa per decidere.
+ * se il meta-modello batte il caso, e sotto AUC 0,5 si dichiara `archived`.
  *
  * Ipotesi dichiarate:
- * - etichette binarie: `1` = barriera superiore, `0` = barriera inferiore. Le righe
- *   `VERTICAL` (label 0 in 8.1) e `UNRESOLVED` (label `null`) restano fuori: un
- *   terzo esito non è un problema a due classi, e un esito mancante non si inventa;
+ * - etichette binarie: `1` = barriera superiore, `0` = barriera inferiore. `VERTICAL`
+ *   e `UNRESOLVED` restano fuori: un terzo esito non è un problema a due classi;
  * - logistico con discesa del gradiente full-batch, inizializzazione a zero,
- *   iterazioni e L2 fissi: nessun campionamento casuale, nessun seme da scegliere;
- * - standardizzazione calcolata SOLO sul training di ogni fold (media e deviazione
- *   dei campioni di training), mai sull'intero dataset.
+ *   iterazioni e L2 fissi: nessun campione casuale, nessun seme da scegliere;
+ * - standardizzazione calcolata SOLO sul training di ogni fold.
  */
 
-import {
-  purgedKFold,
-  type PurgedFold,
-  type SampleSpan,
-} from '../knowledge/shadowAlgorithms';
+import { IND_BAR_MS } from '../config/tradingParams';
+import { purgedKFold, type SampleSpan } from '../knowledge/shadowAlgorithms';
 
-export const AI_META_MODEL_VERSION = 'ai-meta-model@1';
+/** Cambia con le unità/semantica del report: `@2` = purge su tempo assoluto. */
+export const AI_META_MODEL_VERSION = 'ai-meta-model@2';
 
 /** Feature: rendimenti passati, volatilità passata, range, ora del giorno. */
 export const AI_META_MODEL_FEATURE_NAMES = [
@@ -46,9 +45,9 @@ export interface AiMetaModelConfig {
   iterations: number;
   learningRate: number;
   l2: number;
-  /** Durata di una barra: serve a convertire i tempi in slot assoluti. */
+  /** Durata di una barra: converte i tempi in slot assoluti. */
   barMs: number;
-  /** Orizzonte usato quando manca l'istante di uscita dell'etichetta. */
+  /** Orizzonte di etichetta usato quando manca `t1`. */
   labelHorizonBars: number;
 }
 
@@ -58,39 +57,37 @@ export const AI_META_MODEL_DEFAULTS: AiMetaModelConfig = {
   iterations: 400,
   learningRate: 0.2,
   l2: 0.01,
-  barMs: 5 * 60_000,
+  barMs: IND_BAR_MS,
   labelHorizonBars: 48,
 };
 
+const MS_PER_DAY = 86_400_000;
+
 export interface AiMetaSample {
-  /** Istante dell'evento: ordine temporale della walk-forward. */
+  /** Istante dell'evento (ms): ordine temporale della walk-forward. */
   t0: number;
-  /** Istante di uscita dell'etichetta (barriera o verticale), `null` se manca. */
-  t1?: number | null;
+  /** Istante di uscita dell'etichetta (ms), `null` se sconosciuto. */
+  t1: number | null;
   features: number[];
   /** 1 = UPPER, 0 = LOWER. */
   label: 0 | 1;
 }
 
 /**
- * Finestra di un campione in SLOT ASSOLUTI (`tempo / durata barra`), non in
- * indici di barra locali: gli indici di due ticker partono entrambi da zero, e
- * confrontarli farebbe sembrare sovrapposti campioni che sono a giorni di
- * distanza (e viceversa). La purga deve ragionare sul tempo di mercato.
+ * Finestra di un campione in SLOT ASSOLUTI, cioè barre contate dall'epoca: due
+ * eventi sullo stesso intervallo di tempo si sovrappongono anche se vengono da
+ * ticker diversi, e due eventi sullo stesso indice locale ma a giorni di distanza
+ * non si toccano.
  */
 export function buildAbsoluteSpans(
   samples: readonly AiMetaSample[],
   config: Partial<AiMetaModelConfig> = {}
 ): SampleSpan[] {
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
-  const barMs = cfg.barMs > 0 ? cfg.barMs : AI_META_MODEL_DEFAULTS.barMs;
   return samples.map((sample) => {
-    const start = Math.floor(sample.t0 / barMs);
-    const endTime =
-      typeof sample.t1 === 'number' && Number.isFinite(sample.t1)
-        ? sample.t1
-        : sample.t0 + Math.max(1, Math.floor(cfg.labelHorizonBars)) * barMs;
-    return { startIndex: start, endIndex: Math.max(start, Math.floor(endTime / barMs)) };
+    const startIndex = Math.floor(sample.t0 / cfg.barMs);
+    const endTime = sample.t1 ?? sample.t0 + cfg.labelHorizonBars * cfg.barMs;
+    return { startIndex, endIndex: Math.max(startIndex, Math.floor(endTime / cfg.barMs)) };
   });
 }
 
@@ -99,7 +96,6 @@ export interface LogisticModel {
   weights: number[];
   means: number[];
   stds: number[];
-  config: AiMetaModelConfig;
 }
 
 function mean(values: readonly number[]): number {
@@ -119,17 +115,13 @@ function sigmoid(value: number): number {
   return exp / (1 + exp);
 }
 
-/** Vettori standardizzati con le statistiche del training passato. */
-export function standardizeWith(
+/** Standardizza con statistiche date; una deviazione nulla vale 1. */
+function standardizeWith(
   features: readonly number[],
   means: readonly number[],
   stds: readonly number[]
 ): number[] {
-  return features.map((value, index) => {
-    const mu = means[index] ?? 0;
-    const sd = stds[index] ?? 1;
-    return (value - mu) / (sd > 1e-9 ? sd : 1);
-  });
+  return features.map((value, index) => (value - (means[index] ?? 0)) / Math.max(stds[index] ?? 1, 1e-9));
 }
 
 /** Addestra il logistico sul training del fold. Deterministico: nessuna seed. */
@@ -155,6 +147,7 @@ export function trainLogistic(
   const weights = new Array(dimension).fill(0);
   let bias = 0;
   const n = Math.max(1, rows.length);
+  const round = (value: number) => Math.round(value * 1e8) / 1e8;
   for (let iteration = 0; iteration < cfg.iterations; iteration += 1) {
     const gradW = new Array(dimension).fill(0);
     let gradB = 0;
@@ -165,13 +158,11 @@ export function trainLogistic(
       gradB += error;
     }
     for (let index = 0; index < dimension; index += 1) {
-      weights[index] -= cfg.learningRate * (gradW[index] / n + cfg.l2 * weights[index]);
-      weights[index] = Math.round(weights[index] * 1e8) / 1e8;
+      weights[index] = round(weights[index] - cfg.learningRate * (gradW[index] / n + cfg.l2 * weights[index]));
     }
-    bias -= cfg.learningRate * (gradB / n);
-    bias = Math.round(bias * 1e8) / 1e8;
+    bias = round(bias - cfg.learningRate * (gradB / n));
   }
-  return { bias, weights, means, stds, config: cfg };
+  return { bias, weights, means, stds };
 }
 
 export function predictProbability(model: LogisticModel, features: readonly number[]): number {
@@ -182,16 +173,18 @@ export function predictProbability(model: LogisticModel, features: readonly numb
 
 /** AUC di Mann-Whitney con spareggi a 0,5. `null` se manca una delle classi. */
 export function rocAuc(labels: readonly number[], probabilities: readonly number[]): number | null {
-  const pairs = labels
-    .map((label, index) => ({ label, p: probabilities[index] }))
-    .filter((pair) => Number.isFinite(pair.p) && (pair.label === 0 || pair.label === 1));
-  const positives = pairs.filter((pair) => pair.label === 1);
-  const negatives = pairs.filter((pair) => pair.label === 0);
+  if (labels.length !== probabilities.length || !probabilities.every(Number.isFinite)) return null;
+  const positives: number[] = [];
+  const negatives: number[] = [];
+  labels.forEach((label, index) => {
+    if (label === 1) positives.push(probabilities[index]);
+    else if (label === 0) negatives.push(probabilities[index]);
+  });
   if (positives.length === 0 || negatives.length === 0) return null;
   let score = 0;
   for (const positive of positives) {
     for (const negative of negatives) {
-      score += positive.p > negative.p ? 1 : positive.p === negative.p ? 0.5 : 0;
+      score += positive > negative ? 1 : positive === negative ? 0.5 : 0;
     }
   }
   return Math.round((score / (positives.length * negatives.length)) * 10_000) / 10_000;
@@ -227,9 +220,8 @@ export interface AiMetaModelReport {
     auc: number | null;
     brier: number | null;
     /**
-     * Brier del predittore costante alla frequenza di classe del campione: se il
-     * modello non scende sotto questo numero, non sa nulla che la base rate non
-     * dicesse già.
+     * Brier del predittore costante alla frequenza di classe: se il modello non
+     * scende sotto questo numero, non sa nulla che la base rate non dicesse già.
      */
     brierBaseline: number | null;
   };
@@ -240,59 +232,45 @@ export interface AiMetaModelReport {
 }
 
 /**
- * Walk-forward: i campioni vanno passati già ordinati per tempo. Per ogni blocco
- * di test si tengono solo i campioni di training che FINISCONO prima dell'inizio
- * del test, meno l'embargo: è la differenza fra una k-fold purged e una
- * validazione che cammina in avanti.
+ * Walk-forward sopra una purged k-fold: i blocchi di test sono contigui in ordine
+ * di tempo e il training tiene solo i campioni che FINISCONO prima dell'inizio
+ * del test, meno l'embargo. È questa restrizione a rendere la validazione "in
+ * avanti"; `purgedKFold` da sola allenerebbe anche sul futuro.
  */
-export function walkForwardFoldReports(
+function walkForwardPurgedFolds(
   samples: readonly AiMetaSample[],
-  spans: readonly SampleSpan[],
-  config: Partial<AiMetaModelConfig> = {}
+  config: AiMetaModelConfig
 ): { folds: AiMetaModelFoldReport[]; predictions: { label: 0 | 1; probability: number }[] } {
-  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
-  const rawFolds: PurgedFold[] = purgedKFold([...spans], cfg.folds, cfg.embargoBars);
+  const spans = buildAbsoluteSpans(samples, config);
   const folds: AiMetaModelFoldReport[] = [];
   const predictions: { label: 0 | 1; probability: number }[] = [];
 
-  for (const fold of rawFolds) {
+  for (const fold of purgedKFold(spans, config.folds, config.embargoBars)) {
     const testStartBar = Math.min(...fold.testIndices.map((index) => spans[index].startIndex));
-    const pastIndices = fold.trainIndices.filter(
-      (index) => spans[index].endIndex < testStartBar - cfg.embargoBars
-    );
+    const trainSamples = fold.trainIndices
+      .filter((index) => spans[index].endIndex < testStartBar - config.embargoBars)
+      .map((index) => samples[index]);
     const testSamples = fold.testIndices.map((index) => samples[index]);
-    const trainSamples = pastIndices.map((index) => samples[index]);
-
-    if (trainSamples.length < 2 || testSamples.length === 0) {
-      folds.push({
-        fold: fold.fold,
-        trainSize: trainSamples.length,
-        testSize: testSamples.length,
-        purged: fold.purgedIndices.length,
-        embargoed: fold.embargoIndices.length,
-        evaluated: false,
-        auc: null,
-        brier: null,
-      });
-      continue;
-    }
-
-    const model = trainLogistic(trainSamples, cfg);
-    const probabilities = testSamples.map((sample) => predictProbability(model, sample.features));
-    const labels = testSamples.map((sample) => sample.label);
-    for (let index = 0; index < testSamples.length; index += 1) {
-      predictions.push({ label: labels[index], probability: probabilities[index] });
-    }
-    folds.push({
+    const base = {
       fold: fold.fold,
       trainSize: trainSamples.length,
       testSize: testSamples.length,
       purged: fold.purgedIndices.length,
       embargoed: fold.embargoIndices.length,
-      evaluated: true,
-      auc: rocAuc(labels, probabilities),
-      brier: brierScore(labels, probabilities),
+    };
+
+    if (trainSamples.length < 2 || testSamples.length === 0) {
+      folds.push({ ...base, evaluated: false, auc: null, brier: null });
+      continue;
+    }
+
+    const model = trainLogistic(trainSamples, config);
+    const probabilities = testSamples.map((sample) => predictProbability(model, sample.features));
+    const labels = testSamples.map((sample) => sample.label);
+    testSamples.forEach((sample, index) => {
+      predictions.push({ label: sample.label, probability: probabilities[index] });
     });
+    folds.push({ ...base, evaluated: true, auc: rocAuc(labels, probabilities), brier: brierScore(labels, probabilities) });
   }
 
   return { folds, predictions };
@@ -304,24 +282,18 @@ export function evaluateMetaModel(
   config: Partial<AiMetaModelConfig> = {}
 ): AiMetaModelReport {
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
-  // Ordine temporale stretto: a parità di istante si usa l'indice della barra.
+  // Ordine strettamente temporale: a parità di istante, prima l'uscita più corta.
   const ordered = [...samples].sort((a, b) => a.t0 - b.t0 || (a.t1 ?? 0) - (b.t1 ?? 0));
-  const spans: SampleSpan[] = buildAbsoluteSpans(ordered, cfg);
-  const { folds, predictions } = walkForwardFoldReports(ordered, spans, cfg);
+  const { folds, predictions } = walkForwardPurgedFolds(ordered, cfg);
   const labels = predictions.map((row) => row.label);
   const probabilities = predictions.map((row) => row.probability);
   const auc = rocAuc(labels, probabilities);
   const brier = brierScore(labels, probabilities);
   const positives = ordered.filter((sample) => sample.label === 1).length;
-  const pooledPositiveRate =
-    predictions.length > 0
-      ? predictions.filter((row) => row.label === 1).length / predictions.length
-      : null;
+  const predictionPositives = predictions.filter((row) => row.label === 1).length;
+  const positiveRate = predictionPositives / Math.max(1, predictions.length);
   const brierBaseline =
-    pooledPositiveRate === null
-      ? null
-      : Math.round(pooledPositiveRate * (1 - pooledPositiveRate) * 10_000) / 10_000;
-
+    predictions.length === 0 ? null : Math.round(positiveRate * (1 - positiveRate) * 10_000) / 10_000;
   const verdict: AiMetaModelReport['verdict'] =
     auc === null ? 'insufficient' : auc < 0.5 ? 'archived' : 'kept';
 
@@ -336,9 +308,9 @@ export function evaluateMetaModel(
     archived: verdict === 'archived',
     verdict,
     note:
-      'Diagnostica: nessun effetto su selezione, gate o punteggi. Feature causali, ' +
-      'standardizzazione sul solo training, purge ed embargo applicati; sotto AUC 0,5 il ' +
-      'modello è archiviato e non va usato per decidere.',
+      'Diagnostica: nessun effetto su selezione, gate o punteggi. Purge ed embargo su slot di ' +
+      'barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; ' +
+      'sotto AUC 0,5 il modello è archiviato e non va usato per decidere.',
   };
 }
 
@@ -347,7 +319,7 @@ export function evaluateMetaModel(
  * cambia le barre successive e verifica che le feature non si muovano.
  */
 export function buildEventFeatures(
-  bars: readonly { o: number; h: number; l: number; c: number; t: number }[],
+  bars: readonly { h: number; l: number; c: number; t: number }[],
   eventIndex: number
 ): number[] | null {
   if (!Number.isInteger(eventIndex) || eventIndex < 21 || eventIndex >= bars.length) return null;
@@ -364,14 +336,8 @@ export function buildEventFeatures(
     returns.reduce((total, value) => total + (value - mu) ** 2, 0) / returns.length
   );
   const bar = bars[eventIndex];
-  const barOfDay = ((bar.t % 86_400_000) + 86_400_000) % 86_400_000 / 86_400_000;
-  const range = bar.c > 0 && Number.isFinite(bar.h) && Number.isFinite(bar.l) ? (bar.h - bar.l) / bar.c : 0;
-  return [
-    Math.round(ret(1) * 1e6) / 1e6,
-    Math.round(ret(5) * 1e6) / 1e6,
-    Math.round(ret(20) * 1e6) / 1e6,
-    Math.round(volatility * 1e6) / 1e6,
-    Math.round(range * 1e6) / 1e6,
-    Math.round(barOfDay * 1e6) / 1e6,
-  ];
+  const barOfDay = (((bar.t % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY) / MS_PER_DAY;
+  const range = Number.isFinite(bar.h) && Number.isFinite(bar.l) ? (bar.h - bar.l) / bar.c : 0;
+  const round6 = (value: number) => Math.round(value * 1e6) / 1e6;
+  return [ret(1), ret(5), ret(20), volatility, range, barOfDay].map(round6);
 }
