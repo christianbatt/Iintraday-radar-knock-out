@@ -60,7 +60,6 @@ for (const fold of report.folds) {
 const ci = report.pooled.aucCi;
 const primary = report.dayStratified;
 const primaryCi = primary.dayAucCi;
-const normalizedCi = primary.normalizedAucCi;
 console.log(
   `primaria, media delle AUC giornaliere (un giorno un peso): ${primary.meanDayAuc ?? '—'} ` +
     `[IC per giorno ${primaryCi ? `${primaryCi.lower}–${primaryCi.upper}` : '—'} su ` +
@@ -71,10 +70,6 @@ console.log(
   `diagnostica, pooled out-of-fold: n ${report.pooled.n} · AUC ${report.pooled.auc ?? '—'} ` +
     `[IC ${ci ? `${ci.lower}–${ci.upper}` : '—'}] · Brier ${report.pooled.brier ?? '—'} ` +
     `(costante ${report.pooled.brierBaseline ?? '—'}) · vs caso: ${report.pooled.vsChance} — non decide`
-);
-console.log(
-  `diagnostica, ranghi dentro il giorno: AUC ${primary.normalizedAuc ?? '—'} ` +
-    `[IC per righe ${normalizedCi ? `${normalizedCi.lower}–${normalizedCi.upper}` : '—'}, ottimistico] — non decide`
 );
 if (report.verdict === 'insufficient') {
   console.log('campione o etichette insufficienti: il modello non è valutabile e non si dichiara nulla di più.');

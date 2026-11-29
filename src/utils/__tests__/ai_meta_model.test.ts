@@ -146,9 +146,13 @@ describe('8.2 meta-modello logistico', () => {
     assert.ok(detailed.every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.day)));
     assert.ok(detailed.every((row) => row.ticker === 'AAA'));
     assert.equal(new Set(detailed.map((row) => row.day)).size, 4, 'il primo giorno non entra nelle predizioni');
-    // Lettura dentro il giorno: presente e distinta dal pool.
+    // Lettura dentro il giorno: una sola AUC, senza terze letture.
     assert.ok(report.dayStratified.meanDayAuc !== null);
-    assert.ok(report.dayStratified.normalizedAuc !== null);
+    assert.equal(
+      Object.keys(report.dayStratified).sort().join(','),
+      'dayAucCi,evaluatedDays,meanDayAuc',
+      'nel report c\'è una sola AUC dentro il giorno'
+    );
   });
 
   it('bootstrap AUC: deterministico, dentro [0,1] e sensibile al segnale', () => {
@@ -202,7 +206,7 @@ describe('8.2 meta-modello logistico', () => {
     const summary = dayStratifiedAuc(dayPredictions, { bootstrapResamples: 200 });
     assert.equal(summary.meanDayAuc, 0.5);
     assert.equal(summary.evaluatedDays, 4);
-    assert.ok(summary.dayAucCi && summary.normalizedAucCi);
+    assert.ok(summary.dayAucCi);
     // Un giorno a classe singola non è un cluster utilizzabile: resta fuori.
     const singleClass = [
       ...dayPredictions,
@@ -334,14 +338,9 @@ describe('8.2 meta-modello logistico', () => {
     });
     assert.ok((composition.pooled.auc as number) < 0.45, `pooled ${composition.pooled.auc}`);
     assert.equal(composition.pooled.vsChance, 'below', 'il pooled resta una diagnosi sotto 0,5');
-    // Le AUC dei singoli giorni sono 1: i ranghi percentile dentro il giorno lo
-    // dicono (0,68 perché le coppie fra giorni valgono mezzo), mentre il pool
-    // scende a 0,19 per la sola composizione.
+    // Le AUC dei singoli giorni sono 1, mentre il pool scende a 0,19 per la sola
+    // composizione: il verdetto segue la media per giorno.
     assert.equal(composition.dayStratified.meanDayAuc, 1);
-    assert.ok(
-      (composition.dayStratified.normalizedAuc as number) > 0.6,
-      `dentro i giorni ${composition.dayStratified.normalizedAuc}`
-    );
     assert.equal(composition.verdict, 'kept', 'ranking perfetto dentro i giorni: nessuna archiviazione');
     assert.equal(composition.archived, false);
     assert.equal(composition.vsChance, 'above');

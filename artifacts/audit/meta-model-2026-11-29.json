@@ -20,7 +20,7 @@
     "excludedUnresolved": 96,
     "excludedMissingFeatures": 12
   },
-  "version": "ai-meta-model@6",
+  "version": "ai-meta-model@7",
   "config": {
     "embargoBars": 48,
     "iterations": 400,
@@ -131,19 +131,11 @@
       "skipped": 0,
       "clusters": 5,
       "clustersSkipped": 0
-    },
-    "normalizedAuc": 0.5031,
-    "normalizedAucCi": {
-      "level": 0.95,
-      "lower": 0.4664,
-      "upper": 0.5403,
-      "resamples": 2000,
-      "skipped": 0
     }
   },
   "archived": false,
   "verdict": "indistinguishable",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. La metrica primaria ha un solo estimando dichiarato, \"l'AUC di una giornata tipica\": media delle AUC giornaliere con un giorno un peso (`meanDayAuc`). Il verdetto lo decide l'intervallo per giorno (`dayAucCi`), non il punto: `archived` solo se sta tutto sotto 0,5, `kept` solo se sta tutto sopra, altrimenti `indistinguishable`. L'intervallo ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni con reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno condividono regime, barre ed eventi sovrapposti; con pochi giorni valutati è grossolano e non va letto come asintotico. `normalizedAuc`/`normalizedAucCi` e l'AUC pooled restano diagnostici (il pool dei ranghi mescola coppie fra giorni, il bootstrap per righe è ottimistico) e non decidono.",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. La metrica primaria ha un solo estimando dichiarato, \"l'AUC di una giornata tipica\": media delle AUC giornaliere con un giorno un peso (`meanDayAuc`). Il verdetto lo decide l'intervallo per giorno (`dayAucCi`), non il punto: `archived` solo se sta tutto sotto 0,5, `kept` solo se sta tutto sopra, altrimenti `indistinguishable`. L'intervallo ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni con reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno condividono regime, barre ed eventi sovrapposti; con pochi giorni valutati è grossolano e non va letto come asintotico. L'AUC pooled con il suo IC resta nel report come diagnostica (la quota UPPER cambia molto da giorno a giorno) e non decide: dentro il giorno c'è una sola AUC, `meanDayAuc`.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",

@@ -31,10 +31,11 @@ import { IND_BAR_MS } from '../config/tradingParams';
 import type { SampleSpan } from '../knowledge/shadowAlgorithms';
 
 /**
- * Cambia con le unità o la semantica del report: `@6` = verdetto sull'intervallo
- * per giorno e un solo estimando (media delle AUC giornaliere, un giorno un peso).
+ * Cambia con le unità o la semantica del report: `@7` = una sola AUC dentro il
+ * giorno (media per giorno, un giorno un peso) e il pooled come diagnostica;
+ * l'AUC sui ranghi percentile è stata rimossa.
  */
-export const AI_META_MODEL_VERSION = 'ai-meta-model@6';
+export const AI_META_MODEL_VERSION = 'ai-meta-model@7';
 
 /** Feature: rendimenti passati, volatilità passata, range, ora del giorno. */
 export const AI_META_MODEL_FEATURE_NAMES = [
@@ -426,8 +427,10 @@ export function bootstrapDayAucInterval(
 
 /**
  * AUC "dentro il giorno": media delle AUC dei singoli giorni, **un giorno un
- * peso** (metrica primaria, con il suo intervallo per giorno), e AUC sui ranghi
- * percentile dentro ogni giorno (diagnostica).
+ * peso**, con il suo intervallo per giorno. È l'unica AUC dentro il giorno nel
+ * report: il pool dei ranghi percentile che stava qui è stato tolto, perché era
+ * una terza lettura che mescolava coppie fra giorni e si portava dietro un
+ * bootstrap i.i.d. sulle righe, ottimistico.
  *
  * Un solo estimando, dichiarato: "l'AUC di una giornata tipica". Pesare per
  * numero di eventi risponderebbe a un'altra domanda (l'evento medio) e darebbe a
@@ -447,35 +450,10 @@ export function dayStratifiedAuc(
 ): {
   meanDayAuc: number | null;
   evaluatedDays: number;
-  /** Primario: ricampiona i giorni. */
   dayAucCi: DayClusterInterval | null;
-  /** Diagnostica: pool dei ranghi percentile, con bootstrap i.i.d. sulle righe. */
-  normalizedAuc: number | null;
-  normalizedAucCi: BootstrapInterval | null;
 } {
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
-  const entries = dayAucEntries(predictions);
-  const evaluated = entries.filter((entry) => entry.auc !== null);
-
-  const normalizedProbabilities: number[] = [];
-  const normalizedLabels: number[] = [];
-  for (const entry of entries) {
-    const sorted = entry.probabilities.map((p, index) => ({ index, p })).sort((a, b) => a.p - b.p);
-    const ranks = new Array<number>(entry.probabilities.length).fill(0);
-    let cursor = 0;
-    while (cursor < sorted.length) {
-      let last = cursor;
-      while (last + 1 < sorted.length && sorted[last + 1].p === sorted[cursor].p) last += 1;
-      const rank = sorted.length === 1 ? 0.5 : (cursor + last) / 2 / (sorted.length - 1);
-      for (let index = cursor; index <= last; index += 1) ranks[sorted[index].index] = rank;
-      cursor = last + 1;
-    }
-    entry.labels.forEach((label, index) => {
-      normalizedLabels.push(label);
-      normalizedProbabilities.push(ranks[index]);
-    });
-  }
-
+  const evaluated = dayAucEntries(predictions).filter((entry) => entry.auc !== null);
   const round4 = (value: number) => Math.round(value * 10_000) / 10_000;
   return {
     meanDayAuc:
@@ -484,8 +462,6 @@ export function dayStratifiedAuc(
         : round4(evaluated.reduce((total, entry) => total + (entry.auc as number), 0) / evaluated.length),
     evaluatedDays: evaluated.length,
     dayAucCi: bootstrapDayAucInterval(predictions, cfg),
-    normalizedAuc: rocAuc(normalizedLabels, normalizedProbabilities),
-    normalizedAucCi: bootstrapAucInterval(normalizedLabels, normalizedProbabilities, cfg),
   };
 }
 
@@ -544,9 +520,6 @@ export interface AiMetaModelReport {
     evaluatedDays: number;
     /** Intervallo primario: ricampiona i giorni (cluster), non le righe. */
     dayAucCi: DayClusterInterval | null;
-    /** Diagnostica: pool dei ranghi percentile, IC i.i.d. sulle righe (ottimistico). */
-    normalizedAuc: number | null;
-    normalizedAucCi: BootstrapInterval | null;
   };
   /** Archiviato solo se l'intervallo per giorno sta TUTTO sotto 0,5. */
   archived: boolean;
@@ -779,9 +752,9 @@ export function evaluateMetaModel(
       'ricampiona i GIORNI, non le righe (cluster bootstrap a due stadi: giorni con ' +
       'reimmissione, poi righe dentro il giorno), perché righe dello stesso giorno condividono ' +
       'regime, barre ed eventi sovrapposti; con pochi giorni valutati è grossolano e non va ' +
-      'letto come asintotico. `normalizedAuc`/`normalizedAucCi` e l\'AUC pooled restano ' +
-      'diagnostici (il pool dei ranghi mescola coppie fra giorni, il bootstrap per righe è ' +
-      'ottimistico) e non decidono.',
+      'letto come asintotico. L\'AUC pooled con il suo IC resta nel report come diagnostica ' +
+      '(la quota UPPER cambia molto da giorno a giorno) e non decide: dentro il giorno c\'è una ' +
+      'sola AUC, `meanDayAuc`.',
   };
 }
 
