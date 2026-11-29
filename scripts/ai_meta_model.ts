@@ -1,9 +1,8 @@
 /**
  * META-MODELLO LOGISTICO SUL DATASET 8.1 (punto 8.2).
  *
- * Legge `artifacts/datasets/events-2026-11-29.json` e le barre che lo hanno
- * prodotto, costruisce le feature causali di ogni evento e valuta il logistico
- * in walk-forward purged (purge + embargo). Scrive il report in `artifacts/audit/`.
+ * Legge i campioni (dataset + barre), valuta il logistico in walk-forward purged
+ * con blocchi di calendario e scrive il report in `artifacts/audit/`.
  *
  * Nessun `generatedAt`: a parità di dataset e configurazione il report è identico,
  * quindi due esecuzioni si possono confrontare con `cmp`.
@@ -14,100 +13,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { KnowledgeBar } from '../src/knowledge/shadowAlgorithms';
 import {
   AI_META_MODEL_FEATURE_NAMES,
-  buildEventFeatures,
   evaluateMetaModel,
-  type AiMetaSample,
 } from '../src/server/aiMetaModel';
+import { loadMetaSamples } from './ai_meta_samples';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'artifacts', 'audit');
 const OUT_PATH = path.join(OUT_DIR, 'meta-model-2026-11-29.json');
-const DATASET_PATH = path.join(ROOT, 'artifacts', 'datasets', 'events-2026-11-29.json');
-const BARS_PATH = path.join(ROOT, 'artifacts', 'shadow_v1_live', 'bars.json');
 
-interface DatasetRow {
-  ticker?: unknown;
-  eventIndex?: unknown;
-  t0?: unknown;
-  t1?: unknown;
-  label?: unknown;
-}
-
-function readBarsByTicker(): Record<string, KnowledgeBar[]> {
-  const byTicker: Record<string, KnowledgeBar[]> = {};
-  if (!fs.existsSync(BARS_PATH)) return byTicker;
-  const parsed = JSON.parse(fs.readFileSync(BARS_PATH, 'utf8')) as { entries?: unknown };
-  const entries = Array.isArray(parsed.entries)
-    ? parsed.entries
-    : parsed.entries && typeof parsed.entries === 'object'
-      ? Object.values(parsed.entries)
-      : [];
-  for (const entry of entries as Array<{ ticker?: unknown; bars?: unknown }>) {
-    if (!entry || typeof entry.ticker !== 'string' || !Array.isArray(entry.bars)) continue;
-    byTicker[entry.ticker] = entry.bars as KnowledgeBar[];
-  }
-  return byTicker;
-}
-
-const datasetExists = fs.existsSync(DATASET_PATH);
-const dataset = datasetExists
-  ? (JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')) as { rows?: DatasetRow[] })
-  : { rows: [] };
-const barsByTicker = readBarsByTicker();
-const rows = Array.isArray(dataset.rows) ? dataset.rows : [];
-
-const samples: AiMetaSample[] = [];
-// `included*` sono i campioni entrati; `excluded*` quelli lasciati fuori, con il perché.
-const counts = {
-  includedUpper: 0,
-  includedLower: 0,
-  excludedVertical: 0,
-  excludedUnresolved: 0,
-  excludedMissingFeatures: 0,
-};
-for (const row of rows) {
-  const ticker = typeof row.ticker === 'string' ? row.ticker : null;
-  const eventIndex = typeof row.eventIndex === 'number' ? row.eventIndex : null;
-  const t0 = typeof row.t0 === 'number' ? row.t0 : null;
-  const label = row.label;
-  if (label !== 1 && label !== -1) {
-    if (label === 0) counts.excludedVertical += 1;
-    else counts.excludedUnresolved += 1;
-    continue;
-  }
-  if (!ticker || eventIndex === null || t0 === null) {
-    counts.excludedMissingFeatures += 1;
-    continue;
-  }
-  const bars = barsByTicker[ticker];
-  const features = bars ? buildEventFeatures(bars, eventIndex) : null;
-  if (!features) {
-    counts.excludedMissingFeatures += 1;
-    continue;
-  }
-  // La finestra per la purga è in TEMPO (t0 → t1): la conversione in slot
-  // assoluti la fa il modulo, qui si passano solo millisecondi.
-  samples.push({
-    t0,
-    t1: typeof row.t1 === 'number' && Number.isFinite(row.t1) ? row.t1 : null,
-    features,
-    label: label === 1 ? 1 : 0,
-  });
-  if (label === 1) counts.includedUpper += 1;
-  else counts.includedLower += 1;
-}
-
+const { samples, counts, rows, datasetExists, sources } = loadMetaSamples();
 const report = evaluateMetaModel(samples);
 
 const output = {
-  source: {
-    dataset: path.relative(ROOT, DATASET_PATH),
-    bars: path.relative(ROOT, BARS_PATH),
-    datasetExists,
-  },
+  source: { ...sources, datasetExists },
   features: AI_META_MODEL_FEATURE_NAMES,
   purgeUnits: 'absolute_bar_slots (t / barMs): gli indici di barra locali di ticker diversi non sono confrontabili',
   sampleCounts: counts,
@@ -122,7 +42,7 @@ const output = {
 
 console.log('== Meta-modello logistico (8.2) ==');
 console.log(
-  `dataset: ${datasetExists ? 'presente' : 'ASSENTE'} · righe ${rows.length} · campioni ${report.samples} ` +
+  `dataset: ${datasetExists ? 'presente' : 'ASSENTE'} · righe ${rows} · campioni ${report.samples} ` +
     `(UPPER ${report.positives}, LOWER ${report.negatives}) · conteggi ${JSON.stringify(counts)}`
 );
 console.log(

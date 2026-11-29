@@ -1,0 +1,707 @@
+{
+  "source": {
+    "dataset": "artifacts/datasets/events-2026-11-29.json",
+    "bars": "artifacts/shadow_v1_live/bars.json",
+    "datasetExists": true
+  },
+  "sampleCounts": {
+    "includedUpper": 505,
+    "includedLower": 846,
+    "excludedVertical": 477,
+    "excludedUnresolved": 96,
+    "excludedMissingFeatures": 12
+  },
+  "datasetRows": 1936,
+  "config": {
+    "embargoBars": 48,
+    "iterations": 400,
+    "learningRate": 0.2,
+    "l2": 0.01,
+    "barMs": 300000,
+    "labelHorizonBars": 48,
+    "minTestSamplesPerDay": 20,
+    "minTrainSamples": 60,
+    "bootstrapResamples": 2000,
+    "bootstrapSeed": 20261129
+  },
+  "predictions": {
+    "n": 1173,
+    "days": [
+      "2026-11-19",
+      "2026-11-20",
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-25"
+    ],
+    "pooled": {
+      "n": 1173,
+      "upper": 407,
+      "lower": 766,
+      "upperShare": 0.347,
+      "auc": 0.459,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.4237,
+        "upper": 0.4927,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.2785,
+      "meanProbability": 0.3385,
+      "meanProbabilityUpper": 0.3117,
+      "meanProbabilityLower": 0.3528,
+      "recallUpperAtHalf": 0.059,
+      "recallLowerAtHalf": 0.8277,
+      "balancedAccuracy": 0.4434
+    }
+  },
+  "byPeriod": {
+    "firstHalf": {
+      "days": [
+        "2026-11-19",
+        "2026-11-20",
+        "2026-11-23"
+      ],
+      "n": 784,
+      "upper": 179,
+      "lower": 605,
+      "upperShare": 0.2283,
+      "auc": 0.4459,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.3914,
+        "upper": 0.4938,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.2543,
+      "meanProbability": 0.3592,
+      "meanProbabilityUpper": 0.3304,
+      "meanProbabilityLower": 0.3678,
+      "recallUpperAtHalf": 0.1341,
+      "recallLowerAtHalf": 0.7818,
+      "balancedAccuracy": 0.458
+    },
+    "secondHalf": {
+      "days": [
+        "2026-11-24",
+        "2026-11-25"
+      ],
+      "n": 389,
+      "upper": 228,
+      "lower": 161,
+      "upperShare": 0.5861,
+      "auc": 0.5132,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.4578,
+        "upper": 0.5713,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.3273,
+      "meanProbability": 0.2967,
+      "meanProbabilityUpper": 0.297,
+      "meanProbabilityLower": 0.2964,
+      "recallUpperAtHalf": 0,
+      "recallLowerAtHalf": 1,
+      "balancedAccuracy": 0.5
+    },
+    "differenceSecondMinusFirst": {
+      "estimate": 0.0673,
+      "lower": -0.0082,
+      "upper": 0.143,
+      "resamples": 1000
+    }
+  },
+  "pooledVsWithinDay": {
+    "pooledAuc": 0.459,
+    "weightedMeanDayAuc": 0.5052,
+    "normalizedAuc": 0.5031,
+    "normalizedAucCi": {
+      "level": 0.95,
+      "lower": 0.466,
+      "upper": 0.5403,
+      "resamples": 1000,
+      "skipped": 0
+    }
+  },
+  "byDay": [
+    {
+      "day": "2026-11-19",
+      "n": 329,
+      "upper": 47,
+      "lower": 282,
+      "upperShare": 0.1429,
+      "auc": 0.4917,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.3717,
+        "upper": 0.616,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.304,
+      "meanProbability": 0.466,
+      "meanProbabilityUpper": 0.4614,
+      "meanProbabilityLower": 0.4668,
+      "recallUpperAtHalf": 0.4681,
+      "recallLowerAtHalf": 0.5319,
+      "balancedAccuracy": 0.5
+    },
+    {
+      "day": "2026-11-20",
+      "n": 271,
+      "upper": 74,
+      "lower": 197,
+      "upperShare": 0.2731,
+      "auc": 0.6589,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.5817,
+        "upper": 0.7306,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.1925,
+      "meanProbability": 0.3379,
+      "meanProbabilityUpper": 0.3728,
+      "meanProbabilityLower": 0.3247,
+      "recallUpperAtHalf": 0.027,
+      "recallLowerAtHalf": 1,
+      "balancedAccuracy": 0.5135
+    },
+    {
+      "day": "2026-11-23",
+      "n": 184,
+      "upper": 58,
+      "lower": 126,
+      "upperShare": 0.3152,
+      "auc": 0.4209,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.3277,
+        "upper": 0.5216,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.2564,
+      "meanProbability": 0.1998,
+      "meanProbabilityUpper": 0.1701,
+      "meanProbabilityLower": 0.2135,
+      "recallUpperAtHalf": 0,
+      "recallLowerAtHalf": 1,
+      "balancedAccuracy": 0.5
+    },
+    {
+      "day": "2026-11-24",
+      "n": 167,
+      "upper": 55,
+      "lower": 112,
+      "upperShare": 0.3293,
+      "auc": 0.3985,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.3033,
+        "upper": 0.4922,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.2303,
+      "meanProbability": 0.288,
+      "meanProbabilityUpper": 0.2786,
+      "meanProbabilityLower": 0.2927,
+      "recallUpperAtHalf": 0,
+      "recallLowerAtHalf": 1,
+      "balancedAccuracy": 0.5
+    },
+    {
+      "day": "2026-11-25",
+      "n": 222,
+      "upper": 173,
+      "lower": 49,
+      "upperShare": 0.7793,
+      "auc": 0.4876,
+      "aucCi": {
+        "level": 0.95,
+        "lower": 0.4071,
+        "upper": 0.5734,
+        "resamples": 600,
+        "skipped": 0
+      },
+      "brier": 0.4002,
+      "meanProbability": 0.3033,
+      "meanProbabilityUpper": 0.3028,
+      "meanProbabilityLower": 0.3051,
+      "recallUpperAtHalf": 0,
+      "recallLowerAtHalf": 1,
+      "balancedAccuracy": 0.5
+    }
+  ],
+  "covariateByDay": [
+    {
+      "day": "2026-11-19",
+      "meanRet1": -0.0014,
+      "meanVol20": 0.0049
+    },
+    {
+      "day": "2026-11-20",
+      "meanRet1": -0.0049,
+      "meanVol20": 0.006
+    },
+    {
+      "day": "2026-11-23",
+      "meanRet1": 0.0102,
+      "meanVol20": 0.0166
+    },
+    {
+      "day": "2026-11-24",
+      "meanRet1": -0.0036,
+      "meanVol20": 0.0059
+    },
+    {
+      "day": "2026-11-25",
+      "meanRet1": -0.0026,
+      "meanVol20": 0.009
+    }
+  ],
+  "byTicker": {
+    "minEvents": 20,
+    "evaluated": 20,
+    "belowChance": 12,
+    "tickers": [
+      {
+        "ticker": "MARA",
+        "n": 100,
+        "upper": 34,
+        "lower": 66,
+        "upperShare": 0.34,
+        "auc": 0.4345,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.31,
+          "upper": 0.5615,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.3045,
+        "meanProbability": 0.3319,
+        "meanProbabilityUpper": 0.2805,
+        "meanProbabilityLower": 0.3584,
+        "recallUpperAtHalf": 0.0588,
+        "recallLowerAtHalf": 0.8182,
+        "balancedAccuracy": 0.4385
+      },
+      {
+        "ticker": "MSTR",
+        "n": 79,
+        "upper": 26,
+        "lower": 53,
+        "upperShare": 0.3291,
+        "auc": 0.5189,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3796,
+          "upper": 0.6495,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2608,
+        "meanProbability": 0.3251,
+        "meanProbabilityUpper": 0.3101,
+        "meanProbabilityLower": 0.3324,
+        "recallUpperAtHalf": 0.0385,
+        "recallLowerAtHalf": 0.8491,
+        "balancedAccuracy": 0.4438
+      },
+      {
+        "ticker": "AMD",
+        "n": 98,
+        "upper": 33,
+        "lower": 65,
+        "upperShare": 0.3367,
+        "auc": 0.5664,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.4377,
+          "upper": 0.688,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2702,
+        "meanProbability": 0.3486,
+        "meanProbabilityUpper": 0.3674,
+        "meanProbabilityLower": 0.3391,
+        "recallUpperAtHalf": 0.1515,
+        "recallLowerAtHalf": 0.8154,
+        "balancedAccuracy": 0.4835
+      },
+      {
+        "ticker": "ARM",
+        "n": 79,
+        "upper": 31,
+        "lower": 48,
+        "upperShare": 0.3924,
+        "auc": 0.5423,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.4144,
+          "upper": 0.6634,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2787,
+        "meanProbability": 0.3379,
+        "meanProbabilityUpper": 0.3488,
+        "meanProbabilityLower": 0.3308,
+        "recallUpperAtHalf": 0.129,
+        "recallLowerAtHalf": 0.7917,
+        "balancedAccuracy": 0.4604
+      },
+      {
+        "ticker": "COIN",
+        "n": 54,
+        "upper": 17,
+        "lower": 37,
+        "upperShare": 0.3148,
+        "auc": 0.5167,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3419,
+          "upper": 0.6868,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2441,
+        "meanProbability": 0.329,
+        "meanProbabilityUpper": 0.3213,
+        "meanProbabilityLower": 0.3325,
+        "recallUpperAtHalf": 0.0588,
+        "recallLowerAtHalf": 0.8378,
+        "balancedAccuracy": 0.4483
+      },
+      {
+        "ticker": "SMCI",
+        "n": 74,
+        "upper": 27,
+        "lower": 47,
+        "upperShare": 0.3649,
+        "auc": 0.4704,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3279,
+          "upper": 0.6024,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.3016,
+        "meanProbability": 0.3383,
+        "meanProbabilityUpper": 0.2957,
+        "meanProbabilityLower": 0.3627,
+        "recallUpperAtHalf": 0.037,
+        "recallLowerAtHalf": 0.7872,
+        "balancedAccuracy": 0.4121
+      },
+      {
+        "ticker": "HOOD",
+        "n": 54,
+        "upper": 21,
+        "lower": 33,
+        "upperShare": 0.3889,
+        "auc": 0.43,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.2819,
+          "upper": 0.5752,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2973,
+        "meanProbability": 0.3357,
+        "meanProbabilityUpper": 0.295,
+        "meanProbabilityLower": 0.3616,
+        "recallUpperAtHalf": 0.0476,
+        "recallLowerAtHalf": 0.7879,
+        "balancedAccuracy": 0.4178
+      },
+      {
+        "ticker": "QCOM",
+        "n": 44,
+        "upper": 17,
+        "lower": 27,
+        "upperShare": 0.3864,
+        "auc": 0.2789,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.1365,
+          "upper": 0.4265,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.314,
+        "meanProbability": 0.3591,
+        "meanProbabilityUpper": 0.2986,
+        "meanProbabilityLower": 0.3971,
+        "recallUpperAtHalf": 0.0588,
+        "recallLowerAtHalf": 0.7407,
+        "balancedAccuracy": 0.3998
+      },
+      {
+        "ticker": "MU",
+        "n": 82,
+        "upper": 30,
+        "lower": 52,
+        "upperShare": 0.3659,
+        "auc": 0.5256,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3955,
+          "upper": 0.6554,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2742,
+        "meanProbability": 0.3358,
+        "meanProbabilityUpper": 0.3416,
+        "meanProbabilityLower": 0.3325,
+        "recallUpperAtHalf": 0.1667,
+        "recallLowerAtHalf": 0.8654,
+        "balancedAccuracy": 0.5161
+      },
+      {
+        "ticker": "PLTR",
+        "n": 41,
+        "upper": 14,
+        "lower": 27,
+        "upperShare": 0.3415,
+        "auc": 0.3995,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.2363,
+          "upper": 0.569,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.3174,
+        "meanProbability": 0.3362,
+        "meanProbabilityUpper": 0.2596,
+        "meanProbabilityLower": 0.3759,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.7778,
+        "balancedAccuracy": 0.3889
+      },
+      {
+        "ticker": "GOOGL",
+        "n": 26,
+        "upper": 9,
+        "lower": 17,
+        "upperShare": 0.3462,
+        "auc": 0.451,
+        "aucCi": null,
+        "brier": 0.2771,
+        "meanProbability": 0.39,
+        "meanProbabilityUpper": 0.3704,
+        "meanProbabilityLower": 0.4004,
+        "recallUpperAtHalf": 0.1111,
+        "recallLowerAtHalf": 0.7647,
+        "balancedAccuracy": 0.4379
+      },
+      {
+        "ticker": "AVGO",
+        "n": 50,
+        "upper": 13,
+        "lower": 37,
+        "upperShare": 0.26,
+        "auc": 0.5135,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3531,
+          "upper": 0.6674,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2531,
+        "meanProbability": 0.364,
+        "meanProbabilityUpper": 0.3221,
+        "meanProbabilityLower": 0.3788,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.7568,
+        "balancedAccuracy": 0.3784
+      },
+      {
+        "ticker": "STLAM.MI",
+        "n": 24,
+        "upper": 11,
+        "lower": 13,
+        "upperShare": 0.4583,
+        "auc": 0.5035,
+        "aucCi": null,
+        "brier": 0.2809,
+        "meanProbability": 0.2939,
+        "meanProbabilityUpper": 0.2941,
+        "meanProbabilityLower": 0.2937,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 1,
+        "balancedAccuracy": 0.5
+      },
+      {
+        "ticker": "STMMI.MI",
+        "n": 34,
+        "upper": 7,
+        "lower": 27,
+        "upperShare": 0.2059,
+        "auc": 0.3439,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.1183,
+          "upper": 0.5929,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.1937,
+        "meanProbability": 0.3051,
+        "meanProbabilityUpper": 0.2828,
+        "meanProbabilityLower": 0.3109,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.963,
+        "balancedAccuracy": 0.4815
+      },
+      {
+        "ticker": "NVDA",
+        "n": 63,
+        "upper": 19,
+        "lower": 44,
+        "upperShare": 0.3016,
+        "auc": 0.3409,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.2061,
+          "upper": 0.4987,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2981,
+        "meanProbability": 0.3119,
+        "meanProbabilityUpper": 0.2183,
+        "meanProbabilityLower": 0.3523,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.8409,
+        "balancedAccuracy": 0.4205
+      },
+      {
+        "ticker": "SPCX",
+        "n": 45,
+        "upper": 15,
+        "lower": 30,
+        "upperShare": 0.3333,
+        "auc": 0.5156,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.3405,
+          "upper": 0.6933,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2577,
+        "meanProbability": 0.3395,
+        "meanProbabilityUpper": 0.3327,
+        "meanProbabilityLower": 0.3428,
+        "recallUpperAtHalf": 0.0667,
+        "recallLowerAtHalf": 0.8667,
+        "balancedAccuracy": 0.4667
+      },
+      {
+        "ticker": "TSLA",
+        "n": 31,
+        "upper": 12,
+        "lower": 19,
+        "upperShare": 0.3871,
+        "auc": 0.2851,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.0909,
+          "upper": 0.5136,
+          "resamples": 600,
+          "skipped": 0
+        },
+        "brier": 0.2931,
+        "meanProbability": 0.3776,
+        "meanProbabilityUpper": 0.3381,
+        "meanProbabilityLower": 0.4026,
+        "recallUpperAtHalf": 0.0833,
+        "recallLowerAtHalf": 0.7895,
+        "balancedAccuracy": 0.4364
+      },
+      {
+        "ticker": "ASML.AS",
+        "n": 33,
+        "upper": 6,
+        "lower": 27,
+        "upperShare": 0.1818,
+        "auc": 0.4198,
+        "aucCi": {
+          "level": 0.95,
+          "lower": 0.1543,
+          "upper": 0.7222,
+          "resamples": 599,
+          "skipped": 1
+        },
+        "brier": 0.1831,
+        "meanProbability": 0.3056,
+        "meanProbabilityUpper": 0.2822,
+        "meanProbabilityLower": 0.3107,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.963,
+        "balancedAccuracy": 0.4815
+      },
+      {
+        "ticker": "AMZN",
+        "n": 26,
+        "upper": 8,
+        "lower": 18,
+        "upperShare": 0.3077,
+        "auc": 0.3333,
+        "aucCi": null,
+        "brier": 0.3095,
+        "meanProbability": 0.4181,
+        "meanProbabilityUpper": 0.3359,
+        "meanProbabilityLower": 0.4546,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.5556,
+        "balancedAccuracy": 0.2778
+      },
+      {
+        "ticker": "META",
+        "n": 28,
+        "upper": 12,
+        "lower": 16,
+        "upperShare": 0.4286,
+        "auc": 0.4219,
+        "aucCi": null,
+        "brier": 0.3252,
+        "meanProbability": 0.3605,
+        "meanProbabilityUpper": 0.3019,
+        "meanProbabilityLower": 0.4044,
+        "recallUpperAtHalf": 0,
+        "recallLowerAtHalf": 0.75,
+        "balancedAccuracy": 0.375
+      }
+    ]
+  },
+  "correlations": {
+    "upperShareVsAuc": -0.1036,
+    "upperShareVsMeanProbability": -0.3626,
+    "meanRet1VsAuc": -0.4804,
+    "meanVol20VsAuc": -0.384
+  },
+  "findings": [
+    "AUC aggregata 0.459 (IC 0.4237–0.4927) su n=1173.",
+    "Periodo: prima metà (2026-11-19, 2026-11-20, 2026-11-23) AUC 0.4459, seconda metà (2026-11-24, 2026-11-25) AUC 0.5132; differenza 0.0673 (IC -0.0082–0.143).",
+    "Giorni: 4 sotto 0,5 e 1 sopra; 1 con IC tutto sotto 0,5, 1 con IC tutto sopra.",
+    "Classe: probabilità media UPPER 0.3117 vs LOWER 0.3528; recall a 0,5 UPPER 0.059, LOWER 0.8277; balanced accuracy 0.4434.",
+    "Pool contro giorni: AUC pooled 0.459, media pesata delle AUC giornaliere 0.5052, AUC sui ranghi dentro il giorno 0.5031 (IC 0.466–0.5403).",
+    "Ticker: 12 su 20 con almeno 20 eventi hanno AUC sotto 0,5.",
+    "Quota UPPER e probabilità media per giorno: corr -0.3626.",
+    "Covariate del giorno: corr(quota UPPER, AUC) -0.1036, corr(ret_1 medio, AUC) -0.4804, corr(vol_20 media, AUC) -0.384."
+  ]
+}

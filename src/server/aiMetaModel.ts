@@ -84,6 +84,8 @@ export interface AiMetaSample {
   features: number[];
   /** 1 = UPPER, 0 = LOWER. */
   label: 0 | 1;
+  /** Solo diagnostica: a quale ticker appartiene l'evento. Il modello non lo usa. */
+  ticker?: string;
 }
 
 /**
@@ -184,23 +186,32 @@ export function predictProbability(model: LogisticModel, features: readonly numb
   return sigmoid(score);
 }
 
-/** AUC di Mann-Whitney con spareggi a 0,5. `null` se manca una delle classi. */
+/**
+ * AUC di Mann-Whitney con spareggi a 0,5, calcolata per ranghi (O(n log n)):
+ * la somma dei ranghi medi dei positivi dà la stessa quantità dei confronti a
+ * coppie, ma regge il bootstrap. `null` se manca una delle classi.
+ */
 export function rocAuc(labels: readonly number[], probabilities: readonly number[]): number | null {
   if (labels.length !== probabilities.length || !probabilities.every(Number.isFinite)) return null;
-  const positives: number[] = [];
-  const negatives: number[] = [];
-  labels.forEach((label, index) => {
-    if (label === 1) positives.push(probabilities[index]);
-    else if (label === 0) negatives.push(probabilities[index]);
-  });
-  if (positives.length === 0 || negatives.length === 0) return null;
-  let score = 0;
-  for (const positive of positives) {
-    for (const negative of negatives) {
-      score += positive > negative ? 1 : positive === negative ? 0.5 : 0;
+  const pairs = labels.map((label, index) => ({ label, p: probabilities[index] }));
+  const positives = pairs.filter((pair) => pair.label === 1).length;
+  const negatives = pairs.length - positives;
+  if (positives === 0 || negatives === 0) return null;
+  pairs.sort((left, right) => left.p - right.p);
+  let rankSumPositives = 0;
+  let index = 0;
+  while (index < pairs.length) {
+    let last = index;
+    while (last + 1 < pairs.length && pairs[last + 1].p === pairs[index].p) last += 1;
+    // Ranghi medi (1-based) per il gruppo di valori uguali.
+    const averageRank = (index + last + 2) / 2;
+    for (let cursor = index; cursor <= last; cursor += 1) {
+      if (pairs[cursor].label === 1) rankSumPositives += averageRank;
     }
+    index = last + 1;
   }
-  return Math.round((score / (positives.length * negatives.length)) * 10_000) / 10_000;
+  const score = rankSumPositives - (positives * (positives + 1)) / 2;
+  return Math.round((score / (positives * negatives)) * 10_000) / 10_000;
 }
 
 export function brierScore(labels: readonly number[], probabilities: readonly number[]): number | null {
@@ -269,6 +280,107 @@ export function bootstrapAucInterval(
   };
 }
 
+export interface AiMetaPrediction {
+  fold: number;
+  /** Giorno UTC del blocco di test (`YYYY-MM-DD`). */
+  day: string;
+  t0: number;
+  ticker?: string;
+  label: 0 | 1;
+  probability: number;
+}
+
+/**
+ * Differenza fra due AUC (B meno A) con bootstrap deterministico indipendente
+ * sui due gruppi: dice se il cambiamento di periodo è più grande del rumore.
+ */
+export function bootstrapAucDifference(
+  a: { labels: readonly number[]; probabilities: readonly number[] },
+  b: { labels: readonly number[]; probabilities: readonly number[] },
+  config: Partial<AiMetaModelConfig> = {}
+): { estimate: number; lower: number; upper: number; resamples: number } | null {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const estimateA = rocAuc(a.labels, a.probabilities);
+  const estimateB = rocAuc(b.labels, b.probabilities);
+  if (estimateA === null || estimateB === null) return null;
+  const rng = createRng(cfg.bootstrapSeed);
+  const draws: number[] = [];
+  const resampleAuc = (labels: readonly number[], probabilities: readonly number[]) => {
+    const resampledLabels: number[] = [];
+    const resampledProbabilities: number[] = [];
+    for (let index = 0; index < labels.length; index += 1) {
+      const pick = Math.floor(rng() * labels.length);
+      resampledLabels.push(labels[pick]);
+      resampledProbabilities.push(probabilities[pick]);
+    }
+    return rocAuc(resampledLabels, resampledProbabilities);
+  };
+  for (let replicate = 0; replicate < cfg.bootstrapResamples; replicate += 1) {
+    const aucA = resampleAuc(a.labels, a.probabilities);
+    const aucB = resampleAuc(b.labels, b.probabilities);
+    if (aucA !== null && aucB !== null) draws.push(aucB - aucA);
+  }
+  if (draws.length === 0) return null;
+  draws.sort((left, right) => left - right);
+  const percentile = (p: number) => draws[Math.min(draws.length - 1, Math.floor(p * (draws.length - 1)))];
+  return {
+    estimate: Math.round((estimateB - estimateA) * 10_000) / 10_000,
+    lower: Math.round(percentile(0.025) * 10_000) / 10_000,
+    upper: Math.round(percentile(0.975) * 10_000) / 10_000,
+    resamples: draws.length,
+  };
+}
+
+/**
+ * AUC "dentro il giorno": media pesata delle AUC dei singoli blocchi e AUC
+ * calcolata sui ranghi percentile dentro ogni giorno. Serve a separare l'abilità
+ * di ordinare gli eventi di una stessa giornata dal fatto che il modello dia
+ * probabilità più alte in giorni con più UPPER: il pool dei due effetti è quello
+ * che può portare un AUC pooled sotto 0,5 senza alcun segnale invertito.
+ */
+export function dayStratifiedAuc(
+  predictions: readonly AiMetaPrediction[],
+  config: Partial<AiMetaModelConfig> = {}
+): {
+  weightedMeanDayAuc: number | null;
+  normalizedAuc: number | null;
+  normalizedAucCi: BootstrapInterval | null;
+} {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const folds = [...new Set(predictions.map((row) => row.fold))].sort((a, b) => a - b);
+  let weighted = 0;
+  let total = 0;
+  const normalizedProbabilities: number[] = [];
+  const normalizedLabels: number[] = [];
+  for (const fold of folds) {
+    const rows = predictions.filter((row) => row.fold === fold);
+    const auc = rocAuc(rows.map((row) => row.label), rows.map((row) => row.probability));
+    if (auc !== null) {
+      weighted += auc * rows.length;
+      total += rows.length;
+    }
+    const sorted = rows.map((row, index) => ({ index, p: row.probability })).sort((a, b) => a.p - b.p);
+    const ranks = new Array<number>(rows.length).fill(0);
+    let cursor = 0;
+    while (cursor < sorted.length) {
+      let last = cursor;
+      while (last + 1 < sorted.length && sorted[last + 1].p === sorted[cursor].p) last += 1;
+      const rank = sorted.length === 1 ? 0.5 : (cursor + last) / 2 / (sorted.length - 1);
+      for (let index = cursor; index <= last; index += 1) ranks[sorted[index].index] = rank;
+      cursor = last + 1;
+    }
+    rows.forEach((row, index) => {
+      normalizedProbabilities.push(ranks[index]);
+      normalizedLabels.push(row.label);
+    });
+  }
+  return {
+    weightedMeanDayAuc: total === 0 ? null : Math.round((weighted / total) * 10_000) / 10_000,
+    normalizedAuc: rocAuc(normalizedLabels, normalizedProbabilities),
+    normalizedAucCi: bootstrapAucInterval(normalizedLabels, normalizedProbabilities, cfg),
+  };
+}
+
 export interface AiMetaModelFoldReport {
   /** Indice progressivo del blocco, in ordine di calendario. */
   fold: number;
@@ -305,6 +417,12 @@ export interface AiMetaModelReport {
   };
   /** Cosa dice l'intervallo sull'AUC 0,5, indipendentemente dalla soglia di verdetto. */
   vsChance: 'below' | 'indistinguishable' | 'above' | 'unknown';
+  /** AUC dentro i giorni: separa il ranking intra-giorno dall'effetto di composizione. */
+  dayStratified: {
+    weightedMeanDayAuc: number | null;
+    normalizedAuc: number | null;
+    normalizedAucCi: BootstrapInterval | null;
+  };
   /** Sotto AUC 0,5 il meta-modello non si usa: il report dice che è archiviato. */
   archived: boolean;
   /**
@@ -392,10 +510,10 @@ export function calendarWalkForwardBlocks(
 function walkForwardFolds(
   samples: readonly AiMetaSample[],
   config: AiMetaModelConfig
-): { folds: AiMetaModelFoldReport[]; predictions: { label: 0 | 1; probability: number }[] } {
+): { folds: AiMetaModelFoldReport[]; predictions: AiMetaPrediction[] } {
   const spans = buildAbsoluteSpans(samples, config);
   const folds: AiMetaModelFoldReport[] = [];
-  const predictions: { label: 0 | 1; probability: number }[] = [];
+  const predictions: AiMetaPrediction[] = [];
 
   for (const block of calendarWalkForwardBlocks(samples, spans, config)) {
     const trainSamples = block.trainIndices.map((index) => samples[index]);
@@ -418,12 +536,35 @@ function walkForwardFolds(
     const probabilities = testSamples.map((sample) => predictProbability(model, sample.features));
     const labels = testSamples.map((sample) => sample.label);
     testSamples.forEach((sample, index) => {
-      predictions.push({ label: sample.label, probability: probabilities[index] });
+      predictions.push({
+        fold: base.fold,
+        day: base.day,
+        t0: sample.t0,
+        ticker: sample.ticker,
+        label: sample.label,
+        probability: probabilities[index],
+      });
     });
     folds.push({ ...base, evaluated: true, auc: rocAuc(labels, probabilities), brier: brierScore(labels, probabilities) });
   }
 
   return { folds, predictions };
+}
+
+function sortSamples(samples: readonly AiMetaSample[]): AiMetaSample[] {
+  return [...samples].sort((a, b) => a.t0 - b.t0 || (a.t1 ?? 0) - (b.t1 ?? 0));
+}
+
+/**
+ * Predizioni out-of-fold con giorno, istante e ticker: la base delle diagnosi
+ * (per periodo, per classe, per ticker) senza rieseguire il modello.
+ */
+export function outOfFoldPredictions(
+  samples: readonly AiMetaSample[],
+  config: Partial<AiMetaModelConfig> = {}
+): AiMetaPrediction[] {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  return walkForwardFolds(sortSamples(samples), cfg).predictions;
 }
 
 /** Report completo: AUC out-of-fold, intervallo bootstrap, verdetto. */
@@ -433,7 +574,7 @@ export function evaluateMetaModel(
 ): AiMetaModelReport {
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
   // Ordine strettamente temporale: a parità di istante, prima l'uscita più corta.
-  const ordered = [...samples].sort((a, b) => a.t0 - b.t0 || (a.t1 ?? 0) - (b.t1 ?? 0));
+  const ordered = sortSamples(samples);
   const { folds, predictions } = walkForwardFolds(ordered, cfg);
   const labels = predictions.map((row) => row.label);
   const probabilities = predictions.map((row) => row.probability);
@@ -474,6 +615,7 @@ export function evaluateMetaModel(
     folds,
     pooled: { n: predictions.length, auc, aucCi, brier, brierBaseline },
     vsChance,
+    dayStratified: dayStratifiedAuc(predictions, cfg),
     archived: verdict === 'archived',
     verdict,
     note:
@@ -481,7 +623,8 @@ export function evaluateMetaModel(
       'UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, ' +
       'standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. ' +
       'Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l\'intervallo ' +
-      'esclude lo 0,5, altrimenti `indistinguishable`. Non va usato per decidere.',
+      'esclude lo 0,5, altrimenti `indistinguishable`. Il pooled mescola giorni con quote ' +
+      'UPPER molto diverse: `dayStratified` dà la lettura dentro il giorno. Non va usato per decidere.',
   };
 }
 

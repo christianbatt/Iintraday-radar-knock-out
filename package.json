@@ -46,6 +46,7 @@
     "test:ai-meta": "tsx src/utils/__tests__/ai_meta_model.test.ts",
     "ai:event-dataset": "tsx scripts/ai_event_dataset.ts",
     "ai:meta-model": "tsx scripts/ai_meta_model.ts",
+    "ai:meta-diagnostics": "tsx scripts/ai_meta_model_diagnostics.ts",
     "ai:predicate-lift": "tsx scripts/ai_predicate_lift.ts",
     "ai:catalyst-panel": "tsx scripts/ai_catalyst_panel_report.ts",
     "test:ai-calibration": "tsx src/utils/__tests__/ai_calibration.test.ts && tsx src/utils/__tests__/ai_desk_validator.test.ts && tsx src/components/__tests__/shadowAiCalibrationBlock.test.tsx && tsx src/utils/__tests__/ai_power_analysis.test.ts && tsx src/utils/__tests__/ai_trade_cost.test.ts && tsx src/utils/__tests__/ai_trade_cost_bars.test.ts",

@@ -17,11 +17,13 @@ import {
   AI_META_MODEL_FEATURE_NAMES,
   AI_META_MODEL_VERSION,
   brierScore,
+  bootstrapAucDifference,
   bootstrapAucInterval,
   buildAbsoluteSpans,
   buildEventFeatures,
   calendarWalkForwardBlocks,
   evaluateMetaModel,
+  outOfFoldPredictions,
   predictProbability,
   rocAuc,
   trainLogistic,
@@ -133,6 +135,17 @@ describe('8.2 meta-modello logistico', () => {
     // Determinismo: due valutazioni identiche, bootstrap compreso.
     const again = evaluateMetaModel(samples, config);
     assert.deepEqual(JSON.parse(JSON.stringify(again)), JSON.parse(JSON.stringify(report)));
+
+    // Predizioni con metadati per le diagnosi: una riga per campione di test,
+    // con giorno e ticker, senza rieseguire nulla.
+    const detailed = outOfFoldPredictions(samples.map((sample) => ({ ...sample, ticker: 'AAA' })), config);
+    assert.equal(detailed.length, report.pooled.n);
+    assert.ok(detailed.every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.day)));
+    assert.ok(detailed.every((row) => row.ticker === 'AAA'));
+    assert.equal(new Set(detailed.map((row) => row.day)).size, 4, 'il primo giorno non entra nelle predizioni');
+    // Lettura dentro il giorno: presente e distinta dal pool.
+    assert.ok(report.dayStratified.weightedMeanDayAuc !== null);
+    assert.ok(report.dayStratified.normalizedAuc !== null);
   });
 
   it('bootstrap AUC: deterministico, dentro [0,1] e sensibile al segnale', () => {
@@ -212,6 +225,22 @@ describe('8.2 meta-modello logistico', () => {
     // Troppo poche barre prima dell'evento: nessuna feature, nessun riempimento.
     assert.equal(buildEventFeatures(base, 10), null);
     assert.equal(buildEventFeatures(base, 999), null);
+  });
+
+  it('differenza fra AUC di due periodi: deterministica e con segno', () => {
+    const labels = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
+    const good = [0.9, 0.1, 0.8, 0.2, 0.85, 0.15, 0.95, 0.05, 0.7, 0.3, 0.75, 0.25];
+    const bad = good.map((p) => 1 - p);
+    const diff = bootstrapAucDifference({ labels, probabilities: good }, { labels, probabilities: bad }, { bootstrapResamples: 300 });
+    const again = bootstrapAucDifference({ labels, probabilities: good }, { labels, probabilities: bad }, { bootstrapResamples: 300 });
+    assert.deepEqual(again, diff);
+    assert.ok(diff);
+    assert.equal(diff.estimate, -1, 'AUC 0 contro AUC 1');
+    assert.ok(diff.lower <= diff.estimate && diff.upper >= diff.estimate);
+    assert.equal(
+      bootstrapAucDifference({ labels: [1, 1], probabilities: [0.2, 0.3] }, { labels, probabilities: good }),
+      null
+    );
   });
 
   it('configurazione di default dichiarata', () => {

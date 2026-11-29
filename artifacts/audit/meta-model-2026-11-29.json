@@ -119,9 +119,20 @@
     "brierBaseline": 0.2266
   },
   "vsChance": "below",
+  "dayStratified": {
+    "weightedMeanDayAuc": 0.5052,
+    "normalizedAuc": 0.5031,
+    "normalizedAucCi": {
+      "level": 0.95,
+      "lower": 0.4664,
+      "upper": 0.5403,
+      "resamples": 2000,
+      "skipped": 0
+    }
+  },
   "archived": true,
   "verdict": "archived",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Non va usato per decidere.",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Il pooled mescola giorni con quote UPPER molto diverse: `dayStratified` dà la lettura dentro il giorno. Non va usato per decidere.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",
