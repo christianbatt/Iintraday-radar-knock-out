@@ -28,6 +28,7 @@ import {
   type KnowledgeBar,
   type TripleBarrierConfig,
   type TripleBarrierOutcome,
+  type TripleBarrierSample,
 } from '../knowledge/shadowAlgorithms';
 
 export const AI_EVENT_DATASET_VERSION = 'ai-event-dataset@1';
@@ -35,6 +36,11 @@ export const AI_EVENT_DATASET_VERSION = 'ai-event-dataset@1';
 export interface AiEventDatasetConfig extends TripleBarrierConfig {
   /** Soglia CUSUM in frazione del prezzo di riferimento (0,01 = 1%). */
   threshold: number;
+  /**
+   * Orizzonti verticali (in barre) per le etichette multi-orizzonte. Additivo:
+   * la colonna `label` resta quella dell'orizzonte primario `verticalBars`.
+   */
+  horizons?: number[];
 }
 
 /** Configurazione di partenza, tutte IPOTESI dichiarate. */
@@ -44,7 +50,28 @@ export const AI_EVENT_DATASET_DEFAULTS: AiEventDatasetConfig = {
   lowerFraction: TRIPLE_BARRIER_LOWER_HYPOTHESIS,
   verticalBars: TRIPLE_BARRIER_VERTICAL_BARS_HYPOTHESIS,
   barMs: IND_BAR_MS,
+  horizons: [12, 24, 48, 96],
 };
+
+/** Etichetta di un singolo orizzonte: stesso evento, orizzonte diverso. */
+export interface AiEventHorizonLabel {
+  bars: number;
+  label: 1 | -1 | 0 | null;
+  outcome: TripleBarrierOutcome;
+  exitPrice: number | null;
+  returnFraction: number | null;
+}
+
+export interface AiEventHorizonSummary {
+  bars: number;
+  events: number;
+  labeled: number;
+  upper: number;
+  lower: number;
+  vertical: number;
+  unresolved: number;
+  upperShare: number | null;
+}
 
 export interface AiEventDatasetRow {
   ticker: string;
@@ -56,6 +83,11 @@ export interface AiEventDatasetRow {
   entryPrice: number;
   exitPrice: number | null;
   returnFraction: number | null;
+  /**
+   * Etichette dello stesso evento a più orizzonti verticali, in ordine di
+   * `bars` crescente. Serve a testare se il segnale dipende dall'orizzonte.
+   */
+  horizonLabels: AiEventHorizonLabel[];
 }
 
 export interface AiEventDatasetTickerSummary {
@@ -88,7 +120,10 @@ export interface AiEventDataset {
   nowMs: number;
   /** SHA-256 del contenuto di bars.json: provenienza delle barre sorgente. */
   barsHash: string | null;
+  /** Orizzonti valutati (barre), in ordine crescente. */
+  horizons: number[];
   byTicker: AiEventDatasetTickerSummary[];
+  byHorizon: AiEventHorizonSummary[];
   rows: AiEventDatasetRow[];
   summary: AiEventDatasetSummary;
 }
@@ -158,6 +193,10 @@ export function buildAiEventDataset(input: {
       ? [...input.barsByTicker.entries()]
       : Object.entries(input.barsByTicker ?? {});
   const tickers = [...source].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const horizons = [...new Set(
+    (config.horizons ?? AI_EVENT_DATASET_DEFAULTS.horizons ?? [])
+      .map((bars) => Math.max(1, Math.floor(bars)))
+  )].sort((a, b) => a - b);
 
   const rows: AiEventDatasetRow[] = [];
   const byTicker: AiEventDatasetTickerSummary[] = [];
@@ -193,6 +232,15 @@ export function buildAiEventDataset(input: {
         ? cusumEventIndices(closes, threshold).map((index) => originalIndexByWorking[index])
         : [];
     const samples = tripleBarrierLabels(list, eventIndices, config, input.nowMs);
+    // Stesso evento, orizzonti diversi: il campione primario resta quello di
+    // `config.verticalBars`, gli altri si affiancano in `horizonLabels`.
+    const horizonSamples = new Map<number, Map<number, TripleBarrierSample>>();
+    for (const bars of horizons) {
+      const labeled = tripleBarrierLabels(list, eventIndices, { ...config, verticalBars: bars }, input.nowMs);
+      const byEvent = new Map<number, TripleBarrierSample>();
+      for (const sample of labeled) byEvent.set(sample.eventIndex, sample);
+      horizonSamples.set(bars, byEvent);
+    }
 
     for (const sample of samples) {
       rows.push({
@@ -206,6 +254,19 @@ export function buildAiEventDataset(input: {
         exitPrice: sample.exitPrice === null ? null : round4(sample.exitPrice),
         returnFraction:
           sample.returnFraction === null ? null : Math.round(sample.returnFraction * 100_000) / 100_000,
+        horizonLabels: horizons.map((bars) => {
+          const horizon = horizonSamples.get(bars)?.get(sample.eventIndex);
+          return {
+            bars,
+            label: horizon?.label ?? null,
+            outcome: horizon?.outcome ?? ('UNRESOLVED' as const),
+            exitPrice: horizon?.exitPrice == null ? null : round4(horizon.exitPrice),
+            returnFraction:
+              horizon?.returnFraction == null
+                ? null
+                : Math.round(horizon.returnFraction * 100_000) / 100_000,
+          };
+        }),
       });
     }
 
@@ -223,12 +284,29 @@ export function buildAiEventDataset(input: {
 
   const labeled = rows.filter((row) => row.label !== null).length;
   const upper = rows.filter((row) => row.outcome === 'UPPER').length;
+  const byHorizon: AiEventHorizonSummary[] = horizons.map((bars) => {
+    const labels = rows.map((row) => row.horizonLabels.find((h) => h.bars === bars));
+    const labeledHere = labels.filter((h) => h && h.label !== null).length;
+    const upperHere = labels.filter((h) => h?.outcome === 'UPPER').length;
+    return {
+      bars,
+      events: labels.length,
+      labeled: labeledHere,
+      upper: upperHere,
+      lower: labels.filter((h) => h?.outcome === 'LOWER').length,
+      vertical: labels.filter((h) => h?.outcome === 'VERTICAL').length,
+      unresolved: labels.filter((h) => h?.outcome === 'UNRESOLVED').length,
+      upperShare: labeledHere > 0 ? round4(upperHere / labeledHere) : null,
+    };
+  });
   return {
     version: AI_EVENT_DATASET_VERSION,
     config,
     nowMs: input.nowMs,
     barsHash: input.barsHash ?? null,
+    horizons,
     byTicker,
+    byHorizon,
     rows,
     summary: {
       tickers: byTicker.length,

@@ -81,6 +81,13 @@ for (const ticker of dataset.byTicker) {
       `U ${ticker.upper} L ${ticker.lower} V ${ticker.vertical} NR ${ticker.unresolved}`
   );
 }
+for (const horizon of dataset.byHorizon) {
+  console.log(
+    `  orizzonte ${horizon.bars} barre: etichettati ${horizon.labeled}/${horizon.events} ` +
+      `U ${horizon.upper} L ${horizon.lower} V ${horizon.vertical} NR ${horizon.unresolved} ` +
+      `· quota UPPER ${horizon.upperShare ?? '—'}`
+  );
+}
 if (dataset.summary.events === 0) {
   console.log('nessun evento: con questi dati il dataset è vuoto e va dichiarato, non riempito.');
 }

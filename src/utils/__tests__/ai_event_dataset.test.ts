@@ -137,3 +137,44 @@ describe('8.1 dataset event-based', () => {
     assert.ok(AI_EVENT_DATASET_DEFAULTS.upperFraction > 0);
   });
 });
+
+describe('9. etichette multi-orizzonte', () => {
+  it('ogni evento porta lo stesso orizzonte a più barre, ordinate', () => {
+    const closes = Array.from({ length: 60 }, (_, index) => 100 * 1.01 ** index);
+    const dataset = buildAiEventDataset({
+      barsByTicker: { UP: bars(closes) },
+      nowMs: 1_700_000_000_000 + 200 * BAR_MS,
+      config: { threshold: 0.01, verticalBars: 48, horizons: [48, 5, 2] },
+    });
+    assert.deepEqual(dataset.horizons, [2, 5, 48], 'orizzonti unici e in ordine crescente');
+    assert.equal(dataset.byHorizon.length, 3);
+    for (const row of dataset.rows) {
+      assert.equal(row.horizonLabels.length, 3);
+      assert.deepEqual(row.horizonLabels.map((h) => h.bars), [2, 5, 48]);
+    }
+    // L'etichetta primaria resta quella di `verticalBars` (48): la colonna non cambia.
+    const primary = dataset.rows.map((row) => {
+      const h = row.horizonLabels.find((label) => label.bars === 48);
+      return h?.label ?? null;
+    });
+    assert.deepEqual(primary, dataset.rows.map((row) => row.label));
+    // Un orizzonte corto risolve più eventi di uno lungo, e la quota UPPER non è inventata.
+    const short = dataset.byHorizon.find((h) => h.bars === 2);
+    const long = dataset.byHorizon.find((h) => h.bars === 48);
+    assert.ok(short && long);
+    assert.ok(short.labeled >= long.labeled);
+    assert.equal(short.upper + short.lower + short.vertical, short.labeled);
+  });
+
+  it('deterministico e senza generatedAt con più orizzonti', () => {
+    const input = {
+      barsByTicker: { A: bars([100, 101, 103, 102, 105, 107, 106, 110]) },
+      nowMs: 1_700_000_000_000 + 80 * BAR_MS,
+      config: { threshold: 0.005, verticalBars: 3, horizons: [2, 4] },
+    };
+    const first = buildAiEventDatasetArtifact(input);
+    const second = buildAiEventDatasetArtifact(input);
+    assert.deepEqual(JSON.parse(JSON.stringify(second)), JSON.parse(JSON.stringify(first)));
+    assert.equal(Object.prototype.hasOwnProperty.call(first, 'generatedAt'), false);
+  });
+});
