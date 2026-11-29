@@ -23,11 +23,12 @@ const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'artifacts', 'audit');
 const OUT_PATH = path.join(OUT_DIR, 'meta-model-2026-11-29.json');
 
-const { samples, counts, rows, datasetExists, sources } = loadMetaSamples();
+const { samples, counts, rows, datasetExists, sources, barsHash } = loadMetaSamples();
 const report = evaluateMetaModel(samples);
 
 const output = {
   source: { ...sources, datasetExists },
+  barsHash,
   features: AI_META_MODEL_FEATURE_NAMES,
   purgeUnits: 'absolute_bar_slots (t / barMs): gli indici di barra locali di ticker diversi non sono confrontabili',
   sampleCounts: counts,

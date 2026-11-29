@@ -759,6 +759,163 @@ export function evaluateMetaModel(
 }
 
 /**
+ * SONDA DI LEAKAGE (punto 1 del follow-up dell'audit).
+ *
+ * Il meta-modello ha dato "indistinguibile". Prima di decidere se il nullo è
+ * reale, questa sonda chiede tre cose, tutte deterministe:
+ *
+ *  1. Se mescolo le etichette, l'AUC resta vicina a 0,5? Se no, il modello sfrutta
+ *     struttura che non è nella relazione feature→etichetta (indice, ordine, leakage);
+ *  2. L'AUC originale supera il 95° percentile della distribuzione nulla delle
+ *     etichette mescolate? Se no, non c'è segnale dimostrabile;
+ *  3. Per ogni feature, quanto scende l'AUC se la mescolo? Una feature che non
+ *     sposta nulla non sta guidando nulla (e viceversa).
+ *
+ * Non tocca il report: è diagnostica, come il resto del modulo.
+ */
+
+export interface LeakageProbeFeature {
+  index: number;
+  name: string;
+  originalPooledAuc: number | null;
+  permutedPooledAuc: number | null;
+  drop: number | null;
+}
+
+export interface LeakageProbeResult {
+  originalPooledAuc: number | null;
+  shuffledLabelPooledAuc: number | null;
+  nullDistribution: number[];
+  nullMean: number | null;
+  nullP95: number | null;
+  /** Il modello sfrutta struttura non presente nelle etichette mescolate. */
+  labelLeakage: boolean;
+  /** L'AUC originale supera il 95° percentile della distribuzione nulla. */
+  originalExceedsNull: boolean;
+  featureImportance: LeakageProbeFeature[];
+  verdict: 'likely_leakage' | 'no_leakage_detected' | 'insufficient';
+  note: string;
+}
+
+function leakageRng(seed: number): () => number {
+  return createRng(seed);
+}
+
+function shuffleInPlace<T>(values: T[], rng: () => number): T[] {
+  const out = [...values];
+  for (let index = out.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(rng() * (index + 1));
+    [out[index], out[swap]] = [out[swap], out[index]];
+  }
+  return out;
+}
+
+function cloneSamples(samples: readonly AiMetaSample[]): AiMetaSample[] {
+  return samples.map((sample) => ({ ...sample, features: [...sample.features] }));
+}
+
+export function leakageProbe(
+  samples: readonly AiMetaSample[],
+  config: Partial<AiMetaModelConfig> = {},
+  options: { shuffles?: number; seed?: number; featureNames?: readonly string[] } = {}
+): LeakageProbeResult {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const shuffles = Math.max(1, options.shuffles ?? 100);
+  const seed = options.seed ?? cfg.bootstrapSeed + 7919;
+  const names = options.featureNames ?? AI_META_MODEL_FEATURE_NAMES;
+  const pooledAucOf = (input: readonly AiMetaSample[]): number | null =>
+    evaluateMetaModel(input, cfg).pooled.auc;
+
+  const originalPooledAuc = pooledAucOf(samples);
+  if (originalPooledAuc === null || samples.length < 10) {
+    return {
+      originalPooledAuc,
+      shuffledLabelPooledAuc: null,
+      nullDistribution: [],
+      nullMean: null,
+      nullP95: null,
+      labelLeakage: false,
+      originalExceedsNull: false,
+      featureImportance: [],
+      verdict: 'insufficient',
+      note: 'campione troppo piccolo o AUC non definita: nessuna conclusione',
+    };
+  }
+
+  // 1. Distribuzione nulla: etichette mescolate, feature e struttura temporale intatte.
+  const nullDistribution: number[] = [];
+  const rng = leakageRng(seed);
+  for (let replicate = 0; replicate < shuffles; replicate += 1) {
+    const shuffled = cloneSamples(samples);
+    const labels = shuffleInPlace(shuffled.map((sample) => sample.label), rng);
+    shuffled.forEach((sample, index) => {
+      sample.label = labels[index] as 0 | 1;
+    });
+    const auc = pooledAucOf(shuffled);
+    if (auc !== null) nullDistribution.push(auc);
+  }
+  nullDistribution.sort((a, b) => a - b);
+  const nullMean =
+    nullDistribution.length === 0
+      ? null
+      : nullDistribution.reduce((total, value) => total + value, 0) / nullDistribution.length;
+  const nullP95 =
+    nullDistribution.length === 0
+      ? null
+      : nullDistribution[Math.min(nullDistribution.length - 1, Math.floor(0.95 * (nullDistribution.length - 1)))];
+  const labelLeakage = nullMean !== null && Math.abs(nullMean - 0.5) > 0.05;
+  const originalExceedsNull = nullP95 !== null && originalPooledAuc > nullP95;
+
+  // 2. Una singola mescolata per il valore riportato (confrontabile con il nullo).
+  const singleShuffled = cloneSamples(samples);
+  const singleLabels = shuffleInPlace(singleShuffled.map((sample) => sample.label), leakageRng(seed + 1));
+  singleShuffled.forEach((sample, index) => {
+    sample.label = singleLabels[index] as 0 | 1;
+  });
+  const shuffledLabelPooledAuc = pooledAucOf(singleShuffled);
+
+  // 3. Importanza per feature: mescolo una colonna alla volta.
+  const featureImportance: LeakageProbeFeature[] = samples[0].features.map((_value, featureIndex) => {
+    const permuted = cloneSamples(samples);
+    const column = shuffleInPlace(permuted.map((sample) => sample.features[featureIndex]), leakageRng(seed + 100 + featureIndex));
+    permuted.forEach((sample, index) => {
+      sample.features[featureIndex] = column[index];
+    });
+    const permutedAuc = pooledAucOf(permuted);
+    return {
+      index: featureIndex,
+      name: names[featureIndex] ?? `feature_${featureIndex}`,
+      originalPooledAuc,
+      permutedPooledAuc: permutedAuc,
+      drop: permutedAuc === null ? null : Math.round((originalPooledAuc - permutedAuc) * 10_000) / 10_000,
+    };
+  });
+
+  const verdict: LeakageProbeResult['verdict'] = labelLeakage
+    ? 'likely_leakage'
+    : 'no_leakage_detected';
+
+  const note = labelLeakage
+    ? 'La distribuzione nulla delle etichette mescolate non è centrata su 0,5: il modello sfrutta struttura non contenuta nella relazione feature→etichetta (possibile leakage o memorizzazione dell\'ordine).'
+    : originalExceedsNull
+      ? 'Nessuna fuga evidente dalle etichette: l\'AUC originale supera la distribuzione nulla. Resta da verificare feature per feature e la causalità (buildEventFeatures).'
+      : 'Nessuna fuga evidente dalle etichette e nessun segnale che superi il nullo: il risultato "indistinguibile" è coerente con assenza di segnale.';
+
+  return {
+    originalPooledAuc,
+    shuffledLabelPooledAuc,
+    nullDistribution,
+    nullMean: nullMean === null ? null : Math.round(nullMean * 10_000) / 10_000,
+    nullP95,
+    labelLeakage,
+    originalExceedsNull,
+    featureImportance,
+    verdict,
+    note,
+  };
+}
+
+/**
  * Feature causali di un evento: solo barre fino a `eventIndex` compreso. Un test
  * cambia le barre successive e verifica che le feature non si muovano.
  */

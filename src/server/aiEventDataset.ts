@@ -86,6 +86,8 @@ export interface AiEventDataset {
   version: typeof AI_EVENT_DATASET_VERSION;
   config: AiEventDatasetConfig;
   nowMs: number;
+  /** SHA-256 del contenuto di bars.json: provenienza delle barre sorgente. */
+  barsHash: string | null;
   byTicker: AiEventDatasetTickerSummary[];
   rows: AiEventDatasetRow[];
   summary: AiEventDatasetSummary;
@@ -132,6 +134,7 @@ export interface AiEventDatasetArtifact extends AiEventDataset {
 export function buildAiEventDatasetArtifact(input: {
   barsByTicker: Record<string, readonly KnowledgeBar[]> | Map<string, readonly KnowledgeBar[]>;
   nowMs: number;
+  barsHash?: string | null;
   config?: Partial<AiEventDatasetConfig>;
 }): AiEventDatasetArtifact {
   return {
@@ -145,6 +148,7 @@ export function buildAiEventDatasetArtifact(input: {
 export function buildAiEventDataset(input: {
   barsByTicker: Record<string, readonly KnowledgeBar[]> | Map<string, readonly KnowledgeBar[]>;
   nowMs: number;
+  barsHash?: string | null;
   config?: Partial<AiEventDatasetConfig>;
 }): AiEventDataset {
   const config: AiEventDatasetConfig = { ...AI_EVENT_DATASET_DEFAULTS, ...(input.config ?? {}) };
@@ -223,6 +227,7 @@ export function buildAiEventDataset(input: {
     version: AI_EVENT_DATASET_VERSION,
     config,
     nowMs: input.nowMs,
+    barsHash: input.barsHash ?? null,
     byTicker,
     rows,
     summary: {

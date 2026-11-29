@@ -5,6 +5,7 @@
  * campioni: se cambia il dataset di 8.1 si aggiorna qui, non in due script.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -29,6 +30,8 @@ export interface MetaSampleSet {
   rows: number;
   datasetExists: boolean;
   sources: { dataset: string; bars: string };
+  /** SHA-256 del contenuto di bars.json: provenienza dei dati derivati. */
+  barsHash: string | null;
 }
 
 interface DatasetRow {
@@ -57,6 +60,9 @@ function readBarsByTicker(): Record<string, KnowledgeBar[]> {
 
 export function loadMetaSamples(): MetaSampleSet {
   const datasetExists = fs.existsSync(DATASET_PATH);
+  const barsHash = fs.existsSync(BARS_PATH)
+    ? crypto.createHash('sha256').update(fs.readFileSync(BARS_PATH)).digest('hex')
+    : null;
   const dataset = datasetExists
     ? (JSON.parse(fs.readFileSync(DATASET_PATH, 'utf8')) as { rows?: DatasetRow[] })
     : { rows: [] };
@@ -108,5 +114,6 @@ export function loadMetaSamples(): MetaSampleSet {
     rows: rows.length,
     datasetExists,
     sources: { dataset: path.relative(ROOT, DATASET_PATH), bars: path.relative(ROOT, BARS_PATH) },
+    barsHash,
   };
 }

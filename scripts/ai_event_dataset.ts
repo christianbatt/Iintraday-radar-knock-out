@@ -13,6 +13,7 @@
  * Uso: `npx tsx scripts/ai_event_dataset.ts`
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -56,7 +57,10 @@ for (const bars of Object.values(barsByTicker)) {
 const nowMs = lastBarTs > 0 ? lastBarTs + IND_BAR_MS : 0;
 // Nessun `generatedAt`: il payload deve essere identico a parità di dati, altrimenti
 // due esecuzioni producono due file diversi e il dataset non è verificabile.
-const dataset = buildAiEventDatasetArtifact({ barsByTicker, nowMs });
+const barsHash = fs.existsSync(BARS_PATH)
+  ? crypto.createHash('sha256').update(fs.readFileSync(BARS_PATH)).digest('hex')
+  : null;
+const dataset = buildAiEventDatasetArtifact({ barsByTicker, nowMs, barsHash });
 
 console.log('== Dataset event-based (8.1) ==');
 console.log(

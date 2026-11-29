@@ -25,6 +25,7 @@ import {
   calendarWalkForwardBlocks,
   dayStratifiedAuc,
   decideMetaModelVerdict,
+  leakageProbe,
   evaluateMetaModel,
   outOfFoldPredictions,
   predictProbability,
@@ -402,5 +403,46 @@ describe('8.2 meta-modello logistico', () => {
     assert.ok(AI_META_MODEL_DEFAULTS.labelHorizonBars > 0);
     assert.ok(AI_META_MODEL_DEFAULTS.minTestSamplesPerDay > 0);
     assert.ok(AI_META_MODEL_DEFAULTS.bootstrapResamples > 0);
+  });
+});
+
+describe('leakage probe (follow-up punto 1)', () => {
+  it('segnale vero: nessuna fuga dalle etichette, originale sopra il nullo', () => {
+    const samples = [0, 1, 2, 3, 4].flatMap((day) =>
+      buildDay(day, 60, (index) => (index % 2 === 0 ? 2 : -2), (index) => (index % 2 === 0 ? 1 : 0), 2)
+    );
+    const probe = leakageProbe(samples, { iterations: 200, bootstrapResamples: 200 }, { shuffles: 60 });
+    assert.equal(probe.labelLeakage, false, 'distribuzione nulla centrata su 0,5');
+    assert.equal(probe.originalExceedsNull, true, 'segnale vero supera il nullo');
+    assert.equal(probe.verdict, 'no_leakage_detected');
+    assert.equal(probe.featureImportance.length, 1);
+    assert.ok((probe.featureImportance[0].drop as number) > 0, 'la feature informativa ha drop positivo');
+  });
+
+  it('etichette mescolate: la sonda non inventa segnale', () => {
+    // Campione con feature costante e etichette casuali: nessun segnale, nessuna fuga.
+    const samples = [0, 1, 2, 3].flatMap((day) =>
+      buildDay(day, 40, (index) => (index % 5) / 10, (index) => (index % 3 === 0 ? 1 : 0), 2)
+    );
+    const probe = leakageProbe(samples, { iterations: 100, bootstrapResamples: 100 }, { shuffles: 40 });
+    assert.equal(probe.labelLeakage, false);
+    // Con etichette quasi casuali la distribuzione nulla resta centrata su 0,5.
+    assert.ok(probe.nullMean !== null && Math.abs((probe.nullMean as number) - 0.5) <= 0.1);
+  });
+
+  it('campione troppo piccolo: insufficiente, nessuna conclusione', () => {
+    const samples = buildDay(0, 5, (index) => index, (index) => (index % 2 === 0 ? 1 : 0), 1);
+    const probe = leakageProbe(samples, {}, { shuffles: 10 });
+    assert.equal(probe.verdict, 'insufficient');
+    assert.equal(probe.nullDistribution.length, 0);
+  });
+
+  it('determinismo: stessi input, stesso risultato', () => {
+    const samples = [0, 1, 2, 3].flatMap((day) =>
+      buildDay(day, 50, (index) => (index % 2 === 0 ? 1.5 : -1.5), (index) => (index % 2 === 0 ? 1 : 0), 2)
+    );
+    const a = leakageProbe(samples, { iterations: 150, bootstrapResamples: 150 }, { shuffles: 30 });
+    const b = leakageProbe(samples, { iterations: 150, bootstrapResamples: 150 }, { shuffles: 30 });
+    assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
   });
 });

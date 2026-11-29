@@ -16,6 +16,7 @@
     "barMs": 300000
   },
   "nowMs": 1795640400000,
+  "barsHash": "19055ab4ed866eff2055d95069576d23108661f54b67960dcc681df8204b6c97",
   "byTicker": [
     {
       "ticker": "AAPL",

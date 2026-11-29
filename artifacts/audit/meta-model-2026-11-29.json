@@ -4,6 +4,7 @@
     "bars": "artifacts/shadow_v1_live/bars.json",
     "datasetExists": true
   },
+  "barsHash": "19055ab4ed866eff2055d95069576d23108661f54b67960dcc681df8204b6c97",
   "features": [
     "ret_1",
     "ret_5",
