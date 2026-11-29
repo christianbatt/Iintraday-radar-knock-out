@@ -1,168 +1,158 @@
 {
   "version": 1,
-  "lastScanAt": "2026-11-27T09:19:02.327Z",
+  "persistedThisScan": 0,
   "scannedTickers": 40,
   "evaluatedTickers": 40,
-  "emittedThisScan": 2,
-  "persistedThisScan": 0,
-  "blockedThisScan": 38,
-  "topEU": "STLAM.MI",
-  "topUS": null,
-  "gateCounts": [
-    {
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "label": "Mercato chiuso o feed in attesa della seduta",
-      "count": 20
-    },
-    {
-      "gate": "G11",
-      "label": "Punteggio sotto soglia minima",
-      "count": 4
-    },
-    {
-      "gate": "G7",
-      "label": "Range giornaliero ADR esaurito",
-      "count": 3
-    },
-    {
-      "gate": "G8",
-      "label": "Stop troppo distante per leva KO",
-      "count": 3
-    },
-    {
-      "gate": "SUPERTREND_OPPOSED",
-      "label": "Veto Supertrend contrario alla direzione",
-      "count": 3
-    },
-    {
-      "gate": "G4",
-      "label": "Prezzo gia' esteso oltre +0,40%",
-      "count": 2
-    },
-    {
-      "gate": "ADX_BELOW_MARKET_THRESHOLD",
-      "label": "Veto ADX: trend sotto soglia minima",
-      "count": 1
-    },
-    {
-      "gate": "G10",
-      "label": "Stop gia' toccato dal prezzo attuale",
-      "count": 1
-    },
-    {
-      "gate": "G12",
-      "label": "Target oltre lo spazio ADR residuo",
-      "count": 1
-    }
-  ],
+  "lastScanAt": "2026-11-27T15:08:18.584Z",
   "sampleCandidates": [
     {
-      "ticker": "SIE.DE",
+      "ticker": "NOV.DE",
       "market": "EU",
-      "score": 52,
+      "score": 48,
       "isTopPick": false,
       "decision": "TRADE",
       "gate": null,
       "reason": null
     },
     {
-      "ticker": "SPCX",
+      "ticker": "TSLA",
       "market": "US",
-      "score": 31,
-      "isTopPick": false,
-      "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
-    },
-    {
-      "ticker": "ISP.MI",
-      "market": "EU",
-      "score": 51,
-      "isTopPick": false,
-      "decision": "TRADE",
-      "gate": null,
-      "reason": null
-    },
-    {
-      "ticker": "MU",
-      "market": "US",
-      "score": 31,
-      "isTopPick": false,
-      "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
-    },
-    {
-      "ticker": "STLAM.MI",
-      "market": "EU",
-      "score": 65,
+      "score": 46,
       "isTopPick": true,
       "decision": "BLOCKED",
       "gate": "G8",
       "reason": "Stop troppo distante per leva KO"
     },
     {
-      "ticker": "ARM",
-      "market": "US",
-      "score": 31,
-      "isTopPick": false,
+      "ticker": "LDO.MI",
+      "market": "EU",
+      "score": 64,
+      "isTopPick": true,
       "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
+      "gate": "G5",
+      "reason": "Breakout scaduto oltre 60 minuti"
     },
     {
-      "ticker": "STMMI.MI",
+      "ticker": "AMZN",
+      "market": "US",
+      "score": 46,
+      "isTopPick": false,
+      "decision": "BLOCKED",
+      "gate": "G11",
+      "reason": "Punteggio sotto soglia minima"
+    },
+    {
+      "ticker": "UCG.MI",
       "market": "EU",
-      "score": 60,
+      "score": 62,
       "isTopPick": false,
       "decision": "BLOCKED",
       "gate": "G4",
       "reason": "Prezzo gia' esteso oltre +0,40%"
     },
     {
-      "ticker": "AVGO",
+      "ticker": "PLTR",
       "market": "US",
-      "score": 29,
-      "isTopPick": false,
-      "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
-    },
-    {
-      "ticker": "LDO.MI",
-      "market": "EU",
-      "score": 57,
+      "score": 42,
       "isTopPick": false,
       "decision": "BLOCKED",
       "gate": "G7",
       "reason": "Range giornaliero ADR esaurito"
     },
     {
-      "ticker": "MSTR",
-      "market": "US",
-      "score": 28,
+      "ticker": "STLAM.MI",
+      "market": "EU",
+      "score": 59,
       "isTopPick": false,
       "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
+      "gate": "G8",
+      "reason": "Stop troppo distante per leva KO"
     },
     {
-      "ticker": "UCG.MI",
+      "ticker": "QCOM",
+      "market": "US",
+      "score": 42,
+      "isTopPick": false,
+      "decision": "BLOCKED",
+      "gate": "G8",
+      "reason": "Stop troppo distante per leva KO"
+    },
+    {
+      "ticker": "RHM.DE",
       "market": "EU",
-      "score": 52,
+      "score": 58,
+      "isTopPick": false,
+      "decision": "BLOCKED",
+      "gate": "ADX_BELOW_MARKET_THRESHOLD",
+      "reason": "Veto ADX: trend sotto soglia minima"
+    },
+    {
+      "ticker": "META",
+      "market": "US",
+      "score": 39,
+      "isTopPick": false,
+      "decision": "BLOCKED",
+      "gate": "G11",
+      "reason": "Punteggio sotto soglia minima"
+    },
+    {
+      "ticker": "MBG.DE",
+      "market": "EU",
+      "score": 56,
       "isTopPick": false,
       "decision": "BLOCKED",
       "gate": "G7",
       "reason": "Range giornaliero ADR esaurito"
     },
     {
-      "ticker": "COIN",
+      "ticker": "SPCX",
       "market": "US",
-      "score": 28,
+      "score": 39,
       "isTopPick": false,
       "decision": "BLOCKED",
-      "gate": "MARKET_CLOSED_OR_STALE",
-      "reason": "Mercato chiuso o feed in attesa della seduta"
+      "gate": "G11",
+      "reason": "Punteggio sotto soglia minima"
+    }
+  ],
+  "topEU": "LDO.MI",
+  "topUS": "TSLA",
+  "blockedThisScan": 39,
+  "emittedThisScan": 1,
+  "gateCounts": [
+    {
+      "gate": "SUPERTREND_OPPOSED",
+      "label": "Veto Supertrend contrario alla direzione",
+      "count": 14
+    },
+    {
+      "gate": "G8",
+      "label": "Stop troppo distante per leva KO",
+      "count": 7
+    },
+    {
+      "gate": "G11",
+      "label": "Punteggio sotto soglia minima",
+      "count": 6
+    },
+    {
+      "gate": "G4",
+      "label": "Prezzo gia' esteso oltre +0,40%",
+      "count": 4
+    },
+    {
+      "gate": "G7",
+      "label": "Range giornaliero ADR esaurito",
+      "count": 4
+    },
+    {
+      "gate": "G5",
+      "label": "Breakout scaduto oltre 60 minuti",
+      "count": 3
+    },
+    {
+      "gate": "ADX_BELOW_MARKET_THRESHOLD",
+      "label": "Veto ADX: trend sotto soglia minima",
+      "count": 1
     }
   ]
 }

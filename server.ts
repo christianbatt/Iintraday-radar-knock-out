@@ -299,6 +299,7 @@ function saveSharedAppStateToDisk() {
 }
 
 // AI Continuous Specialization & Qualitative Optimization Memory Store
+const AI_MEMORY_SYSTEM_UID = process.env.AI_MEMORY_SYSTEM_UID || 'system';
 const AI_MEMORY_FILE = path.join(__dirname, 'ai_specialization_memory.json');
 
 /**
@@ -382,7 +383,6 @@ if (fs.existsSync(firebaseLocalConfigPath)) {
 let firebaseAdminApp: ReturnType<typeof initializeFirebaseAdminApp> | null = null;
 let firebaseAdminAuth: ReturnType<typeof getFirebaseAdminAuth> | null = null;
 let firebaseAdminFirestore: ReturnType<typeof getFirebaseAdminFirestore> | null = null;
-const AI_MEMORY_SYSTEM_UID = process.env.AI_MEMORY_SYSTEM_UID || 'system';
 if (firebaseProjectId) {
   try {
     firebaseAdminApp = getFirebaseAdminApps().find((candidate) => candidate.name === 'intraday-radar-auth') ||
