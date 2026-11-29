@@ -75,6 +75,95 @@ export function selectActiveRules(memory: readonly AILearnedInsight[], nowMs: nu
   return memory.filter((entry) => entry.confidence != null && isRuleActive(entry, nowMs));
 }
 
+/**
+ * Pianificazione del re-test (punto 10 del follow-up).
+ *
+ * Il re-test scattava solo dentro `/api/ai/specialize`: una regola poteva
+ * scadere senza che nessuno la ri-testasse. Qui vive il calcolo puro di "quali
+ * regole vanno ri-testate e perché"; chi lo esegue (cron, job, chiamata manuale)
+ * resta fuori dal modulo. Nessun I/O, nessun orologio implicito.
+ */
+export const AI_MEMORY_RETEST_WINDOW_DAYS = 14;
+export const AI_MEMORY_RETEST_WINDOW_MS = AI_MEMORY_RETEST_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+export type MemoryRetestReason = 'expired' | 'expiring' | 'never_tested' | 'stale_test';
+
+export interface MemoryRetestDue {
+  id: string | null;
+  topic: string;
+  reason: MemoryRetestReason;
+  /** Giorni alla scadenza: negativo/zero se già scaduta, `null` se non leggibile. */
+  daysToExpiry: number | null;
+  validUntil: string | null;
+  lastTestedAt: string | null;
+  testCount: number;
+}
+
+function isoOrNull(value: unknown): string | null {
+  const ms = parseMs(value);
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+/**
+ * Regole da ri-testare, in ordine di urgenza dichiarato:
+ * `expired` > `never_tested` > `stale_test` > `expiring`.
+ *
+ * - `expired`: `validUntil` assente o passata (una regola non attiva va rivalutata);
+ * - `never_tested`: manca `lastTestedAt` (nessun test dichiarato);
+ * - `stale_test`: l'ultimo test è più vecchio della TTL, anche se `validUntil`
+ *   fosse ancora futura (dato incoerente: vince la condizione più severa);
+ * - `expiring`: scade entro `withinDays`.
+ * Le revocate restano fuori: il re-test rinnova, non annulla una revoca.
+ */
+export function selectRulesDueForRetest(
+  memory: readonly AILearnedInsight[],
+  nowMs: number,
+  options: { withinDays?: number } = {}
+): MemoryRetestDue[] {
+  const withinMs =
+    options.withinDays === undefined
+      ? AI_MEMORY_RETEST_WINDOW_MS
+      : Math.max(0, options.withinDays) * 24 * 60 * 60 * 1000;
+  const due = new Map<string, MemoryRetestDue>();
+  const rank: Record<MemoryRetestReason, number> = {
+    expired: 0,
+    never_tested: 1,
+    stale_test: 2,
+    expiring: 3,
+  };
+
+  for (const entry of memory) {
+    if (typeof entry.revokedAt === 'string' && entry.revokedAt.trim().length > 0) continue;
+    const validUntilMs = parseMs(entry.validUntil);
+    const lastTestedMs = parseMs(entry.lastTestedAt);
+    let reason: MemoryRetestReason | null = null;
+    if (validUntilMs === null || validUntilMs <= nowMs) reason = 'expired';
+    else if (lastTestedMs === null) reason = 'never_tested';
+    else if (nowMs - lastTestedMs > AI_MEMORY_RULE_TTL_MS) reason = 'stale_test';
+    else if (validUntilMs - nowMs <= withinMs) reason = 'expiring';
+    if (reason === null) continue;
+
+    const daysToExpiry =
+      validUntilMs === null ? null : Math.round(((validUntilMs - nowMs) / (24 * 60 * 60 * 1000)) * 10) / 10;
+    const candidate: MemoryRetestDue = {
+      id: typeof entry.id === 'string' ? entry.id : null,
+      topic: entry.topic,
+      reason,
+      daysToExpiry,
+      validUntil: isoOrNull(entry.validUntil),
+      lastTestedAt: isoOrNull(entry.lastTestedAt),
+      testCount:
+        typeof entry.testCount === 'number' && Number.isFinite(entry.testCount) ? entry.testCount : 0,
+    };
+    const existing = due.get(entry.topic);
+    if (!existing || rank[reason] < rank[existing.reason]) due.set(entry.topic, candidate);
+  }
+
+  return [...due.values()].sort(
+    (a, b) => rank[a.reason] - rank[b.reason] || a.topic.localeCompare(b.topic)
+  );
+}
+
 /** Re-test superato: la regola si rinnova e il contatore cresce di uno. */
 export function stampTestedRule(entry: AILearnedInsight, nowMs: number): AILearnedInsight {
   return {
