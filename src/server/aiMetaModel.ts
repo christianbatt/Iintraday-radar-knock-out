@@ -3,17 +3,21 @@
  *
  * Prende i campioni event-based di 8.1, costruisce feature **causali** (solo barre
  * fino all'evento) e stima una regressione logistica con validazione walk-forward
- * purged: per ogni blocco di test il modello vede solo il passato, con purge dei
- * campioni la cui finestra si sovrappone al test ed embargo dopo la fine del test
- * (`purgedKFold` di `shadowAlgorithms`, AFML cap. 7).
+ * **ancorata al calendario**: ogni blocco di test è un giorno di mercato (UTC), il
+ * training contiene solo i campioni che finiscono prima del blocco, con purge dei
+ * campioni sovrapposti ed embargo attorno al test.
  *
  * UNITÀ DI TEMPO, una sola: i campioni hanno istanti in millisecondi (`t0`, `t1`);
  * per la purga si convertono in slot di barra assoluti (`floor(tempo / barMs)`).
  * Mai indici di barra locali: ogni ticker ha il proprio array che parte da zero.
+ * I giorni dei blocchi sono `floor(t0 / 86_400_000)` (UTC).
+ *
+ * L'AUC out-of-fold arriva con un **intervallo bootstrap deterministico** (seed
+ * fissa): sotto AUC 0,5 il modello è archiviato, e l'intervallo dice se quel
+ * "sotto" è distinguibile dal caso o solo rumore.
  *
  * Perché è diagnostica e non una feature: questo modulo non è importato dal
- * percorso di scoring, dai gate o dagli handler. Il report in `artifacts/` dice
- * se il meta-modello batte il caso, e sotto AUC 0,5 si dichiara `archived`.
+ * percorso di scoring, dai gate o dagli handler.
  *
  * Ipotesi dichiarate:
  * - etichette binarie: `1` = barriera superiore, `0` = barriera inferiore. `VERTICAL`
@@ -24,10 +28,10 @@
  */
 
 import { IND_BAR_MS } from '../config/tradingParams';
-import { purgedKFold, type SampleSpan } from '../knowledge/shadowAlgorithms';
+import type { SampleSpan } from '../knowledge/shadowAlgorithms';
 
-/** Cambia con le unità/semantica del report: `@2` = purge su tempo assoluto. */
-export const AI_META_MODEL_VERSION = 'ai-meta-model@2';
+/** Cambia con le unità/semantica del report: `@3` = blocchi di calendario + CI. */
+export const AI_META_MODEL_VERSION = 'ai-meta-model@3';
 
 /** Feature: rendimenti passati, volatilità passata, range, ora del giorno. */
 export const AI_META_MODEL_FEATURE_NAMES = [
@@ -40,7 +44,7 @@ export const AI_META_MODEL_FEATURE_NAMES = [
 ] as const;
 
 export interface AiMetaModelConfig {
-  folds: number;
+  /** Barre di embargo attorno a ogni blocco di test. */
   embargoBars: number;
   iterations: number;
   learningRate: number;
@@ -49,22 +53,31 @@ export interface AiMetaModelConfig {
   barMs: number;
   /** Orizzonte di etichetta usato quando manca `t1`. */
   labelHorizonBars: number;
+  /** Giorni con meno campioni di così non diventano blocchi di test. */
+  minTestSamplesPerDay: number;
+  /** Sotto questo training il blocco non si valuta: un modello su 4 eventi è rumore. */
+  minTrainSamples: number;
+  bootstrapResamples: number;
+  bootstrapSeed: number;
 }
 
 export const AI_META_MODEL_DEFAULTS: AiMetaModelConfig = {
-  folds: 5,
   embargoBars: 48,
   iterations: 400,
   learningRate: 0.2,
   l2: 0.01,
   barMs: IND_BAR_MS,
   labelHorizonBars: 48,
+  minTestSamplesPerDay: 20,
+  minTrainSamples: 60,
+  bootstrapResamples: 2000,
+  bootstrapSeed: 20261129,
 };
 
 const MS_PER_DAY = 86_400_000;
 
 export interface AiMetaSample {
-  /** Istante dell'evento (ms): ordine temporale della walk-forward. */
+  /** Istante dell'evento (ms): ordine temporale e giorno del blocco. */
   t0: number;
   /** Istante di uscita dell'etichetta (ms), `null` se sconosciuto. */
   t1: number | null;
@@ -196,13 +209,76 @@ export function brierScore(labels: readonly number[], probabilities: readonly nu
   return Math.round((total / labels.length) * 10_000) / 10_000;
 }
 
+/** PRNG deterministico (mulberry32): stesso seed, stesso intervallo, ogni volta. */
+function createRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+export interface BootstrapInterval {
+  level: number;
+  lower: number;
+  upper: number;
+  resamples: number;
+  /** Repliche scartate perché prive di una delle due classi. */
+  skipped: number;
+}
+
+/**
+ * Intervallo bootstrap percentile dell'AUC, con resampling dei campioni
+ * out-of-fold. Deterministico: seed fissa e nessuna dipendenza da `Math.random`.
+ */
+export function bootstrapAucInterval(
+  labels: readonly number[],
+  probabilities: readonly number[],
+  config: Partial<AiMetaModelConfig> = {}
+): BootstrapInterval | null {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  if (labels.length !== probabilities.length || labels.length === 0) return null;
+  const rng = createRng(cfg.bootstrapSeed);
+  const values: number[] = [];
+  let skipped = 0;
+  for (let replicate = 0; replicate < cfg.bootstrapResamples; replicate += 1) {
+    const resampledLabels: number[] = [];
+    const resampledProbabilities: number[] = [];
+    for (let index = 0; index < labels.length; index += 1) {
+      const pick = Math.floor(rng() * labels.length);
+      resampledLabels.push(labels[pick]);
+      resampledProbabilities.push(probabilities[pick]);
+    }
+    const auc = rocAuc(resampledLabels, resampledProbabilities);
+    if (auc === null) skipped += 1;
+    else values.push(auc);
+  }
+  if (values.length === 0) return null;
+  values.sort((a, b) => a - b);
+  const alpha = (1 - 0.95) / 2;
+  const percentile = (p: number) => values[Math.min(values.length - 1, Math.floor(p * (values.length - 1)))];
+  return {
+    level: 0.95,
+    lower: Math.round(percentile(alpha) * 10_000) / 10_000,
+    upper: Math.round(percentile(1 - alpha) * 10_000) / 10_000,
+    resamples: values.length,
+    skipped,
+  };
+}
+
 export interface AiMetaModelFoldReport {
+  /** Indice progressivo del blocco, in ordine di calendario. */
   fold: number;
+  /** Giorno del blocco in UTC (`YYYY-MM-DD`). */
+  day: string;
   trainSize: number;
   testSize: number;
   purged: number;
   embargoed: number;
-  /** Falso quando il fold non ha passato da cui imparare (primo blocco). */
+  /** Falso quando il blocco non ha passato da cui imparare (primo giorno). */
   evaluated: boolean;
   auc: number | null;
   brier: number | null;
@@ -214,10 +290,12 @@ export interface AiMetaModelReport {
   samples: number;
   positives: number;
   negatives: number;
+  days: number;
   folds: AiMetaModelFoldReport[];
   pooled: {
     n: number;
     auc: number | null;
+    aucCi: BootstrapInterval | null;
     brier: number | null;
     /**
      * Brier del predittore costante alla frequenza di classe: se il modello non
@@ -225,19 +303,93 @@ export interface AiMetaModelReport {
      */
     brierBaseline: number | null;
   };
+  /** Cosa dice l'intervallo sull'AUC 0,5, indipendentemente dalla soglia di verdetto. */
+  vsChance: 'below' | 'indistinguishable' | 'above' | 'unknown';
   /** Sotto AUC 0,5 il meta-modello non si usa: il report dice che è archiviato. */
   archived: boolean;
-  verdict: 'insufficient' | 'archived' | 'kept';
+  /**
+   * `kept` richiede che l'intervallo stia tutto sopra 0,5: un 0,51 con IC che
+   * copre il caso non è un modello utile, è un pareggio.
+   */
+  verdict: 'insufficient' | 'archived' | 'indistinguishable' | 'kept';
   note: string;
 }
 
+export interface CalendarBlock {
+  day: number;
+  testIndices: number[];
+  trainIndices: number[];
+  purgedIndices: number[];
+  embargoedIndices: number[];
+}
+
+function dayKey(t0: number): number {
+  return Math.floor(t0 / MS_PER_DAY);
+}
+
+function dayLabel(day: number): string {
+  return new Date(day * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
 /**
- * Walk-forward sopra una purged k-fold: i blocchi di test sono contigui in ordine
- * di tempo e il training tiene solo i campioni che FINISCONO prima dell'inizio
- * del test, meno l'embargo. È questa restrizione a rendere la validazione "in
- * avanti"; `purgedKFold` da sola allenerebbe anche sul futuro.
+ * Blocchi di test ancorati al calendario, non alla numerosità: un giorno di
+ * mercato = un blocco. Il training è solo passato (`end < inizio test - embargo`),
+ * i campioni che si sovrappongono al test sono purgati e quelli entro l'embargo
+ * prima/dopo il test sono esclusi: stessa semantica di `purgedKFold`, ma con
+ * confini che non dipendono da quanti eventi cadono in un giorno.
  */
-function walkForwardPurgedFolds(
+export function calendarWalkForwardBlocks(
+  samples: readonly AiMetaSample[],
+  spans: readonly SampleSpan[],
+  config: Partial<AiMetaModelConfig> = {}
+): CalendarBlock[] {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const byDay = new Map<number, number[]>();
+  samples.forEach((sample, index) => {
+    const key = dayKey(sample.t0);
+    const bucket = byDay.get(key);
+    if (bucket) bucket.push(index);
+    else byDay.set(key, [index]);
+  });
+
+  const blocks: CalendarBlock[] = [];
+  for (const day of [...byDay.keys()].sort((a, b) => a - b)) {
+    const testIndices = byDay.get(day) ?? [];
+    if (testIndices.length < cfg.minTestSamplesPerDay) continue;
+    const testStart = Math.min(...testIndices.map((index) => spans[index].startIndex));
+    const testEnd = Math.max(...testIndices.map((index) => spans[index].endIndex));
+    const testSet = new Set(testIndices);
+    const trainIndices: number[] = [];
+    const purgedIndices: number[] = [];
+    const embargoedIndices: number[] = [];
+    samples.forEach((_sample, index) => {
+      if (testSet.has(index)) return;
+      const span = spans[index];
+      const overlaps = span.startIndex <= testEnd && span.endIndex >= testStart;
+      if (overlaps) {
+        purgedIndices.push(index);
+        return;
+      }
+      const inEmbargo =
+        (span.startIndex > testEnd && span.startIndex <= testEnd + cfg.embargoBars) ||
+        (span.endIndex >= testStart - cfg.embargoBars && span.startIndex < testStart);
+      if (inEmbargo) {
+        embargoedIndices.push(index);
+        return;
+      }
+      if (span.endIndex < testStart - cfg.embargoBars) trainIndices.push(index);
+    });
+    blocks.push({ day, testIndices, trainIndices, purgedIndices, embargoedIndices });
+  }
+  return blocks;
+}
+
+/**
+ * Walk-forward sui blocchi di calendario: per ogni giorno valutato il modello
+ * vede solo i campioni precedenti. La restrizione al passato è ciò che rende la
+ * validazione "in avanti".
+ */
+function walkForwardFolds(
   samples: readonly AiMetaSample[],
   config: AiMetaModelConfig
 ): { folds: AiMetaModelFoldReport[]; predictions: { label: 0 | 1; probability: number }[] } {
@@ -245,21 +397,19 @@ function walkForwardPurgedFolds(
   const folds: AiMetaModelFoldReport[] = [];
   const predictions: { label: 0 | 1; probability: number }[] = [];
 
-  for (const fold of purgedKFold(spans, config.folds, config.embargoBars)) {
-    const testStartBar = Math.min(...fold.testIndices.map((index) => spans[index].startIndex));
-    const trainSamples = fold.trainIndices
-      .filter((index) => spans[index].endIndex < testStartBar - config.embargoBars)
-      .map((index) => samples[index]);
-    const testSamples = fold.testIndices.map((index) => samples[index]);
+  for (const block of calendarWalkForwardBlocks(samples, spans, config)) {
+    const trainSamples = block.trainIndices.map((index) => samples[index]);
+    const testSamples = block.testIndices.map((index) => samples[index]);
     const base = {
-      fold: fold.fold,
+      fold: folds.length,
+      day: dayLabel(block.day),
       trainSize: trainSamples.length,
       testSize: testSamples.length,
-      purged: fold.purgedIndices.length,
-      embargoed: fold.embargoIndices.length,
+      purged: block.purgedIndices.length,
+      embargoed: block.embargoedIndices.length,
     };
 
-    if (trainSamples.length < 2 || testSamples.length === 0) {
+    if (trainSamples.length < config.minTrainSamples) {
       folds.push({ ...base, evaluated: false, auc: null, brier: null });
       continue;
     }
@@ -276,7 +426,7 @@ function walkForwardPurgedFolds(
   return { folds, predictions };
 }
 
-/** Report completo: AUC out-of-fold aggregata, Brier, verdetto di archiviazione. */
+/** Report completo: AUC out-of-fold, intervallo bootstrap, verdetto. */
 export function evaluateMetaModel(
   samples: readonly AiMetaSample[],
   config: Partial<AiMetaModelConfig> = {}
@@ -284,18 +434,35 @@ export function evaluateMetaModel(
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
   // Ordine strettamente temporale: a parità di istante, prima l'uscita più corta.
   const ordered = [...samples].sort((a, b) => a.t0 - b.t0 || (a.t1 ?? 0) - (b.t1 ?? 0));
-  const { folds, predictions } = walkForwardPurgedFolds(ordered, cfg);
+  const { folds, predictions } = walkForwardFolds(ordered, cfg);
   const labels = predictions.map((row) => row.label);
   const probabilities = predictions.map((row) => row.probability);
   const auc = rocAuc(labels, probabilities);
+  const aucCi = bootstrapAucInterval(labels, probabilities, cfg);
   const brier = brierScore(labels, probabilities);
   const positives = ordered.filter((sample) => sample.label === 1).length;
-  const predictionPositives = predictions.filter((row) => row.label === 1).length;
+  const predictionPositives = labels.filter((label) => label === 1).length;
   const positiveRate = predictionPositives / Math.max(1, predictions.length);
   const brierBaseline =
     predictions.length === 0 ? null : Math.round(positiveRate * (1 - positiveRate) * 10_000) / 10_000;
+  const vsChance =
+    aucCi === null
+      ? 'unknown'
+      : aucCi.upper < 0.5
+        ? 'below'
+        : aucCi.lower > 0.5
+          ? 'above'
+          : 'indistinguishable';
+  // Archiviazione: regola invariata (AUC puntuale sotto 0,5). Promozione: serve
+  // che l'intervallo escluda 0,5, altrimenti il risultato è un pareggio col caso.
   const verdict: AiMetaModelReport['verdict'] =
-    auc === null ? 'insufficient' : auc < 0.5 ? 'archived' : 'kept';
+    auc === null
+      ? 'insufficient'
+      : auc < 0.5
+        ? 'archived'
+        : vsChance === 'above'
+          ? 'kept'
+          : 'indistinguishable';
 
   return {
     version: AI_META_MODEL_VERSION,
@@ -303,14 +470,18 @@ export function evaluateMetaModel(
     samples: ordered.length,
     positives,
     negatives: ordered.length - positives,
+    days: new Set(ordered.map((sample) => dayKey(sample.t0))).size,
     folds,
-    pooled: { n: predictions.length, auc, brier, brierBaseline },
+    pooled: { n: predictions.length, auc, aucCi, brier, brierBaseline },
+    vsChance,
     archived: verdict === 'archived',
     verdict,
     note:
-      'Diagnostica: nessun effetto su selezione, gate o punteggi. Purge ed embargo su slot di ' +
-      'barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; ' +
-      'sotto AUC 0,5 il modello è archiviato e non va usato per decidere.',
+      'Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno ' +
+      'UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, ' +
+      'standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. ' +
+      'Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l\'intervallo ' +
+      'esclude lo 0,5, altrimenti `indistinguishable`. Non va usato per decidere.',
   };
 }
 

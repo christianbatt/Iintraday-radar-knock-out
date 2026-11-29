@@ -1,24 +1,26 @@
 /**
  * Meta-modello logistico (punto 8.2).
  *
- * Le cose che possono rendere un AUC una bugia sono tre: guardare avanti,
- * standardizzare sull'intero dataset, e chiamare "walk-forward" una k-fold
- * qualunque. Qui si verifica ognuna: feature causali, training solo passato con
- * purge/embargo, e AUC che risponde davvero a un segnale (1 su dati separabili,
- * ~0,5 sul rumore) con verdetto di archiviazione sotto 0,5.
+ * Le cose che possono rendere un AUC una bugia: guardare avanti, standardizzare
+ * sull'intero dataset, chiamare "walk-forward" una k-fold qualunque, e leggere un
+ * 0,43 come se fosse diverso dal caso senza intervallo. Qui si verifica ognuna:
+ * feature causali, blocchi ancorati al giorno con training solo passato e purge
+ * su tempo assoluto, AUC che risponde al segnale, bootstrap deterministico.
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { purgedKFold, type KnowledgeBar } from '../../knowledge/shadowAlgorithms';
+import type { KnowledgeBar } from '../../knowledge/shadowAlgorithms';
 import {
   AI_META_MODEL_DEFAULTS,
   AI_META_MODEL_FEATURE_NAMES,
   AI_META_MODEL_VERSION,
   brierScore,
+  bootstrapAucInterval,
   buildAbsoluteSpans,
   buildEventFeatures,
+  calendarWalkForwardBlocks,
   evaluateMetaModel,
   predictProbability,
   rocAuc,
@@ -27,11 +29,24 @@ import {
 } from '../../server/aiMetaModel';
 
 const BAR_MS = AI_META_MODEL_DEFAULTS.barMs;
+const DAY = 86_400_000;
+// Mezzanotte UTC: i blocchi di calendario partono da qui.
+const START = Math.floor(1_700_000_000_000 / DAY) * DAY;
 
-// Campioni distanziati di un orizzonte: come eventi reali, che non sono ogni barra.
-function sample(index: number, features: number[], label: 0 | 1, horizon = 48): AiMetaSample {
-  const t0 = 1_700_000_000_000 + index * horizon * BAR_MS;
-  return { t0, t1: t0 + horizon * BAR_MS, features, label };
+/** Campione al giorno `day`, slot `slot` (ogni slot vale `stepBars` barre). */
+function daySample(day: number, slot: number, features: number[], label: 0 | 1, stepBars = 6): AiMetaSample {
+  const t0 = START + day * DAY + slot * stepBars * BAR_MS;
+  return { t0, t1: t0 + stepBars * BAR_MS, features, label };
+}
+
+function buildDay(
+  day: number,
+  count: number,
+  featureOf: (index: number) => number,
+  labelOf: (index: number) => 0 | 1,
+  stepBars = 6
+): AiMetaSample[] {
+  return Array.from({ length: count }, (_, index) => daySample(day, index, [featureOf(index)], labelOf(index), stepBars));
 }
 
 function bars(closes: readonly number[]): KnowledgeBar[] {
@@ -51,6 +66,7 @@ describe('8.2 meta-modello logistico', () => {
     assert.equal(rocAuc([1, 0], [0.1, 0.9]), 0);
     assert.equal(rocAuc([1, 0], [0.5, 0.5]), 0.5);
     assert.equal(rocAuc([1, 1], [0.9, 0.8]), null, 'una sola classe: AUC non definita');
+    assert.equal(rocAuc([1, 0], [0.9]), null, 'array disallineati: nessuna metrica inventata');
     assert.equal(brierScore([1, 0], [1, 0]), 0);
     assert.equal(brierScore([1, 0], [0, 1]), 1);
     assert.equal(brierScore([1], []), null);
@@ -59,7 +75,7 @@ describe('8.2 meta-modello logistico', () => {
   it('addestra un segnale separabile e resta deterministico', () => {
     const samples = Array.from({ length: 80 }, (_, index) => {
       const label: 0 | 1 = index % 2 === 0 ? 1 : 0;
-      return sample(index, [label === 1 ? 2 : -2, label === 1 ? 1 : -1], label);
+      return daySample(0, index, [label === 1 ? 2 : -2, label === 1 ? 1 : -1], label);
     });
     const first = trainLogistic(samples);
     const second = trainLogistic(samples);
@@ -67,94 +83,115 @@ describe('8.2 meta-modello logistico', () => {
     const probabilities = samples.map((row) => predictProbability(first, row.features));
     assert.equal(rocAuc(samples.map((row) => row.label), probabilities), 1);
     // Feature costanti: nessuna divisione per zero nella standardizzazione.
-    const flat = trainLogistic([sample(0, [1, 1], 1), sample(1, [1, 1], 0)]);
+    const flat = trainLogistic([daySample(0, 0, [1, 1], 1), daySample(0, 1, [1, 1], 0)]);
     assert.ok(Number.isFinite(flat.bias));
     assert.ok(flat.weights.every((weight) => Number.isFinite(weight)));
   });
 
-  it('purge su tempo assoluto: ticker diversi allo stesso istante si sovrappongono', () => {
-    // Due ticker, entrambi con indice di barra locale 0: il vecchio confronto fra
-    // indici li avrebbe visti coincidenti o distanti a caso. In tempo assoluto
-    // sono lo stesso istante, quindi uno purga l'altro.
-    const a = sample(0, [0.1], 1);
-    const b = sample(0, [-0.1], 0);
-    const spans = buildAbsoluteSpans([a, b], { barMs: BAR_MS });
-    assert.deepEqual(spans[0], spans[1]);
+  it('blocchi di calendario: training solo passato e purge su tempo assoluto', () => {
+    const config = { embargoBars: 3, minTestSamplesPerDay: 20 };
+    const day0 = buildDay(0, 25, (index) => index % 4, (index) => (index % 2 === 0 ? 1 : 0));
+    // Un evento di fine giornata con barriera lunga: la sua finestra entra nel
+    // giorno dopo e deve essere purgata dal blocco del giorno 1.
+    day0[24] = { ...day0[24], t1: START + DAY + 2 * BAR_MS };
+    const day1 = buildDay(1, 25, (index) => index % 5, (index) => (index % 2 === 0 ? 1 : 0));
+    const samples = [...day0, ...day1];
+    const spans = buildAbsoluteSpans(samples, config);
+
+    // Stesso istante = stesso span, anche se in origine erano ticker diversi.
+    const sameTime = buildAbsoluteSpans([day1[0], { ...day1[1], t0: day1[0].t0, t1: day1[0].t1 }], config);
+    assert.deepEqual(sameTime[0], sameTime[1]);
     assert.deepEqual(spans[0], {
-      startIndex: Math.floor(a.t0 / BAR_MS),
-      endIndex: Math.floor((a.t1 as number) / BAR_MS),
+      startIndex: Math.floor(day0[0].t0 / BAR_MS),
+      endIndex: Math.floor((day0[0].t1 as number) / BAR_MS),
     });
-    const folds = purgedKFold(spans, 2, 48);
-    assert.deepEqual(folds[0].testIndices, [0]);
-    assert.deepEqual(folds[0].purgedIndices, [1], 'sovrapposizione nel tempo, non indice locale');
-    assert.deepEqual(folds[0].trainIndices, []);
 
-    // Tempi davvero separati: nessuna purga anche se gli indici locali fossero 0.
-    const later = { ...b, t0: (a.t1 as number) + 100 * BAR_MS };
-    later.t1 = later.t0 + 10 * BAR_MS;
-    const farSpans = buildAbsoluteSpans([a, later], { barMs: BAR_MS });
-    const farFolds = purgedKFold(farSpans, 2, 48);
-    assert.deepEqual(farFolds[0].trainIndices, [1]);
-    assert.deepEqual(farFolds[0].purgedIndices, []);
-
-    // Autonomia dall'unità: un campione senza t1 usa l'orizzonte dichiarato.
-    const noExit = buildAbsoluteSpans([{ t0: a.t0, t1: null, features: [0], label: 1 }], {
-      barMs: BAR_MS,
-      labelHorizonBars: 10,
-    });
-    assert.equal(noExit[0].endIndex - noExit[0].startIndex, 10);
+    const blocks = calendarWalkForwardBlocks(samples, spans, config);
+    assert.equal(blocks.length, 2);
+    assert.deepEqual(blocks[0].testIndices, day0.map((_, index) => index));
+    assert.deepEqual(blocks[0].trainIndices, [], 'il primo giorno non ha passato');
+    // Giorno 1: in test solo il giorno 1, in training solo il giorno 0.
+    assert.deepEqual(blocks[1].testIndices, day1.map((_, index) => 25 + index));
+    assert.ok(blocks[1].trainIndices.every((index) => samples[index].t0 < START + DAY));
+    // L'evento a cavallo della mezzanotte sovrappone il blocco: purgato.
+    assert.ok(blocks[1].purgedIndices.includes(24), 'finestra che entra nel test = purge');
   });
 
-  it('walk-forward: ogni training finisce prima del test, meno embargo', () => {
-    const samples = Array.from({ length: 120 }, (_, index) =>
-      sample(index, [index % 7, (index * 3) % 5], index % 2 === 0 ? 1 : 0)
+  it('walk-forward: un blocco per giorno, il primo non valutato', () => {
+    const samples = [0, 1, 2, 3, 4].flatMap((day) =>
+      buildDay(day, 80, (index) => index % 7, (index) => (index % 2 === 0 ? 1 : 0), 2)
     );
-    const report = evaluateMetaModel(samples, { folds: 4, embargoBars: 10, iterations: 100 });
+    const config = { embargoBars: 3, iterations: 100, bootstrapResamples: 200 };
+    const report = evaluateMetaModel(samples, config);
     assert.equal(report.version, AI_META_MODEL_VERSION);
-    // Il primo blocco non ha passato: viene dichiarato non valutato, non inventato.
+    assert.equal(report.days, 5);
+    assert.equal(report.folds.length, 5);
+    assert.match(report.folds[0].day, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(report.folds[0].evaluated, false);
     assert.ok(report.folds.slice(1).every((fold) => fold.evaluated === true));
-    for (const fold of report.folds) {
-      assert.ok(fold.purged >= 0 && fold.embargoed >= 0);
-    }
-    // Determinismo: due valutazioni identiche.
-    const again = evaluateMetaModel(samples, { folds: 4, embargoBars: 10, iterations: 100 });
+    assert.ok(report.folds[1].day > report.folds[0].day, 'blocchi in ordine di calendario');
+    // Determinismo: due valutazioni identiche, bootstrap compreso.
+    const again = evaluateMetaModel(samples, config);
     assert.deepEqual(JSON.parse(JSON.stringify(again)), JSON.parse(JSON.stringify(report)));
   });
 
-  it('AUC sotto 0,5 archivia il modello; rumore puro non diventa un edge', () => {
-    // Etichetta costante 1 con feature che crescono: il modello predice sempre
-    // probabilità alte ma il ranking è piatto, quindi l'AUC resta indefinita.
-    const oneClass = Array.from({ length: 60 }, (_, index) => sample(index, [index], 1));
-    assert.equal(evaluateMetaModel(oneClass, { folds: 3 }).verdict, 'insufficient');
-    assert.equal(evaluateMetaModel(oneClass, { folds: 3 }).archived, false);
+  it('bootstrap AUC: deterministico, dentro [0,1] e sensibile al segnale', () => {
+    const labels = [1, 0, 1, 0, 1, 0, 1, 0];
+    const strong = [0.9, 0.1, 0.85, 0.2, 0.8, 0.15, 0.95, 0.05];
+    const first = bootstrapAucInterval(labels, strong, { bootstrapResamples: 300 });
+    const second = bootstrapAucInterval(labels, strong, { bootstrapResamples: 300 });
+    assert.deepEqual(second, first);
+    assert.ok(first);
+    assert.ok(first.lower >= 0 && first.upper <= 1);
+    assert.ok(first.lower <= first.upper, 'intervallo definito');
+    // Segnale forte: l'intervallo sta sopra il caso.
+    assert.ok(first.lower > 0.5, `IC ${first.lower}–${first.upper}`);
+    // Segnale invertito: sta sotto.
+    const inverted = bootstrapAucInterval(labels, strong.map((p) => 1 - p), { bootstrapResamples: 300 });
+    assert.ok(inverted && inverted.upper < 0.5);
+    assert.equal(bootstrapAucInterval([1, 1], [0.2, 0.3]), null, 'una sola classe: nessun intervallo');
+  });
 
-    // Rumore deterministico (nessun generatore casuale): AUC intorno al caso.
-    const noise = Array.from({ length: 200 }, (_, index) =>
-      sample(index, [((index * 37) % 100) / 100, ((index * 11) % 13) / 13], index % 2 === 0 ? 1 : 0)
-    );
-    const report = evaluateMetaModel(noise, { folds: 5, iterations: 60 });
-    assert.ok(report.pooled.auc !== null);
-    assert.ok((report.pooled.auc as number) >= 0 && (report.pooled.auc as number) <= 1);
-    assert.equal(report.archived, (report.pooled.auc as number) < 0.5);
+  it('AUC sotto 0,5 archivia; intervallo che contiene 0,5 dice "indistinguibile"', () => {
+    // Una sola classe e un solo giorno: non c'è nulla da valutare.
+    const oneClass = buildDay(0, 60, (index) => index, () => 1);
+    assert.equal(evaluateMetaModel(oneClass).verdict, 'insufficient');
+    assert.equal(evaluateMetaModel(oneClass).vsChance, 'unknown');
 
-    // Un modello davvero sotto il caso: il rapporto fra feature ed etichetta si
-    // inverte nella seconda metà della serie, quindi il training sul passato
-    // predice al contrario sul test. È il caso che un AUC onesto deve esporre.
-    const regimeFlip = Array.from({ length: 200 }, (_, index) => {
-      const feature = ((index * 7) % 20) / 10 - 1;
-      const positive = feature > 0;
-      const label: 0 | 1 = (index < 100 ? positive : !positive) ? 1 : 0;
-      return sample(index, [feature], label);
+    // Il rapporto fra feature ed etichetta si inverte: il training sul passato
+    // predice al contrario sul test, e l'intervallo deve stare sotto 0,5.
+    // Due giorni: il primo insegna il rapporto giusto, il secondo lo inverte.
+    const featureOf = (index: number) => ((index * 7) % 20) / 10 - 1;
+    const regimeFlip = [
+      ...buildDay(0, 150, featureOf, (index) => (featureOf(index) > 0 ? 1 : 0), 1),
+      ...buildDay(1, 150, featureOf, (index) => (featureOf(index) > 0 ? 0 : 1), 1),
+    ];
+    const bad = evaluateMetaModel(regimeFlip, {
+      embargoBars: 2,
+      iterations: 200,
+      bootstrapResamples: 300,
     });
-    const bad = evaluateMetaModel(regimeFlip, { folds: 2, iterations: 200 });
     assert.ok((bad.pooled.auc as number) < 0.5, `AUC ${bad.pooled.auc}`);
     assert.equal(bad.archived, true);
     assert.equal(bad.verdict, 'archived');
+    assert.equal(bad.vsChance, 'below');
     // Riferimento onesto: se il Brier non scende sotto il predittore costante, il
     // modello non aggiunge nulla alla frequenza di classe.
     assert.ok(bad.pooled.brierBaseline !== null);
     assert.ok((bad.pooled.brierBaseline as number) > 0);
+  });
+
+  it('verdetto: `kept` solo con intervallo sopra 0,5, mai su un pareggio', () => {
+    // Relazione stabile in entrambi i giorni: l'intervallo sta sopra il caso.
+    const featureOf = (index: number) => (index % 2 === 0 ? 2 : -2);
+    const strong = [
+      ...buildDay(0, 90, featureOf, (index) => (featureOf(index) > 0 ? 1 : 0), 2),
+      ...buildDay(1, 90, featureOf, (index) => (featureOf(index) > 0 ? 1 : 0), 2),
+    ];
+    const report = evaluateMetaModel(strong, { embargoBars: 2, iterations: 200, bootstrapResamples: 300 });
+    assert.equal(report.vsChance, 'above');
+    assert.equal(report.verdict, 'kept');
+    assert.equal(report.archived, false);
   });
 
   it('feature causali: cambiare le barre future non le muove', () => {
@@ -178,10 +215,11 @@ describe('8.2 meta-modello logistico', () => {
   });
 
   it('configurazione di default dichiarata', () => {
-    assert.equal(AI_META_MODEL_DEFAULTS.folds >= 2, true);
     assert.equal(AI_META_MODEL_DEFAULTS.embargoBars > 0, true);
     assert.equal(AI_META_MODEL_DEFAULTS.l2 > 0, true);
     assert.equal(AI_META_MODEL_DEFAULTS.barMs, 5 * 60_000);
     assert.ok(AI_META_MODEL_DEFAULTS.labelHorizonBars > 0);
+    assert.ok(AI_META_MODEL_DEFAULTS.minTestSamplesPerDay > 0);
+    assert.ok(AI_META_MODEL_DEFAULTS.bootstrapResamples > 0);
   });
 });

@@ -20,80 +20,108 @@
     "excludedUnresolved": 96,
     "excludedMissingFeatures": 12
   },
-  "version": "ai-meta-model@2",
+  "version": "ai-meta-model@3",
   "config": {
-    "folds": 5,
     "embargoBars": 48,
     "iterations": 400,
     "learningRate": 0.2,
     "l2": 0.01,
     "barMs": 300000,
-    "labelHorizonBars": 48
+    "labelHorizonBars": 48,
+    "minTestSamplesPerDay": 20,
+    "minTrainSamples": 60,
+    "bootstrapResamples": 2000,
+    "bootstrapSeed": 20261129
   },
   "samples": 1351,
   "positives": 505,
   "negatives": 846,
+  "days": 7,
   "folds": [
     {
       "fold": 0,
-      "trainSize": 0,
-      "testSize": 271,
-      "purged": 238,
-      "embargoed": 8,
+      "day": "2026-11-18",
+      "trainSize": 4,
+      "testSize": 170,
+      "purged": 29,
+      "embargoed": 66,
       "evaluated": false,
       "auc": null,
       "brier": null
     },
     {
       "fold": 1,
-      "trainSize": 190,
-      "testSize": 271,
-      "purged": 285,
-      "embargoed": 5,
+      "day": "2026-11-19",
+      "trainSize": 119,
+      "testSize": 329,
+      "purged": 190,
+      "embargoed": 122,
       "evaluated": true,
-      "auc": 0.5241,
-      "brier": 0.3197
+      "auc": 0.4917,
+      "brier": 0.304
     },
     {
       "fold": 2,
-      "trainSize": 447,
+      "day": "2026-11-20",
+      "trainSize": 420,
       "testSize": 271,
-      "purged": 195,
-      "embargoed": 9,
+      "purged": 175,
+      "embargoed": 66,
       "evaluated": true,
-      "auc": 0.6374,
-      "brier": 0.2101
+      "auc": 0.6589,
+      "brier": 0.1925
     },
     {
       "fold": 3,
-      "trainSize": 739,
-      "testSize": 271,
-      "purged": 154,
-      "embargoed": 167,
+      "day": "2026-11-23",
+      "trainSize": 720,
+      "testSize": 184,
+      "purged": 111,
+      "embargoed": 79,
       "evaluated": true,
-      "auc": 0.3604,
-      "brier": 0.2517
+      "auc": 0.4209,
+      "brier": 0.2564
     },
     {
       "fold": 4,
-      "trainSize": 914,
-      "testSize": 267,
-      "purged": 46,
+      "day": "2026-11-24",
+      "trainSize": 888,
+      "testSize": 167,
+      "purged": 187,
+      "embargoed": 107,
+      "evaluated": true,
+      "auc": 0.3985,
+      "brier": 0.2303
+    },
+    {
+      "fold": 5,
+      "day": "2026-11-25",
+      "trainSize": 1065,
+      "testSize": 222,
+      "purged": 64,
       "embargoed": 0,
       "evaluated": true,
-      "auc": 0.5698,
-      "brier": 0.3602
+      "auc": 0.4876,
+      "brier": 0.4002
     }
   ],
   "pooled": {
-    "n": 1080,
-    "auc": 0.4316,
-    "brier": 0.2852,
-    "brierBaseline": 0.2289
+    "n": 1173,
+    "auc": 0.459,
+    "aucCi": {
+      "level": 0.95,
+      "lower": 0.4252,
+      "upper": 0.4912,
+      "resamples": 2000,
+      "skipped": 0
+    },
+    "brier": 0.2785,
+    "brierBaseline": 0.2266
   },
+  "vsChance": "below",
   "archived": true,
   "verdict": "archived",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; sotto AUC 0,5 il modello è archiviato e non va usato per decidere.",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Non va usato per decidere.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",

@@ -126,18 +126,23 @@ console.log(
     `(UPPER ${report.positives}, LOWER ${report.negatives}) · conteggi ${JSON.stringify(counts)}`
 );
 console.log(
-  `feature: ${AI_META_MODEL_FEATURE_NAMES.join(', ')} · fold ${report.config.folds} · embargo ${report.config.embargoBars} barre`
+  `feature: ${AI_META_MODEL_FEATURE_NAMES.join(', ')} · ${report.days} giorni · blocchi da almeno ` +
+    `${report.config.minTestSamplesPerDay} campioni e ${report.config.minTrainSamples} di training · ` +
+    `embargo ${report.config.embargoBars} barre`
 );
 for (const fold of report.folds) {
   console.log(
-    `  fold ${fold.fold}: train ${fold.trainSize} test ${fold.testSize} purgati ${fold.purged} ` +
-      `embargo ${fold.embargoed} → ${fold.evaluated ? `AUC ${fold.auc ?? '—'} Brier ${fold.brier ?? '—'}` : 'non valutato (nessun passato)'}`
+    `  blocco ${fold.fold} (${fold.day}): train ${fold.trainSize} test ${fold.testSize} ` +
+      `purgati ${fold.purged} embargo ${fold.embargoed} → ` +
+      (fold.evaluated ? `AUC ${fold.auc ?? '—'} Brier ${fold.brier ?? '—'}` : 'non valutato (nessun passato)')
   );
 }
+const ci = report.pooled.aucCi;
 console.log(
-  `aggregata out-of-fold: n ${report.pooled.n} · AUC ${report.pooled.auc ?? '—'} · Brier ${report.pooled.brier ?? '—'} ` +
+  `aggregata out-of-fold: n ${report.pooled.n} · AUC ${report.pooled.auc ?? '—'} ` +
+    `[IC ${ci ? `${ci.lower}–${ci.upper}` : '—'}] · Brier ${report.pooled.brier ?? '—'} ` +
     `(costante ${report.pooled.brierBaseline ?? '—'}) ` +
-    `→ ${report.verdict}${report.archived ? ' (archiviato: AUC sotto 0,5)' : ''}`
+    `→ ${report.verdict}${report.archived ? ' (archiviato: AUC sotto 0,5)' : ''} · vs caso: ${report.vsChance}`
 );
 if (report.verdict === 'insufficient') {
   console.log('campione o etichette insufficienti: il modello non è valutabile e non si dichiara nulla di più.');
