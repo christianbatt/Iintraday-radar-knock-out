@@ -1,3 +1,5 @@
+> **Snapshot della revisione 38 (2026-11-29).** Questo file è l'esportazione del documento «Audit del desk AI — valutazione, debolezze, proposte»: la fonte viva è il doc stesso, qui c'è solo una copia da ri-esportare dopo ogni modifica.
+
 # Audit del desk AI
 
 **Data:** 28 novembre 2026 · **Commit dell'audit:** `3978e3d` · **Stato attuale del codice:** `bb2db5c` su `main` (CI verde) · **Perimetro:** tutto il percorso AI del repository (`server.ts`, `src/server/ai*`, `src/knowledge/ai*`, `src/utils/learningValidator.ts`, `src/utils/memoryUpdater.ts`, `src/utils/calculator.ts`, `src/components/ShadowAISection.tsx`).
