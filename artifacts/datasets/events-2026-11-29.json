@@ -1,5 +1,4 @@
 {
-  "generatedAt": "2026-11-29T00:11:24.081Z",
   "source": "artifacts/shadow_v1_live/bars.json",
   "note": "Dataset diagnostico: nessun effetto su selezione, gate o punteggi. `nowMs` è l'ultima barra chiusa, non l'orologio della macchina, così il file è riproducibile.",
   "limitations": [

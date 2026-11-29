@@ -16,6 +16,7 @@ import {
   AI_EVENT_DATASET_DEFAULTS,
   AI_EVENT_DATASET_VERSION,
   buildAiEventDataset,
+  buildAiEventDatasetArtifact,
 } from '../../server/aiEventDataset';
 
 const BAR_MS = AI_EVENT_DATASET_DEFAULTS.barMs as number;
@@ -67,6 +68,49 @@ describe('8.1 dataset event-based', () => {
       assert.equal(row.outcome, 'UNRESOLVED');
       assert.equal(row.exitPrice, null);
     }
+  });
+
+  it('indici CUSUM allineati alle barre: una barra invalida non sposta le etichette', () => {
+    // Una barra senza close valido in mezzo alla serie: se gli indici del CUSUM
+    // restassero quelli dell'array filtrato, ogni evento successivo slitterebbe
+    // di una posizione e verrebbe etichettato sul prezzo sbagliato.
+    const withHole = bars([100, 101, 102, 103, 104, 105, 106, 107, 108, 109]);
+    withHole[3] = { ...withHole[3], c: Number.NaN } as KnowledgeBar;
+    withHole[6] = { ...withHole[6], c: 0 } as KnowledgeBar;
+    const dataset = buildAiEventDataset({
+      barsByTicker: { HOLE: withHole },
+      nowMs: 1_700_000_000_000 + 100 * BAR_MS,
+      config: { threshold: 0.001, upperFraction: 0.02, lowerFraction: 0.02, verticalBars: 3 },
+    });
+    assert.ok(dataset.rows.length > 0);
+    for (const row of dataset.rows) {
+      const bar = withHole[row.eventIndex];
+      assert.ok(bar, `evento ${row.eventIndex} fuori dalle barre`);
+      assert.equal(row.t0, bar.t, 't0 deve essere la barra dell\'indice dichiarato');
+      if (Number.isFinite(row.entryPrice)) {
+        assert.equal(row.entryPrice, bar.c, 'entryPrice deve essere il close di quella barra');
+      }
+    }
+    // Nessun indice duplicato: la mappatura non deve ripiegare sullo stesso evento.
+    assert.equal(new Set(dataset.rows.map((row) => row.eventIndex)).size, dataset.rows.length);
+  });
+
+  it('payload del file senza generatedAt e identico fra due esecuzioni', () => {
+    const input = {
+      barsByTicker: { A: bars([100, 101, 103, 102, 105, 107]) },
+      nowMs: 1_700_000_000_000 + 50 * BAR_MS,
+      config: { threshold: 0.005, verticalBars: 2 },
+    };
+    const first = buildAiEventDatasetArtifact(input);
+    const second = buildAiEventDatasetArtifact(input);
+    // Nessun campo che cambia da solo: un timestamp nel file lo renderebbe
+    // diverso a ogni esecuzione anche con gli stessi dati.
+    assert.equal(Object.prototype.hasOwnProperty.call(first, 'generatedAt'), false);
+    assert.deepEqual(JSON.parse(JSON.stringify(second)), JSON.parse(JSON.stringify(first)));
+    assert.equal(first.source, 'artifacts/shadow_v1_live/bars.json');
+    assert.ok(first.note.length > 0);
+    assert.ok(first.limitations.length >= 4);
+    assert.equal(first.version, AI_EVENT_DATASET_VERSION);
   });
 
   it('stesso input, stesso dataset: ordine dei ticker normalizzato', () => {

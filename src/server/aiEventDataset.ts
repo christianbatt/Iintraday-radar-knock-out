@@ -104,6 +104,44 @@ function countBy<T extends string>(rows: readonly { outcome: T }[], value: T): n
  * ticker viene normalizzato in ordine alfabetico, così due chiamate con gli
  * stessi dati producono lo stesso JSON anche se l'input arriva in ordine diverso.
  */
+export const AI_EVENT_DATASET_ARTIFACT_SOURCE = 'artifacts/shadow_v1_live/bars.json';
+
+/**
+ * Il payload non porta `generatedAt`: un timestamp dentro il file lo rende
+ * diverso a ogni esecuzione anche quando i dati e la configurazione sono
+ * identici. La data la mette il commit, non il dataset.
+ */
+export const AI_EVENT_DATASET_ARTIFACT_NOTE =
+  'Dataset diagnostico: nessun effetto su selezione, gate o punteggi. `nowMs` è l\'ultima barra chiusa, ' +
+  'non l\'orologio della macchina, così il file è riproducibile.';
+
+export const AI_EVENT_DATASET_LIMITATIONS: readonly string[] = [
+  'Le barre disponibili coprono solo i ticker presenti nello shadow V1-live, non un universo completo.',
+  'La soglia CUSUM è una frazione del prezzo medio del ticker: è un\'ipotesi, non una calibrazione.',
+  'Le barriere triple sono le ipotesi del modulo (2% / 2% / 48 barre), non i livelli reali dei setup.',
+  'Gli eventi senza orizzonte verticale restano UNRESOLVED e non sono etichettati: non si inventa un esito.',
+];
+
+export interface AiEventDatasetArtifact extends AiEventDataset {
+  source: string;
+  note: string;
+  limitations: string[];
+}
+
+/** Payload del file: identico a parità di dati, senza campi che cambiano da soli. */
+export function buildAiEventDatasetArtifact(input: {
+  barsByTicker: Record<string, readonly KnowledgeBar[]> | Map<string, readonly KnowledgeBar[]>;
+  nowMs: number;
+  config?: Partial<AiEventDatasetConfig>;
+}): AiEventDatasetArtifact {
+  return {
+    source: AI_EVENT_DATASET_ARTIFACT_SOURCE,
+    note: AI_EVENT_DATASET_ARTIFACT_NOTE,
+    limitations: [...AI_EVENT_DATASET_LIMITATIONS],
+    ...buildAiEventDataset(input),
+  };
+}
+
 export function buildAiEventDataset(input: {
   barsByTicker: Record<string, readonly KnowledgeBar[]> | Map<string, readonly KnowledgeBar[]>;
   nowMs: number;
@@ -129,11 +167,27 @@ export function buildAiEventDataset(input: {
     ).length;
     // La soglia CUSUM è in frazione: si applica al prezzo medio delle barre del
     // ticker, così non dipende dall'unità di misura del titolo.
-    const closes = list.map((bar) => bar.c).filter((value) => Number.isFinite(value) && value > 0);
+    // Gli indici CUSUM appartengono all'array su cui il CUSUM gira: qui si
+    // calcolano sulle sole barre con close valido e si riportano agli indici di
+    // `list`, che è l'array dato alle barriere. Senza questa mappatura una barra
+    // scartata all'inizio sposta ogni evento di una posizione e l'etichetta
+    // finisce sulla barra sbagliata.
+    const working: KnowledgeBar[] = [];
+    const originalIndexByWorking: number[] = [];
+    list.forEach((bar, index) => {
+      if (Number.isFinite(bar.c) && bar.c > 0) {
+        working.push(bar);
+        originalIndexByWorking.push(index);
+      }
+    });
+    const closes = working.map((bar) => bar.c);
     const reference =
       closes.length > 0 ? closes.reduce((total, value) => total + value, 0) / closes.length : null;
     const threshold = reference === null ? 0 : reference * config.threshold;
-    const eventIndices = threshold > 0 ? cusumEventIndices(closes, threshold) : [];
+    const eventIndices =
+      threshold > 0
+        ? cusumEventIndices(closes, threshold).map((index) => originalIndexByWorking[index])
+        : [];
     const samples = tripleBarrierLabels(list, eventIndices, config, input.nowMs);
 
     for (const sample of samples) {

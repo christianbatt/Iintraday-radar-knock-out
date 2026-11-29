@@ -20,7 +20,7 @@ import { IND_BAR_MS } from '../src/config/tradingParams';
 import type { KnowledgeBar } from '../src/knowledge/shadowAlgorithms';
 import {
   AI_EVENT_DATASET_DEFAULTS,
-  buildAiEventDataset,
+  buildAiEventDatasetArtifact,
 } from '../src/server/aiEventDataset';
 
 const ROOT = process.cwd();
@@ -54,22 +54,9 @@ for (const bars of Object.values(barsByTicker)) {
 // Con `nowMs = ultima barra + durata`, ogni barra disponibile risulta chiusa e
 // nessun evento resta troncato dall'orologio della macchina.
 const nowMs = lastBarTs > 0 ? lastBarTs + IND_BAR_MS : 0;
-const dataset = buildAiEventDataset({ barsByTicker, nowMs });
-
-const output = {
-  generatedAt: new Date().toISOString(),
-  source: 'artifacts/shadow_v1_live/bars.json',
-  note:
-    'Dataset diagnostico: nessun effetto su selezione, gate o punteggi. `nowMs` è l\'ultima barra chiusa, ' +
-    'non l\'orologio della macchina, così il file è riproducibile.',
-  limitations: [
-    'Le barre disponibili coprono solo i ticker presenti nello shadow V1-live, non un universo completo.',
-    'La soglia CUSUM è una frazione del prezzo medio del ticker: è un\'ipotesi, non una calibrazione.',
-    'Le barriere triple sono le ipotesi del modulo (2% / 2% / 48 barre), non i livelli reali dei setup.',
-    'Gli eventi senza orizzonte verticale restano UNRESOLVED e non sono etichettati: non si inventa un esito.',
-  ],
-  ...dataset,
-};
+// Nessun `generatedAt`: il payload deve essere identico a parità di dati, altrimenti
+// due esecuzioni producono due file diversi e il dataset non è verificabile.
+const dataset = buildAiEventDatasetArtifact({ barsByTicker, nowMs });
 
 console.log('== Dataset event-based (8.1) ==');
 console.log(
@@ -95,5 +82,5 @@ if (dataset.summary.events === 0) {
 }
 
 if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
-fs.writeFileSync(OUT_PATH, JSON.stringify(output, null, 2) + '\n');
+fs.writeFileSync(OUT_PATH, JSON.stringify(dataset, null, 2) + '\n');
 console.log(`dataset: ${path.relative(ROOT, OUT_PATH)}`);
