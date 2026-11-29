@@ -32,7 +32,14 @@ import { getExchangeDateStr, getMarketTime } from './src/utils/timezone';
 import { TRADING_PARAMS } from './src/config/tradingParams';
 import { VWAP_PROMPT_BLOCK } from './src/config/vwapPrompt';
 import { SETUP_PROMPT_BLOCK } from './src/config/setupPrompt';
-import { AILearnedInsight, VwapSignalState, VwapDataQuality, SetupIndicators, IndicatorBarInput } from './src/types/radar';
+import {
+  AILearnedInsight,
+  VwapSignalState,
+  VwapDataQuality,
+  SetupIndicators,
+  IndicatorBarInput,
+  TradeJournalEntry,
+} from './src/types/radar';
 import { runNightlyLearning } from './scripts/nightly_learning';
 import {
   MIN_REAL_TRADE_SAMPLE,
@@ -168,6 +175,12 @@ import {
   type DeskEvidenceSources,
 } from './src/server/aiDesk';
 import { AI_DESK_CONTRACT_VERSION, buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
+import { buildPredicateLift } from './src/server/aiPredicateLift';
+import {
+  applyWeightToScore,
+  computePredicateWeightAdjustment,
+  isPredicateWeightEnabled,
+} from './src/utils/aiPredicateWeight';
 import type { AiEvidencePack } from './src/knowledge/aiEvidencePack';
 import { isAiDeskEvidenceEnabled } from './src/config/aiDesk';
 import {
@@ -4929,6 +4942,32 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
       .filter((id) => id.length > 0);
     const activeDirectives = buildMemoryPromptBlock(memoryRulesUsed, Date.now());
 
+    // ADDITIVO (7.2, dietro AI_PREDICATE_WEIGHT=1): una regola nata da un
+    // predicato puo' spostare il punteggio al massimo di 4 punti, e solo se il
+    // lift di quel predicato ha l'intervallo sopra zero. A flag spento
+    // `applyWeightToScore` restituisce lo stesso oggetto: nessun effetto.
+    const predicateWeightEnabled = isPredicateWeightEnabled();
+    const predicateWeightAdjustment = predicateWeightEnabled
+      ? computePredicateWeightAdjustment({
+          enabled: true,
+          candidate: {
+            market: candMarket,
+            // Direzione dell'operazione implicita nel gap: il modello non ha
+            // ancora risposto quando il punteggio viene composto.
+            direction: (candidate.gapPercent ?? 0) >= 0 ? 'LONG' : 'SHORT',
+          },
+          rules: memoryRulesUsed,
+          // I lift vengono dalla stessa misura di 7.1, sul diario di questo utente.
+          lifts: buildPredicateLift(
+            (getSharedAppState(aiMemoryScopeUidOf(res)).journalEntries ?? []) as TradeJournalEntry[]
+          ).rows,
+        })
+      : { enabled: false, points: 0, applied: [] };
+    const setupScoreForPrompt = applyWeightToScore(
+      candidateSetupScore,
+      predicateWeightAdjustment.points
+    );
+
     const systemInstruction = `Sei un analista di trading intraday rigoroso. Ricevi dati di mercato già calcolati dal codice e notizie reali con fonti.
 REGOLE TASSATIVE:
 - Usa esclusivamente i dati forniti. Non inventare prezzi, notizie, livelli o statistiche.
@@ -4968,7 +5007,7 @@ DATI SOTTOSTANTE:
 - PSAR 5m: ${candidate.setupIndicators?.psar
         ? `${candidate.setupIndicators.psar.status}${candidate.setupIndicators.psar.status === 'OK' ? ` | value ${candidate.setupIndicators.psar.value} | direction ${candidate.setupIndicators.psar.direction}` : ` | motivo ${candidate.setupIndicators.psar.reason}`}`
         : 'dato non disponibile'}
-- Score breakdown: ${JSON.stringify(candidateSetupScore.scoreBreakdown)} | totale ${candidateSetupScore.total}/100
+- Score breakdown: ${JSON.stringify(candidateSetupScore.scoreBreakdown)} | totale ${setupScoreForPrompt.total}/100
 - Veto setup e storico controfattuale: ${vetoContextLine}
 - Stato Calendario Macroeconomico Live: ${macroContextLine}
 - Prossima Trimestrale (Calendario Reale): ${candidate.nextEarningsDate ? `${candidate.nextEarningsDate} (tra ${candidate.daysToEarnings ?? 'nd'} giorni, livello ${candidate.earningsRiskLevel ?? 'nd'})` : 'non segnalata / non disponibile'}
@@ -5305,7 +5344,13 @@ confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel conte
         direction: parsed.direzione === 'NESSUNA' ? ((candidate.gapPercent ?? 0) >= 0 ? 'LONG' : 'SHORT') : parsed.direzione,
         setup: `catalyst score=${candidateSetupScore.total}/100 news=${verifiedNews.length} bonus=+${normalizedBonus}`,
         aiOutcome: String(parsed.catalizzatore || '').slice(0, 280),
-        aiCategory: `newsBonus=${normalizedBonus};dirMatch=${dirMatch};regime=${regimeMatch}`,
+        aiCategory:
+          `newsBonus=${normalizedBonus};dirMatch=${dirMatch};regime=${regimeMatch}` +
+          // Solo col flag acceso e soli punti non nulli: la riga storica resta
+          // identica finche' 7.2 e' spento.
+          (predicateWeightAdjustment.enabled && predicateWeightAdjustment.points !== 0
+            ? `;predWeight=${predicateWeightAdjustment.points > 0 ? '+' : ''}${predicateWeightAdjustment.points}`
+            : ''),
         source: 'catalyst',
         evaluated: true,
         discarded: false,
