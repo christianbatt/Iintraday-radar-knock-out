@@ -42,6 +42,8 @@
     "test:ai-desk": "tsx src/utils/__tests__/ai_evidence_pack.test.ts && tsx src/utils/__tests__/ai_desk_contract.test.ts && tsx src/components/__tests__/deskPostMortemCard.test.tsx && tsx src/utils/__tests__/catalyst_veto_reason.test.ts && tsx src/utils/__tests__/ai_memory_scope.test.ts && tsx src/utils/__tests__/ai_memory_security.test.ts && tsx src/utils/__tests__/ai_memory_lifecycle.test.ts && tsx src/utils/__tests__/specialization_failure.test.ts",
     "test:ai-baseline": "tsx src/utils/__tests__/ai_baseline.test.ts",
     "test:ai-predicate": "tsx src/utils/__tests__/ai_predicate_lift.test.ts && tsx src/utils/__tests__/ai_predicate_weight.test.ts",
+    "test:ai-dataset": "tsx src/utils/__tests__/ai_event_dataset.test.ts",
+    "ai:event-dataset": "tsx scripts/ai_event_dataset.ts",
     "ai:predicate-lift": "tsx scripts/ai_predicate_lift.ts",
     "ai:catalyst-panel": "tsx scripts/ai_catalyst_panel_report.ts",
     "test:ai-calibration": "tsx src/utils/__tests__/ai_calibration.test.ts && tsx src/utils/__tests__/ai_desk_validator.test.ts && tsx src/components/__tests__/shadowAiCalibrationBlock.test.tsx && tsx src/utils/__tests__/ai_power_analysis.test.ts && tsx src/utils/__tests__/ai_trade_cost.test.ts && tsx src/utils/__tests__/ai_trade_cost_bars.test.ts",
