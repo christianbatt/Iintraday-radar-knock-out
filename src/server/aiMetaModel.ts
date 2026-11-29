@@ -46,6 +46,10 @@ export interface AiMetaModelConfig {
   iterations: number;
   learningRate: number;
   l2: number;
+  /** Durata di una barra: serve a convertire i tempi in slot assoluti. */
+  barMs: number;
+  /** Orizzonte usato quando manca l'istante di uscita dell'etichetta. */
+  labelHorizonBars: number;
 }
 
 export const AI_META_MODEL_DEFAULTS: AiMetaModelConfig = {
@@ -54,18 +58,40 @@ export const AI_META_MODEL_DEFAULTS: AiMetaModelConfig = {
   iterations: 400,
   learningRate: 0.2,
   l2: 0.01,
+  barMs: 5 * 60_000,
+  labelHorizonBars: 48,
 };
 
 export interface AiMetaSample {
   /** Istante dell'evento: ordine temporale della walk-forward. */
   t0: number;
-  /** Indice della barra dell'evento: la finestra fa da purga. */
-  startIndex: number;
-  /** Ultima barra usata dall'etichetta (barriera o verticale). */
-  endIndex: number;
+  /** Istante di uscita dell'etichetta (barriera o verticale), `null` se manca. */
+  t1?: number | null;
   features: number[];
   /** 1 = UPPER, 0 = LOWER. */
   label: 0 | 1;
+}
+
+/**
+ * Finestra di un campione in SLOT ASSOLUTI (`tempo / durata barra`), non in
+ * indici di barra locali: gli indici di due ticker partono entrambi da zero, e
+ * confrontarli farebbe sembrare sovrapposti campioni che sono a giorni di
+ * distanza (e viceversa). La purga deve ragionare sul tempo di mercato.
+ */
+export function buildAbsoluteSpans(
+  samples: readonly AiMetaSample[],
+  config: Partial<AiMetaModelConfig> = {}
+): SampleSpan[] {
+  const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
+  const barMs = cfg.barMs > 0 ? cfg.barMs : AI_META_MODEL_DEFAULTS.barMs;
+  return samples.map((sample) => {
+    const start = Math.floor(sample.t0 / barMs);
+    const endTime =
+      typeof sample.t1 === 'number' && Number.isFinite(sample.t1)
+        ? sample.t1
+        : sample.t0 + Math.max(1, Math.floor(cfg.labelHorizonBars)) * barMs;
+    return { startIndex: start, endIndex: Math.max(start, Math.floor(endTime / barMs)) };
+  });
 }
 
 export interface LogisticModel {
@@ -279,13 +305,8 @@ export function evaluateMetaModel(
 ): AiMetaModelReport {
   const cfg: AiMetaModelConfig = { ...AI_META_MODEL_DEFAULTS, ...config };
   // Ordine temporale stretto: a parità di istante si usa l'indice della barra.
-  const ordered = [...samples].sort((a, b) =>
-    a.t0 !== b.t0 ? a.t0 - b.t0 : a.startIndex - b.startIndex || a.endIndex - b.endIndex
-  );
-  const spans: SampleSpan[] = ordered.map((sample) => ({
-    startIndex: sample.startIndex,
-    endIndex: sample.endIndex,
-  }));
+  const ordered = [...samples].sort((a, b) => a.t0 - b.t0 || (a.t1 ?? 0) - (b.t1 ?? 0));
+  const spans: SampleSpan[] = buildAbsoluteSpans(ordered, cfg);
   const { folds, predictions } = walkForwardFoldReports(ordered, spans, cfg);
   const labels = predictions.map((row) => row.label);
   const probabilities = predictions.map((row) => row.probability);

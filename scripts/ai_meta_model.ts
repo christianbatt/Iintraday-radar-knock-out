@@ -84,15 +84,11 @@ for (const row of rows) {
     counts.excludedMissingFeatures += 1;
     continue;
   }
-  // La finestra di etichetta finisce alla barra di uscita: serve alla purga.
-  const endIndex =
-    typeof row.t1 === 'number' && bars
-      ? Math.max(eventIndex, bars.findIndex((bar) => bar.t === row.t1))
-      : eventIndex + AI_META_MODEL_DEFAULTS.embargoBars;
+  // La finestra per la purga è in TEMPO (t0 → t1), non in indici di barra del
+  // ticker: gli indici locali di ticker diversi non sono confrontabili.
   samples.push({
     t0,
-    startIndex: eventIndex,
-    endIndex: endIndex >= eventIndex ? endIndex : eventIndex + AI_META_MODEL_DEFAULTS.embargoBars,
+    t1: typeof row.t1 === 'number' && Number.isFinite(row.t1) ? row.t1 : null,
     features: [...features],
     label: label === 1 ? 1 : 0,
   });
@@ -109,6 +105,7 @@ const output = {
     datasetExists,
   },
   features: AI_META_MODEL_FEATURE_NAMES,
+  purgeUnits: 'absolute_bar_slots (t / barMs): gli indici di barra locali di ticker diversi non sono confrontabili',
   sampleCounts: counts,
   ...report,
   limitations: [

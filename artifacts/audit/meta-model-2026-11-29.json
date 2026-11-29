@@ -12,6 +12,7 @@
     "range_last",
     "bar_of_day"
   ],
+  "purgeUnits": "absolute_bar_slots (t / barMs): gli indici di barra locali di ticker diversi non sono confrontabili",
   "sampleCounts": {
     "includedUpper": 505,
     "includedLower": 846,
@@ -25,7 +26,9 @@
     "embargoBars": 48,
     "iterations": 400,
     "learningRate": 0.2,
-    "l2": 0.01
+    "l2": 0.01,
+    "barMs": 300000,
+    "labelHorizonBars": 48
   },
   "samples": 1351,
   "positives": 505,
@@ -35,57 +38,57 @@
       "fold": 0,
       "trainSize": 0,
       "testSize": 271,
-      "purged": 132,
-      "embargoed": 151,
+      "purged": 238,
+      "embargoed": 8,
       "evaluated": false,
       "auc": null,
       "brier": null
     },
     {
       "fold": 1,
-      "trainSize": 148,
+      "trainSize": 190,
       "testSize": 271,
-      "purged": 203,
-      "embargoed": 108,
+      "purged": 285,
+      "embargoed": 5,
       "evaluated": true,
-      "auc": 0.6847,
-      "brier": 0.2996
+      "auc": 0.5241,
+      "brier": 0.3197
     },
     {
       "fold": 2,
-      "trainSize": 312,
+      "trainSize": 447,
       "testSize": 271,
-      "purged": 271,
-      "embargoed": 122,
+      "purged": 195,
+      "embargoed": 9,
       "evaluated": true,
-      "auc": 0.658,
-      "brier": 0.2045
+      "auc": 0.6374,
+      "brier": 0.2101
     },
     {
       "fold": 3,
-      "trainSize": 643,
+      "trainSize": 739,
       "testSize": 271,
-      "purged": 102,
-      "embargoed": 177,
+      "purged": 154,
+      "embargoed": 167,
       "evaluated": true,
-      "auc": 0.3596,
-      "brier": 0.2554
+      "auc": 0.3604,
+      "brier": 0.2517
     },
     {
       "fold": 4,
-      "trainSize": 908,
+      "trainSize": 914,
       "testSize": 267,
-      "purged": 50,
+      "purged": 46,
       "embargoed": 0,
       "evaluated": true,
-      "auc": 0.5744,
-      "brier": 0.3594
+      "auc": 0.5698,
+      "brier": 0.3602
     }
   ],
   "pooled": {
     "n": 1080,
-    "auc": 0.4386,
-    "brier": 0.2794,
+    "auc": 0.4316,
+    "brier": 0.2852,
     "brierBaseline": 0.2289
   },
   "archived": true,

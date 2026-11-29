@@ -11,12 +11,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import type { KnowledgeBar } from '../../knowledge/shadowAlgorithms';
+import { purgedKFold, type KnowledgeBar } from '../../knowledge/shadowAlgorithms';
 import {
   AI_META_MODEL_DEFAULTS,
   AI_META_MODEL_FEATURE_NAMES,
   AI_META_MODEL_VERSION,
   brierScore,
+  buildAbsoluteSpans,
   buildEventFeatures,
   evaluateMetaModel,
   predictProbability,
@@ -25,8 +26,12 @@ import {
   type AiMetaSample,
 } from '../../server/aiMetaModel';
 
-function sample(index: number, features: number[], label: 0 | 1, span = 48): AiMetaSample {
-  return { t0: 1_700_000_000_000 + index * 300_000, startIndex: index * span, endIndex: index * span + span, features, label };
+const BAR_MS = AI_META_MODEL_DEFAULTS.barMs;
+
+// Campioni distanziati di un orizzonte: come eventi reali, che non sono ogni barra.
+function sample(index: number, features: number[], label: 0 | 1, horizon = 48): AiMetaSample {
+  const t0 = 1_700_000_000_000 + index * horizon * BAR_MS;
+  return { t0, t1: t0 + horizon * BAR_MS, features, label };
 }
 
 function bars(closes: readonly number[]): KnowledgeBar[] {
@@ -65,6 +70,39 @@ describe('8.2 meta-modello logistico', () => {
     const flat = trainLogistic([sample(0, [1, 1], 1), sample(1, [1, 1], 0)]);
     assert.ok(Number.isFinite(flat.bias));
     assert.ok(flat.weights.every((weight) => Number.isFinite(weight)));
+  });
+
+  it('purge su tempo assoluto: ticker diversi allo stesso istante si sovrappongono', () => {
+    // Due ticker, entrambi con indice di barra locale 0: il vecchio confronto fra
+    // indici li avrebbe visti coincidenti o distanti a caso. In tempo assoluto
+    // sono lo stesso istante, quindi uno purga l'altro.
+    const a = sample(0, [0.1], 1);
+    const b = sample(0, [-0.1], 0);
+    const spans = buildAbsoluteSpans([a, b], { barMs: BAR_MS });
+    assert.deepEqual(spans[0], spans[1]);
+    assert.deepEqual(spans[0], {
+      startIndex: Math.floor(a.t0 / BAR_MS),
+      endIndex: Math.floor((a.t1 as number) / BAR_MS),
+    });
+    const folds = purgedKFold(spans, 2, 48);
+    assert.deepEqual(folds[0].testIndices, [0]);
+    assert.deepEqual(folds[0].purgedIndices, [1], 'sovrapposizione nel tempo, non indice locale');
+    assert.deepEqual(folds[0].trainIndices, []);
+
+    // Tempi davvero separati: nessuna purga anche se gli indici locali fossero 0.
+    const later = { ...b, t0: (a.t1 as number) + 100 * BAR_MS };
+    later.t1 = later.t0 + 10 * BAR_MS;
+    const farSpans = buildAbsoluteSpans([a, later], { barMs: BAR_MS });
+    const farFolds = purgedKFold(farSpans, 2, 48);
+    assert.deepEqual(farFolds[0].trainIndices, [1]);
+    assert.deepEqual(farFolds[0].purgedIndices, []);
+
+    // Autonomia dall'unità: un campione senza t1 usa l'orizzonte dichiarato.
+    const noExit = buildAbsoluteSpans([{ t0: a.t0, t1: null, features: [0], label: 1 }], {
+      barMs: BAR_MS,
+      labelHorizonBars: 10,
+    });
+    assert.equal(noExit[0].endIndex - noExit[0].startIndex, 10);
   });
 
   it('walk-forward: ogni training finisce prima del test, meno embargo', () => {
@@ -144,5 +182,7 @@ describe('8.2 meta-modello logistico', () => {
     assert.equal(AI_META_MODEL_DEFAULTS.folds >= 2, true);
     assert.equal(AI_META_MODEL_DEFAULTS.embargoBars > 0, true);
     assert.equal(AI_META_MODEL_DEFAULTS.l2 > 0, true);
+    assert.equal(AI_META_MODEL_DEFAULTS.barMs, 5 * 60_000);
+    assert.ok(AI_META_MODEL_DEFAULTS.labelHorizonBars > 0);
   });
 });
