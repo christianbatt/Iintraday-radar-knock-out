@@ -3,6 +3,8 @@
 **Stato:** attivo · **Creato:** 2026-11-28 · **Riferimento:** `audit/ai_calibration_pr_c.md` (storia delle decisioni), audit del desk AI del 2026-11-28.
 Questo file è la **memoria di lavoro**: si aggiorna a ogni passo concluso, segnando la casella e la data. Se un passo cambia forma, si aggiorna qui *prima* di scrivere codice.
 
+> **Snapshot del doc di audit:** `audit/audit-ai-desk-2026-11-28.md` è la copia esportata della revisione 38 del documento «Audit del desk AI — valutazione, debolezze, proposte»; la fonte viva è il doc stesso, il file è da ri-esportare dopo ogni modifica.
+
 ## Regole di ingaggio (valgono per ogni passo)
 
 1. Un passo = un commit, con footer `🤖 Generated with Codebuff` + `Co-Authored-By: Codebuff <noreply@codebuff.com>`. Push su `main` solo via `cloud_git`; CI verde **sul nuovo SHA** prima del passo successivo.
