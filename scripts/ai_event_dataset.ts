@@ -93,5 +93,8 @@ if (dataset.summary.events === 0) {
 }
 
 if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
-fs.writeFileSync(OUT_PATH, JSON.stringify(dataset, null, 2) + '\n');
+// JSON compatto: le etichette multi-orizzonte sono colonne allineate, non
+// oggetti ripetuti per riga, e l'indentazione gonfiava il file senza aggiungere
+// informazione. Il contenuto resta identico e riproducibile.
+fs.writeFileSync(OUT_PATH, JSON.stringify(dataset) + '\n');
 console.log(`dataset: ${path.relative(ROOT, OUT_PATH)}`);

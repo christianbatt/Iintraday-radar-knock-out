@@ -111,6 +111,11 @@ export interface AiShadowLogEntry {
    */
   vetoReason?: string | null;
   vetoSource?: 'deterministic' | 'llm' | null;
+  /**
+   * ADDITIVO (follow-up punto 8): settore del titolo, quando il chiamante lo
+   * conosce. `null` se assente: non viene dedotto dal ticker.
+   */
+  sector?: string | null;
 }
 
 /** Tetto degli id conservati per riga (piu' di cosi' non ne vengono iniettati). */
@@ -120,6 +125,10 @@ export const AI_SHADOW_MAX_MEMORY_RULE_IDS = 8;
  * Id delle regole iniettate: trim, dedupe, tetto; `null` quando non ce ne sono.
  * Un id non stringa viene ignorato, mai convertito in `String(...)`.
  */
+export function normalizeSector(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
 export function normalizeMemoryRuleIds(raw: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
   const out: string[] = [];
@@ -249,6 +258,7 @@ function normalizeEntries(input: unknown): AiShadowLogEntry[] {
             : null,
         vetoSource:
           r.vetoSource === 'deterministic' || r.vetoSource === 'llm' ? r.vetoSource : null,
+        sector: normalizeSector(r.sector),
       });
       continue;
     }
@@ -298,6 +308,7 @@ function normalizeEntries(input: unknown): AiShadowLogEntry[] {
           : null,
       model: typeof r.model === 'string' && r.model.trim().length > 0 ? r.model.trim() : null,
       memoryRuleIds: normalizeMemoryRuleIds(r.memoryRuleIds),
+      sector: normalizeSector(r.sector),
     });
   }
   return out;

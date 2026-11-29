@@ -212,6 +212,8 @@ export interface AiCalibrationEntry {
   /** ADDITIVO (2.4): motivo strutturato del veto e chi lo ha deciso. */
   vetoReason?: string | null;
   vetoSource?: string | null;
+  /** ADDITIVO (punto 8): settore dichiarato dalla riga, se presente. */
+  sector?: string | null;
 }
 
 export interface AiCalibrationForwardPoint {
@@ -339,6 +341,13 @@ export interface AiCalibrationJoin {
   /** Mercato e direzione della decisione: servono agli strati, non al join. */
   market: string;
   direction: string | null;
+  /**
+   * Settore dichiarato dalla riga del log, se presente. `null` quando il log non
+   * lo porta: nessun settore viene dedotto dal ticker (sarebbe una mappa
+   * inventata), quindi lo strato esiste ma resta vuoto finché gli handler non
+   * scrivono il campo.
+   */
+  sector: string | null;
   decision: AiDecisionClass;
   aiOutcome: string | null;
   r: number;
@@ -468,7 +477,7 @@ export interface AiCalibrationPolicyRow {
  * ma impedisce di leggere un edge aggregato come se valesse ovunque.
  */
 export interface AiCalibrationStratum {
-  dimension: 'market' | 'direction';
+  dimension: 'market' | 'direction' | 'ticker' | 'sector';
   value: string;
   matched: number;
   actionN: number;
@@ -833,10 +842,19 @@ function buildCoverage(rows: readonly AiCalibrationEntry[]): AiCalibrationCovera
 
 function buildStrata(rows: readonly AiCalibrationJoin[]): AiCalibrationStratum[] {
   const strata: AiCalibrationStratum[] = [];
-  for (const dimension of ['market', 'direction'] as const) {
+  const dimensions: {
+    dimension: AiCalibrationStratum['dimension'];
+    valueOf: (row: AiCalibrationJoin) => string | null;
+  }[] = [
+    { dimension: 'market', valueOf: (row) => row.market },
+    { dimension: 'direction', valueOf: (row) => row.direction },
+    { dimension: 'ticker', valueOf: (row) => row.ticker },
+    { dimension: 'sector', valueOf: (row) => row.sector },
+  ];
+  for (const { dimension, valueOf } of dimensions) {
     const groups = new Map<string, AiCalibrationJoin[]>();
     for (const row of rows) {
-      const raw = dimension === 'market' ? row.market : row.direction;
+      const raw = valueOf(row);
       const value = typeof raw === 'string' ? raw.trim() : '';
       if (value.length === 0) continue;
       const list = groups.get(value) ?? [];
@@ -1249,6 +1267,10 @@ export function buildAiCalibration(input: {
           : null,
       ticker,
       market: typeof entry.market === 'string' ? entry.market.trim() : '',
+      sector:
+        typeof entry.sector === 'string' && entry.sector.trim().length > 0
+          ? entry.sector.trim()
+          : null,
       direction:
         typeof entry.direction === 'string' && entry.direction.trim().length > 0
           ? entry.direction.trim()

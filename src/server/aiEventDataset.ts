@@ -62,6 +62,15 @@ export interface AiEventHorizonLabel {
   returnFraction: number | null;
 }
 
+export interface AiEventHorizonColumn {
+  bars: number;
+  /** Etichette allineate a `rows` per indice, non oggetti ripetuti per riga. */
+  labels: (1 | -1 | 0 | null)[];
+  outcomes: TripleBarrierOutcome[];
+  exitPrices: (number | null)[];
+  returnFractions: (number | null)[];
+}
+
 export interface AiEventHorizonSummary {
   bars: number;
   events: number;
@@ -83,11 +92,6 @@ export interface AiEventDatasetRow {
   entryPrice: number;
   exitPrice: number | null;
   returnFraction: number | null;
-  /**
-   * Etichette dello stesso evento a più orizzonti verticali, in ordine di
-   * `bars` crescente. Serve a testare se il segnale dipende dall'orizzonte.
-   */
-  horizonLabels: AiEventHorizonLabel[];
 }
 
 export interface AiEventDatasetTickerSummary {
@@ -123,6 +127,8 @@ export interface AiEventDataset {
   /** Orizzonti valutati (barre), in ordine crescente. */
   horizons: number[];
   byTicker: AiEventDatasetTickerSummary[];
+  /** Etichette multi-orizzonte in colonne (allineate a `rows`), non per riga. */
+  horizonLabels: AiEventHorizonColumn[];
   byHorizon: AiEventHorizonSummary[];
   rows: AiEventDatasetRow[];
   summary: AiEventDatasetSummary;
@@ -200,6 +206,13 @@ export function buildAiEventDataset(input: {
 
   const rows: AiEventDatasetRow[] = [];
   const byTicker: AiEventDatasetTickerSummary[] = [];
+  const horizonColumns: AiEventHorizonColumn[] = horizons.map((bars) => ({
+    bars,
+    labels: [],
+    outcomes: [],
+    exitPrices: [],
+    returnFractions: [],
+  }));
   let bars = 0;
 
   for (const [ticker, tickerBars] of tickers) {
@@ -254,20 +267,19 @@ export function buildAiEventDataset(input: {
         exitPrice: sample.exitPrice === null ? null : round4(sample.exitPrice),
         returnFraction:
           sample.returnFraction === null ? null : Math.round(sample.returnFraction * 100_000) / 100_000,
-        horizonLabels: horizons.map((bars) => {
-          const horizon = horizonSamples.get(bars)?.get(sample.eventIndex);
-          return {
-            bars,
-            label: horizon?.label ?? null,
-            outcome: horizon?.outcome ?? ('UNRESOLVED' as const),
-            exitPrice: horizon?.exitPrice == null ? null : round4(horizon.exitPrice),
-            returnFraction:
-              horizon?.returnFraction == null
-                ? null
-                : Math.round(horizon.returnFraction * 100_000) / 100_000,
-          };
-        }),
       });
+      // Etichette dello stesso evento nelle colonne per orizzonte, allineate a
+      // `rows` per indice: niente oggetti ripetuti per riga.
+      for (let horizonIndex = 0; horizonIndex < horizons.length; horizonIndex += 1) {
+        const horizon = horizonSamples.get(horizons[horizonIndex])?.get(sample.eventIndex);
+        const column = horizonColumns[horizonIndex];
+        column.labels.push(horizon?.label ?? null);
+        column.outcomes.push(horizon?.outcome ?? ('UNRESOLVED' as const));
+        column.exitPrices.push(horizon?.exitPrice == null ? null : round4(horizon.exitPrice));
+        column.returnFractions.push(
+          horizon?.returnFraction == null ? null : Math.round(horizon.returnFraction * 100_000) / 100_000
+        );
+      }
     }
 
     byTicker.push({
@@ -284,18 +296,17 @@ export function buildAiEventDataset(input: {
 
   const labeled = rows.filter((row) => row.label !== null).length;
   const upper = rows.filter((row) => row.outcome === 'UPPER').length;
-  const byHorizon: AiEventHorizonSummary[] = horizons.map((bars) => {
-    const labels = rows.map((row) => row.horizonLabels.find((h) => h.bars === bars));
-    const labeledHere = labels.filter((h) => h && h.label !== null).length;
-    const upperHere = labels.filter((h) => h?.outcome === 'UPPER').length;
+  const byHorizon: AiEventHorizonSummary[] = horizonColumns.map((column) => {
+    const labeledHere = column.labels.filter((label) => label !== null).length;
+    const upperHere = column.outcomes.filter((outcome) => outcome === 'UPPER').length;
     return {
-      bars,
-      events: labels.length,
+      bars: column.bars,
+      events: column.labels.length,
       labeled: labeledHere,
       upper: upperHere,
-      lower: labels.filter((h) => h?.outcome === 'LOWER').length,
-      vertical: labels.filter((h) => h?.outcome === 'VERTICAL').length,
-      unresolved: labels.filter((h) => h?.outcome === 'UNRESOLVED').length,
+      lower: column.outcomes.filter((outcome) => outcome === 'LOWER').length,
+      vertical: column.outcomes.filter((outcome) => outcome === 'VERTICAL').length,
+      unresolved: column.outcomes.filter((outcome) => outcome === 'UNRESOLVED').length,
       upperShare: labeledHere > 0 ? round4(upperHere / labeledHere) : null,
     };
   });
@@ -306,6 +317,7 @@ export function buildAiEventDataset(input: {
     barsHash: input.barsHash ?? null,
     horizons,
     byTicker,
+    horizonLabels: horizonColumns,
     byHorizon,
     rows,
     summary: {

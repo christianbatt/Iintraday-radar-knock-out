@@ -148,15 +148,13 @@ describe('9. etichette multi-orizzonte', () => {
     });
     assert.deepEqual(dataset.horizons, [2, 5, 48], 'orizzonti unici e in ordine crescente');
     assert.equal(dataset.byHorizon.length, 3);
-    for (const row of dataset.rows) {
-      assert.equal(row.horizonLabels.length, 3);
-      assert.deepEqual(row.horizonLabels.map((h) => h.bars), [2, 5, 48]);
+    assert.deepEqual(dataset.horizonLabels.map((h) => h.bars), [2, 5, 48]);
+    for (const column of dataset.horizonLabels) {
+      assert.equal(column.labels.length, dataset.rows.length, 'colonne allineate alle righe');
+      assert.equal(column.outcomes.length, dataset.rows.length);
     }
     // L'etichetta primaria resta quella di `verticalBars` (48): la colonna non cambia.
-    const primary = dataset.rows.map((row) => {
-      const h = row.horizonLabels.find((label) => label.bars === 48);
-      return h?.label ?? null;
-    });
+    const primary = dataset.horizonLabels.find((h) => h.bars === 48)?.labels;
     assert.deepEqual(primary, dataset.rows.map((row) => row.label));
     // Un orizzonte corto risolve più eventi di uno lungo, e la quota UPPER non è inventata.
     const short = dataset.byHorizon.find((h) => h.bars === 2);

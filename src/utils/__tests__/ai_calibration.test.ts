@@ -1331,3 +1331,32 @@ describe('aiCalibration — costo per riga degli esiti controfattuali (Fase 6.1)
     assert.equal(out.costSummary?.meanR, 0.2);
   });
 });
+
+describe('punto 8 — strati per ticker e settore', () => {
+  it('separa i ticker e i settori dichiarati, senza inventare settori mancanti', () => {
+    const entries: AiCalibrationEntry[] = [
+      entry({ id: 'k1', ticker: 'ENI.MI', sector: 'Energy', candidateKey: 'r:ENI:1', aiOutcome: 'BUY' }),
+      entry({ id: 'k2', ticker: 'ENI.MI', sector: 'Energy', candidateKey: 'r:ENI:2', aiOutcome: 'SKIP: debole' }),
+      entry({ id: 'k3', ticker: 'ISP.MI', sector: 'Banks', candidateKey: 'r:ISP:1', aiOutcome: 'BUY' }),
+      entry({ id: 'k4', ticker: 'ISP.MI', sector: 'Banks', candidateKey: 'r:ISP:2', aiOutcome: 'SKIP: debole' }),
+    ];
+    const forward: AiCalibrationForwardPoint[] = [
+      point({ key: 'q1', ticker: 'ENI.MI', decidedAtMs: NOW + 60_000, r: 2 }),
+      point({ key: 'q2', ticker: 'ENI.MI', decidedAtMs: NOW + 120_000, r: -1 }),
+      point({ key: 'q3', ticker: 'ISP.MI', decidedAtMs: NOW + 60_000, r: 1 }),
+      point({ key: 'q4', ticker: 'ISP.MI', decidedAtMs: NOW + 120_000, r: -2 }),
+    ];
+    const out = buildAiCalibration({ entries, forward, nowMs: NOW, generatedAt: iso(0), minSample: 2 });
+    const tickers = out.strata.filter((s) => s.dimension === 'ticker');
+    assert.deepEqual(tickers.map((s) => s.value).sort(), ['ENI.MI', 'ISP.MI']);
+    assert.equal(tickers.reduce((n, s) => n + s.matched, 0), 4, 'ogni riga in un ticker');
+    const sectors = out.strata.filter((s) => s.dimension === 'sector');
+    assert.deepEqual(sectors.map((s) => s.value).sort(), ['Banks', 'Energy']);
+    assert.equal(sectors.reduce((n, s) => n + s.matched, 0), 4, 'ogni riga in un settore');
+    // Il settore non viene dedotto dal ticker: senza il campo, nessuno strato.
+    const { entries: plainEntries, forward: plainForward } = baseInput();
+    const plain = buildAiCalibration({ entries: plainEntries, forward: plainForward, nowMs: NOW, generatedAt: iso(0) });
+    assert.equal(plain.strata.filter((s) => s.dimension === 'sector').length, 0);
+    assert.ok(plain.strata.some((s) => s.dimension === 'ticker'), 'il ticker resta disponibile');
+  });
+});
