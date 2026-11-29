@@ -22,6 +22,7 @@ import {
   buildAbsoluteSpans,
   buildEventFeatures,
   calendarWalkForwardBlocks,
+  decideMetaModelVerdict,
   evaluateMetaModel,
   outOfFoldPredictions,
   predictProbability,
@@ -192,6 +193,64 @@ describe('8.2 meta-modello logistico', () => {
     // modello non aggiunge nulla alla frequenza di classe.
     assert.ok(bad.pooled.brierBaseline !== null);
     assert.ok((bad.pooled.brierBaseline as number) > 0);
+  });
+
+  it('verdetto: decide l\'AUC dentro il giorno, il pooled è diagnostica', () => {
+    // I numeri reali del report prima di questa modifica: il pooled sta sotto 0,5
+    // con intervallo tutto sotto, ma dentro i giorni l'intervallo copre il caso.
+    const pooledBelow = decideMetaModelVerdict(0.459, {
+      level: 0.95,
+      lower: 0.4252,
+      upper: 0.4912,
+      resamples: 2000,
+      skipped: 0,
+    });
+    assert.equal(pooledBelow.verdict, 'archived');
+    assert.equal(pooledBelow.vsChance, 'below');
+    const withinDays = decideMetaModelVerdict(0.5031, {
+      level: 0.95,
+      lower: 0.4664,
+      upper: 0.5403,
+      resamples: 2000,
+      skipped: 0,
+    });
+    assert.equal(withinDays.verdict, 'indistinguishable', '0,5031 con IC che copre il caso non è un edge');
+    assert.equal(withinDays.archived, false, 'il pooled sotto 0,5 non archivia se dentro i giorni non c\'è inversione');
+    assert.equal(withinDays.vsChance, 'indistinguishable');
+    assert.equal(decideMetaModelVerdict(null, null).verdict, 'insufficient');
+    assert.equal(decideMetaModelVerdict(null, null).vsChance, 'unknown');
+
+    // End-to-end: probabilità più alte nei giorni con più LOWER, ranking perfetto
+    // dentro ogni giorno. Il pooled crolla per composizione; il verdetto no.
+    // Giorno 0 grande e bilanciato: fissa la relazione "x alto → UPPER" senza
+    // che i giorni di test, molto sbilanciati, possano ribaltarne il segno.
+    const day0: AiMetaSample[] = Array.from({ length: 1000 }, (_, index) => {
+      const x = (index % 20) / 10 - 1;
+      const t0 = START + Math.floor(index / 4) * BAR_MS;
+      return { t0, t1: t0 + BAR_MS, features: [x], label: x > 0 ? 1 : 0 };
+    });
+    // Giorno 1: x alti (probabilità alte) ma quasi tutti LOWER.
+    const day1 = Array.from({ length: 100 }, (_, index) => daySample(1, index, [0.2 + index * 0.01], index >= 90 ? 1 : 0, 1));
+    // Giorno 2: x bassi (probabilità basse) ma quasi tutti UPPER.
+    const day2 = Array.from({ length: 100 }, (_, index) => daySample(2, index, [-1.19 + index * 0.01], index >= 10 ? 1 : 0, 1));
+    const composition = evaluateMetaModel([...day0, ...day1, ...day2], {
+      embargoBars: 2,
+      iterations: 300,
+      bootstrapResamples: 300,
+    });
+    assert.ok((composition.pooled.auc as number) < 0.45, `pooled ${composition.pooled.auc}`);
+    assert.equal(composition.pooled.vsChance, 'below', 'il pooled resta una diagnosi sotto 0,5');
+    // Le AUC dei singoli giorni sono 1: i ranghi percentile dentro il giorno lo
+    // dicono (0,68 perché le coppie fra giorni valgono mezzo), mentre il pool
+    // scende a 0,19 per la sola composizione.
+    assert.equal(composition.dayStratified.weightedMeanDayAuc, 1);
+    assert.ok(
+      (composition.dayStratified.normalizedAuc as number) > 0.6,
+      `dentro i giorni ${composition.dayStratified.normalizedAuc}`
+    );
+    assert.equal(composition.verdict, 'kept', 'ranking perfetto dentro i giorni: nessuna archiviazione');
+    assert.equal(composition.archived, false);
+    assert.equal(composition.vsChance, 'above');
   });
 
   it('verdetto: `kept` solo con intervallo sopra 0,5, mai su un pareggio', () => {

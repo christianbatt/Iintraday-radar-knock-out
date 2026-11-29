@@ -20,7 +20,7 @@
     "excludedUnresolved": 96,
     "excludedMissingFeatures": 12
   },
-  "version": "ai-meta-model@3",
+  "version": "ai-meta-model@4",
   "config": {
     "embargoBars": 48,
     "iterations": 400,
@@ -116,9 +116,10 @@
       "skipped": 0
     },
     "brier": 0.2785,
-    "brierBaseline": 0.2266
+    "brierBaseline": 0.2266,
+    "vsChance": "below"
   },
-  "vsChance": "below",
+  "vsChance": "indistinguishable",
   "dayStratified": {
     "weightedMeanDayAuc": 0.5052,
     "normalizedAuc": 0.5031,
@@ -130,9 +131,9 @@
       "skipped": 0
     }
   },
-  "archived": true,
-  "verdict": "archived",
-  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. Il pooled mescola giorni con quote UPPER molto diverse: `dayStratified` dà la lettura dentro il giorno. Non va usato per decidere.",
+  "archived": false,
+  "verdict": "indistinguishable",
+  "note": "Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. La metrica primaria è l'AUC dentro il giorno (ranghi percentile per giorno): sotto 0,5 il modello è archiviato, sopra 0,5 è `kept` solo se l'intervallo esclude lo 0,5, altrimenti `indistinguishable`. L'AUC pooled resta come diagnostica: mescola giorni con quote UPPER molto diverse e può stare sotto 0,5 senza alcun ranking invertito. Non va usato per decidere.",
   "limitations": [
     "Le etichette VERTICAL e gli eventi non risolti restano fuori: il problema qui è a due classi.",
     "Gli eventi dello stesso ticker possono sovrapporsi: purge ed embargo riducono ma non eliminano la correlazione fra campioni vicini.",

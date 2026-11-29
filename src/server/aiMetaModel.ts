@@ -30,8 +30,11 @@
 import { IND_BAR_MS } from '../config/tradingParams';
 import type { SampleSpan } from '../knowledge/shadowAlgorithms';
 
-/** Cambia con le unità/semantica del report: `@3` = blocchi di calendario + CI. */
-export const AI_META_MODEL_VERSION = 'ai-meta-model@3';
+/**
+ * Cambia con le unità o la semantica del report: `@4` = verdetto sull'AUC dentro
+ * il giorno, con il pooled declassato a diagnostica.
+ */
+export const AI_META_MODEL_VERSION = 'ai-meta-model@4';
 
 /** Feature: rendimenti passati, volatilità passata, range, ora del giorno. */
 export const AI_META_MODEL_FEATURE_NAMES = [
@@ -220,6 +223,9 @@ export function brierScore(labels: readonly number[], probabilities: readonly nu
   return Math.round((total / labels.length) * 10_000) / 10_000;
 }
 
+/** Relazione fra l'intervallo dell'AUC e il caso: sotto, sopra o indistinguibile. */
+export type ChanceRelation = 'below' | 'indistinguishable' | 'above' | 'unknown';
+
 /** PRNG deterministico (mulberry32): stesso seed, stesso intervallo, ogni volta. */
 function createRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -396,6 +402,13 @@ export interface AiMetaModelFoldReport {
   brier: number | null;
 }
 
+export function chanceRelation(aucCi: BootstrapInterval | null): ChanceRelation {
+  if (aucCi === null) return 'unknown';
+  if (aucCi.upper < 0.5) return 'below';
+  if (aucCi.lower > 0.5) return 'above';
+  return 'indistinguishable';
+}
+
 export interface AiMetaModelReport {
   version: typeof AI_META_MODEL_VERSION;
   config: AiMetaModelConfig;
@@ -404,6 +417,10 @@ export interface AiMetaModelReport {
   negatives: number;
   days: number;
   folds: AiMetaModelFoldReport[];
+  /**
+   * Diagnostica, non metrica di verdetto: mescola giorni con quote UPPER diverse,
+   * quindi il suo livello può scendere sotto 0,5 anche senza ranking invertito.
+   */
   pooled: {
     n: number;
     auc: number | null;
@@ -414,9 +431,10 @@ export interface AiMetaModelReport {
      * scende sotto questo numero, non sa nulla che la base rate non dicesse già.
      */
     brierBaseline: number | null;
+    vsChance: ChanceRelation;
   };
-  /** Cosa dice l'intervallo sull'AUC 0,5, indipendentemente dalla soglia di verdetto. */
-  vsChance: 'below' | 'indistinguishable' | 'above' | 'unknown';
+  /** Cosa dice l'intervallo della metrica primaria (dentro il giorno) sull'AUC 0,5. */
+  vsChance: ChanceRelation;
   /** AUC dentro i giorni: separa il ranking intra-giorno dall'effetto di composizione. */
   dayStratified: {
     weightedMeanDayAuc: number | null;
@@ -431,6 +449,29 @@ export interface AiMetaModelReport {
    */
   verdict: 'insufficient' | 'archived' | 'indistinguishable' | 'kept';
   note: string;
+}
+
+export interface MetaModelVerdict {
+  verdict: AiMetaModelReport['verdict'];
+  vsChance: ChanceRelation;
+  archived: boolean;
+}
+
+/**
+ * Verdetto dalla metrica PRIMARIA: l'AUC sui ranghi percentile dentro il giorno e
+ * il suo intervallo. Il pooled non entra qui, perché la quota di UPPER cambia da
+ * giorno a giorno e quella composizione può portarlo sotto 0,5 senza alcun
+ * ranking invertito. `archived` resta "AUC puntuale sotto 0,5" (stessa regola di
+ * prima, metrica diversa); `kept` richiede l'intervallo tutto sopra 0,5.
+ */
+export function decideMetaModelVerdict(
+  auc: number | null,
+  aucCi: BootstrapInterval | null
+): MetaModelVerdict {
+  const vsChance = chanceRelation(aucCi);
+  const verdict: AiMetaModelReport['verdict'] =
+    auc === null ? 'insufficient' : auc < 0.5 ? 'archived' : vsChance === 'above' ? 'kept' : 'indistinguishable';
+  return { verdict, vsChance, archived: verdict === 'archived' };
 }
 
 export interface CalendarBlock {
@@ -586,24 +627,10 @@ export function evaluateMetaModel(
   const positiveRate = predictionPositives / Math.max(1, predictions.length);
   const brierBaseline =
     predictions.length === 0 ? null : Math.round(positiveRate * (1 - positiveRate) * 10_000) / 10_000;
-  const vsChance =
-    aucCi === null
-      ? 'unknown'
-      : aucCi.upper < 0.5
-        ? 'below'
-        : aucCi.lower > 0.5
-          ? 'above'
-          : 'indistinguishable';
-  // Archiviazione: regola invariata (AUC puntuale sotto 0,5). Promozione: serve
-  // che l'intervallo escluda 0,5, altrimenti il risultato è un pareggio col caso.
-  const verdict: AiMetaModelReport['verdict'] =
-    auc === null
-      ? 'insufficient'
-      : auc < 0.5
-        ? 'archived'
-        : vsChance === 'above'
-          ? 'kept'
-          : 'indistinguishable';
+  const dayStratified = dayStratifiedAuc(predictions, cfg);
+  // Metrica primaria: dentro il giorno. Il pooled resta nel report come
+  // diagnostica del perché la sua composizione può contraddire il verdetto.
+  const primary = decideMetaModelVerdict(dayStratified.normalizedAuc, dayStratified.normalizedAucCi);
 
   return {
     version: AI_META_MODEL_VERSION,
@@ -613,18 +640,27 @@ export function evaluateMetaModel(
     negatives: ordered.length - positives,
     days: new Set(ordered.map((sample) => dayKey(sample.t0))).size,
     folds,
-    pooled: { n: predictions.length, auc, aucCi, brier, brierBaseline },
-    vsChance,
-    dayStratified: dayStratifiedAuc(predictions, cfg),
-    archived: verdict === 'archived',
-    verdict,
+    pooled: {
+      n: predictions.length,
+      auc,
+      aucCi,
+      brier,
+      brierBaseline,
+      vsChance: chanceRelation(aucCi),
+    },
+    vsChance: primary.vsChance,
+    dayStratified,
+    archived: primary.archived,
+    verdict: primary.verdict,
     note:
       'Diagnostica: nessun effetto su selezione, gate o punteggi. Blocchi di test per giorno ' +
       'UTC, purge ed embargo su slot di barra assoluti (tempo / barMs), feature causali, ' +
       'standardizzazione sul solo training; intervallo AUC con bootstrap deterministico. ' +
-      'Sotto AUC 0,5 il modello è archiviato; sopra 0,5 è `kept` solo se l\'intervallo ' +
-      'esclude lo 0,5, altrimenti `indistinguishable`. Il pooled mescola giorni con quote ' +
-      'UPPER molto diverse: `dayStratified` dà la lettura dentro il giorno. Non va usato per decidere.',
+      'La metrica primaria è l\'AUC dentro il giorno (ranghi percentile per giorno): sotto 0,5 ' +
+      'il modello è archiviato, sopra 0,5 è `kept` solo se l\'intervallo esclude lo 0,5, ' +
+      'altrimenti `indistinguishable`. L\'AUC pooled resta come diagnostica: mescola giorni ' +
+      'con quote UPPER molto diverse e può stare sotto 0,5 senza alcun ranking invertito. ' +
+      'Non va usato per decidere.',
   };
 }
 
