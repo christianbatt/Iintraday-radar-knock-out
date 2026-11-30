@@ -6,7 +6,9 @@
     "topic": "PERSISTENZA_MOMENTUM_CONTRATTI",
     "directive": "Contratti industriali/cloud pluriennali con rialzo guidance: monitorare persistenza trend prima ora. Validare con volume confermato prima di entrare.",
     "confidence": null,
-    "sampleEvidence": "Ipotesi da validare con journal reale. Nessun backtest completato. Nessun trade ID di riferimento."
+    "sampleEvidence": "Ipotesi da validare con journal reale. Nessun backtest completato. Nessun trade ID di riferimento.",
+    "archivedAt": "2026-11-30T00:54:26.690Z",
+    "archiveReason": "Nessun predicato chiuso descrive la persistenza del momentum su contratti/guidance: l'enum copre mercato, sessione, direzione, leva e modalita' d'ingresso. Con confidence null e nessun trade di riferimento la regola non e' validabile."
   },
   {
     "id": "ai-rule-2",
@@ -15,7 +17,9 @@
     "topic": "TRAP_RILASCIO_UTILI_INTRADAY",
     "directive": "Giorno rilascio utili: spread bid/ask e volatilità distruggono posizioni a leva. Default NESSUN_TRADE per protezione capitale.",
     "confidence": null,
-    "sampleEvidence": "Regola prudenziale basata su letteratura microstructure, non su dati proprietari. Nessun trade ID di riferimento."
+    "sampleEvidence": "Regola prudenziale basata su letteratura microstructure, non su dati proprietari. Nessun trade ID di riferimento.",
+    "archivedAt": "2026-11-30T00:54:26.690Z",
+    "archiveReason": "La condizione \"giorno di utili\" non e' un predicato dell'enum; il caso e' gia' imposto dal guardrail deterministico del catalizzatore (trimestrale odierna -> NESSUN_TRADE). Regola duplicata e non validabile."
   },
   {
     "id": "ai-rule-3",
@@ -24,6 +28,8 @@
     "topic": "GAP_MINIMO_RELAXATION",
     "directive": "Gap moderati 0.15%-0.35% su large cap EU con volumi costanti e futures favorevoli: valutare caso per caso. Non rilassare soglia automaticamente.",
     "confidence": null,
-    "sampleEvidence": "Ipotesi da testare. Auto-analisi attuale è circolare (usa stessi dati per validarsi). Nessun trade ID di riferimento."
+    "sampleEvidence": "Ipotesi da testare. Auto-analisi attuale è circolare (usa stessi dati per validarsi). Nessun trade ID di riferimento.",
+    "archivedAt": "2026-11-30T00:54:26.690Z",
+    "archiveReason": "La banda di gap 0,15%-0,35% non e' un predicato dell'enum e la regola stessa dice di non rilassare la soglia automaticamente. Non validabile con la pipeline attuale."
   }
 ]

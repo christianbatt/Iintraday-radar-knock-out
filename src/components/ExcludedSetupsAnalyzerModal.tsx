@@ -814,6 +814,14 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
                           <span className="text-[10px] text-slate-500 font-mono">
                             {new Date(d.learnedAt).toLocaleDateString('it-IT')}
                           </span>
+                          {d.archivedAt && (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold"
+                              title={d.archiveReason ?? 'Regola archiviata: non validabile con la pipeline attuale.'}
+                            >
+                              ARCHIVIATA
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px]">
                           <span className="text-slate-400">{d.confidence == null ? 'Stato:' : '1 − q (non è una probabilità):'}</span>

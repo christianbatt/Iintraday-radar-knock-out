@@ -368,6 +368,13 @@ export interface AILearnedInsight {
   /** ADDITIVO (Fase 4): revoca, con data. La regola resta, non si cancella. */
   revokedAt?: string | null;
   revocationReason?: string | null;
+  /**
+   * ADDITIVO (2026-11-30): archiviazione dichiarata di una regola che non potra'
+   * mai essere validata (nessun predicato chiuso applicabile, `confidence`
+   * null). Resta nel file come storia, non entra in alcun prompt.
+   */
+  archivedAt?: string | null;
+  archiveReason?: string | null;
 }
 
 /**

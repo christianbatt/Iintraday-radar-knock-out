@@ -59,6 +59,9 @@ export function applyLifecycleDefaults(entry: AILearnedInsight, nowMs = Date.now
  */
 export function isRuleActive(entry: AILearnedInsight, nowMs: number): boolean {
   if (typeof entry.revokedAt === 'string' && entry.revokedAt.trim().length > 0) return false;
+  // Archiviata = dichiarata non validabile: non entra nel prompt nemmeno se un
+  // giorno le venisse assegnata una confidence per errore.
+  if (typeof entry.archivedAt === 'string' && entry.archivedAt.trim().length > 0) return false;
   const validUntil = parseMs(entry.validUntil);
   if (validUntil === null || validUntil <= nowMs) return false;
   const lastTested = parseMs(entry.lastTestedAt);
@@ -184,6 +187,48 @@ export function revokeRule(entry: AILearnedInsight, reason: string, nowMs: numbe
     revokedAt: new Date(nowMs).toISOString(),
     revocationReason: reason,
   };
+}
+
+/**
+ * Archiviazione dichiarata (2026-11-30).
+ *
+ * Una regola con `confidence: null` e senza predicato chiuso non puo' essere
+ * validata da nessun run futuro: la pipeline scrive solo predicati dell'enum,
+ * che descrivono mercato, sessione, direzione, leva e modalita' d'ingresso. Non
+ * si assegna un predicato \"somigliante\" per farla sembrare validabile: la
+ * regola resta nel file con data e motivo, e non entra in alcun prompt.
+ */
+export function archiveRule(
+  entry: AILearnedInsight,
+  reason: string,
+  nowMs: number
+): AILearnedInsight {
+  return {
+    ...entry,
+    archivedAt: new Date(nowMs).toISOString(),
+    archiveReason: reason,
+  };
+}
+
+/**
+ * Archivia tutte le regole mai validate (`confidence == null`) che non siano
+ * gia' archiviate o revocate. Idempotente: la seconda esecuzione non tocca
+ * nulla. Le regole validate restano intatte, anche se scadute.
+ */
+export function archiveUnvalidatedRules(
+  memory: readonly AILearnedInsight[],
+  options: { nowMs: number; reasonFor: (entry: AILearnedInsight) => string }
+): { memory: AILearnedInsight[]; archived: AILearnedInsight[] } {
+  const archived: AILearnedInsight[] = [];
+  const next = memory.map((entry) => {
+    if (entry.confidence != null) return entry;
+    if (typeof entry.archivedAt === 'string' && entry.archivedAt.trim().length > 0) return entry;
+    if (typeof entry.revokedAt === 'string' && entry.revokedAt.trim().length > 0) return entry;
+    const updated = archiveRule(entry, options.reasonFor(entry), options.nowMs);
+    archived.push(updated);
+    return updated;
+  });
+  return { memory: next, archived };
 }
 
 export interface LearningPredicateRowLike {
