@@ -11,6 +11,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { ScoredCandidate, NewsItem, GeminiCatalystAnalysis } from '../types/radar';
+import { sanitizeNewsUrl } from '../utils/newsIntegrity';
 
 interface CatalystModalProps {
   isOpen: boolean;
@@ -253,22 +254,28 @@ export const CatalystModal: React.FC<CatalystModalProps> = ({
             </h4>
 
             <div className="space-y-3">
-              {news.map((item) => (
+              {news.map((item) => {
+                // Un link assente o non http/https non diventa un <a href="">:
+                // meglio nessuna icona che un href rotto o una pagina ricaricata.
+                const sourceHref = sanitizeNewsUrl(item.url).text;
+                return (
                 <div
                   key={item.id}
                   className="bg-slate-950 p-3.5 rounded-lg border border-slate-800 hover:border-slate-700 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-3 mb-1">
                     <h5 className="font-semibold text-white text-xs">{item.title}</h5>
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="p-1 hover:bg-slate-800 text-emerald-400 hover:text-emerald-300 rounded transition-colors shrink-0"
-                      title="Apri fonte notizia"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    {sourceHref ? (
+                      <a
+                        href={sourceHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1 hover:bg-slate-800 text-emerald-400 hover:text-emerald-300 rounded transition-colors shrink-0"
+                        title="Apri fonte notizia"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    ) : null}
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed mb-2">
                     {item.summary}
@@ -279,7 +286,8 @@ export const CatalystModal: React.FC<CatalystModalProps> = ({
                     <span>Pubblicato: {new Date(item.publishedAt).toLocaleString('it-IT')}</span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               {news.length === 0 && (
                 <div className="p-4 bg-slate-950 border border-slate-800 rounded-lg text-center text-slate-500 text-xs">
