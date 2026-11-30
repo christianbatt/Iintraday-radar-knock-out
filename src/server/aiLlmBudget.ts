@@ -96,6 +96,18 @@ export interface AiLlmBudgetLedger {
   openRequest(uid: string | null): AiLlmRequestBudget;
   /** Chiamate registrate per l'utente nella finestra corrente. */
   userCallsInWindow(uid: string): number;
+  /**
+   * Finestra corrente, pronta per la persistenza: solo gli istanti ancora
+   * dentro la finestra. Serve a sopravvivere a un riavvio, che con il solo
+   * registro in memoria restituiva quota piena a chiunque.
+   */
+  snapshot(): Record<string, number[]>;
+  /**
+   * Ricarica una finestra persistita. Le voci fuori finestra vengono scartate
+   * e la lunghezza e' limitata dal tetto per utente, quindi un file alterato
+   * non puo' ne' bloccare un utente per sempre ne' crescere senza limite.
+   */
+  hydrate(entries: Record<string, number[]>): void;
   /** Azzera tutto (solo test). */
   reset(): void;
 }
@@ -105,6 +117,12 @@ export interface AiLlmBudgetOptions {
   maxCallsPerRequest?: number;
   maxCallsPerUser?: number;
   userWindowMs?: number;
+  /**
+   * Notificato dopo ogni unita' consumata da un utente, con la finestra gia'
+   * potata. Il modulo resta puro: chi vuole durare su disco passa una funzione
+   * (vedi `aiLlmBudgetStore`).
+   */
+  onConsume?: (entries: Record<string, number[]>) => void;
 }
 
 function positive(value: unknown, fallback: number): number {
@@ -144,6 +162,18 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
     return { ok: true };
   };
 
+  /** Finestra corrente di tutti gli utenti, gia' potata dal tempo. */
+  const snapshot = (): Record<string, number[]> => {
+    const at = now();
+    const out: Record<string, number[]> = {};
+    for (const uid of [...userCalls.keys()]) {
+      const kept = pruneAndRead(uid, at);
+      if (kept.length > 0) out[uid] = [...kept];
+      else userCalls.delete(uid);
+    }
+    return out;
+  };
+
   return {
     openRequest(uid: string | null): AiLlmRequestBudget {
       let used = 0;
@@ -165,12 +195,31 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
             userCalls.set(uid, calls);
           }
           used += 1;
+          options.onConsume?.(snapshot());
           return { ok: true };
         },
       };
     },
     userCallsInWindow(uid: string): number {
       return pruneAndRead(uid, now()).length;
+    },
+    snapshot,
+    hydrate(entries: Record<string, number[]>): void {
+      const at = now();
+      const cutoff = at - windowMs;
+      userCalls.clear();
+      if (entries === null || typeof entries !== 'object') return;
+      for (const [uid, list] of Object.entries(entries)) {
+        if (typeof uid !== 'string' || uid.length === 0 || !Array.isArray(list)) continue;
+        const kept = list
+          .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts))
+          // Nessun istante futuro: un orologio arretrato non deve bloccare la
+          // quota, e i valori persistiti non possono che precedere il riavvio.
+          .filter((ts) => ts > cutoff && ts <= at)
+          .sort((a, b) => a - b)
+          .slice(-maxPerUser);
+        if (kept.length > 0) userCalls.set(uid, kept);
+      }
     },
     reset(): void {
       userCalls.clear();

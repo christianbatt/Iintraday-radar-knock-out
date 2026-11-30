@@ -127,12 +127,13 @@ import {
   AI_LLM_RETRY_MAX_ATTEMPTS,
   aiLlmRetryRequest,
   isRetryableLlmStatus,
-  openAiLlmRequest,
   parseRetryAfterMs,
   runWithLlmRetry,
   type AiLlmEndpoint,
   type AiLlmRequestBudget,
 } from './src/server/aiLlmBudget';
+// P10-bis: la finestra per utente e' persistita su disco (sopravvive al riavvio).
+import { openPersistentAiLlmRequest } from './src/server/aiLlmBudgetStore';
 import { AI_LLM_SCHEMAS, validateAiLlmObject } from './src/server/aiLlmResponseSchema';
 import { listArchivePaths, mergeRecordFiles } from './src/server/shadowV1LiveRetention';
 import {
@@ -3408,7 +3409,7 @@ async function logAutoScanCandidateEvaluations(
   inFlightScanRunIds.add(scanRunId);
   lastAutoScanEvalAtMs = scanStartedAtMs;
   // P10: percorso automatico, nessun utente: vale il solo tetto per richiesta.
-  const scanBudget = openAiLlmRequest(null);
+  const scanBudget = openPersistentAiLlmRequest(null);
   try {
     const result = await evaluateScanCandidates(
       candidates,
@@ -3567,7 +3568,7 @@ app.post('/api/ai/specialize', requireApiAuth, async (req: Request, res: Respons
     // P10: budget della richiesta (tetto per richiesta e finestra oraria per
     // utente, dichiarati in `aiLlmBudget`). Sotto i limiti: comportamento
     // identico a prima; sopra: 429 esplicito invece di consumo silenzioso.
-    const llmBudget = openAiLlmRequest(userId);
+    const llmBudget = openPersistentAiLlmRequest(userId);
     const budgetGate = llmBudget.peek();
     if (!budgetGate.ok) {
       return res.status(429).json({
@@ -3916,7 +3917,7 @@ app.post('/api/ai/desk-post-mortem', requireApiAuth, async (req: Request, res: R
     const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
 
     // P10: stesso budget per richiesta e per utente del flusso di specializzazione.
-    const llmBudget = openAiLlmRequest(userId);
+    const llmBudget = openPersistentAiLlmRequest(userId);
     const budgetGate = llmBudget.peek();
     if (!budgetGate.ok) {
       return res.status(429).json({
@@ -5043,7 +5044,7 @@ ${AI_CATALYST_OUTPUT_CONTRACT}`;
     // l'endpoint chiamato piu' spesso (uno per candidato analizzato).
     const catalystUid =
       typeof res.locals.authenticatedUid === 'string' ? res.locals.authenticatedUid : null;
-    const llmBudget = openAiLlmRequest(catalystUid);
+    const llmBudget = openPersistentAiLlmRequest(catalystUid);
     const budgetGate = llmBudget.peek();
     if (!budgetGate.ok) {
       return res.status(429).json({

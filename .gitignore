@@ -40,3 +40,7 @@ artifacts/aa_replay_*/
 
 # Fase 3: mirror locale della memoria per-utente (runtime, non versionato)
 ai_specialization_memory.*.json
+
+# P10-bis: stato runtime del budget LLM per utente (non versionato).
+artifacts/ai_llm_budget.json
+artifacts/ai_llm_budget.json.tmp
