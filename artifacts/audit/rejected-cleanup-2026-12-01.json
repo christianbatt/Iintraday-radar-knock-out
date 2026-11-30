@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-30T23:27:09.975Z",
+  "dryRun": false,
+  "rule": {
+    "remove": "righe con G2 (dati insufficienti, ORB assente) o con distanza entry-stop < 0,10% (fallback STOP_BUF, non un setup)",
+    "why": "senza ORB i livelli non sono reali: entry = price e stop = price*(1-0,002) e lo stop si chiude nella stessa candela. Non sono scarti da studiare.",
+    "code": "src/server/shadowV1LiveRejected.ts: classifyRejectedCandidate non registra piu' queste righe."
+  },
+  "totals": {
+    "before": 20,
+    "kept": 0,
+    "removed": 20
+  },
+  "removed": [
+    {
+      "id": "EU|ISP.MI|2026-11-27",
+      "ticker": "ISP.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|MBG.DE|2026-11-27",
+      "ticker": "MBG.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|TTE.PA|2026-11-27",
+      "ticker": "TTE.PA",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|AIR.PA|2026-11-27",
+      "ticker": "AIR.PA",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|ENEL.MI|2026-11-27",
+      "ticker": "ENEL.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|LDO.MI|2026-11-27",
+      "ticker": "LDO.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|BAMI.MI|2026-11-27",
+      "ticker": "BAMI.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|STLAM.MI|2026-11-27",
+      "ticker": "STLAM.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|STMMI.MI|2026-11-27",
+      "ticker": "STMMI.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|ASML.AS|2026-11-27",
+      "ticker": "ASML.AS",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|UCG.MI|2026-11-27",
+      "ticker": "UCG.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|ENI.MI|2026-11-27",
+      "ticker": "ENI.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|RACE.MI|2026-11-27",
+      "ticker": "RACE.MI",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|BAYN.DE|2026-11-27",
+      "ticker": "BAYN.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|ALV.DE|2026-11-27",
+      "ticker": "ALV.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|MC.PA|2026-11-27",
+      "ticker": "MC.PA",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|SAP.DE|2026-11-27",
+      "ticker": "SAP.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|RHM.DE|2026-11-27",
+      "ticker": "RHM.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|NOV.DE|2026-11-27",
+      "ticker": "NOV.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    },
+    {
+      "id": "EU|SIE.DE|2026-11-27",
+      "ticker": "SIE.DE",
+      "reasons": [
+        "G2_DATI_INSUFFICIENTI"
+      ]
+    }
+  ]
+}

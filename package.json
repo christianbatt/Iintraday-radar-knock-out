@@ -69,6 +69,8 @@
     "audit:budget-latency": "tsx scripts/ai_budget_latency.ts",
     "test:firebase-config": "tsx src/utils/__tests__/firebase_target.test.ts",
     "audit:exit-geometry": "tsx scripts/ai_exit_geometry.ts",
+    "audit:economics": "tsx scripts/audit_trading_economics.ts",
+    "shadow:v1rejected-cleanup": "tsx scripts/shadow_v1_rejected_cleanup.ts",
     "shadow:v1live-bars": "tsx scripts/shadow_v1_live_backfill_bars.ts"
   },
   "dependencies": {

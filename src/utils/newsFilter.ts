@@ -100,7 +100,6 @@ const TICKER_ALIASES: Record<string, readonly string[]> = {
   'TEN.MI': ['tenaris'],
   'TIT.MI': ['telecom italia', 'tim'],
   SPACEX: ['spacex', 'space exploration', 'starlink'],
-  SPCX: ['spacex', 'space exploration', 'spcx'],
   GOOGL: ['alphabet', 'google', 'googl'],
   GOOG: ['alphabet', 'google', 'goog'],
   META: ['meta platforms', 'meta', 'facebook', 'instagram', 'whatsapp'],

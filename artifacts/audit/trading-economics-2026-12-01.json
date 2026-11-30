@@ -1,0 +1,688 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-30T23:28:37.109Z",
+  "assumptions": {
+    "fee": "2 EUR round-trip / rischio in EUR (0,20 R a 10 EUR, 0,08 R a 25 EUR, 0,04 R a 50 EUR)",
+    "spread": "V1: resolveTradeCost (fee esclusa). V2: varSpreadR del record. Nessuna stima aggiunta qui.",
+    "net": "rGross - spread - fee(rischio)",
+    "bootstrap": "cluster per sessione, 2000 repliche, seed deterministica",
+    "breakEven": "payoff target 1,6 R, perdita -1 R: w = (1 + costo) / 2,6. Con costo che dipende dal rischio.",
+    "v1Population": "solo esiti terminali (TARGET/STOP/EXPIRED) con R numerico. Le righe senza ORB sono state rimosse dal registro prima di questo report."
+  },
+  "risks": [
+    10,
+    25,
+    50
+  ],
+  "multiSignal": {
+    "rowsBefore": 131,
+    "rowsAfterDedupe": 115,
+    "duplicatesRemoved": 16,
+    "rule": "stesso ticker, stessa sessione, stessa direzione: vale solo il primo segnale della giornata"
+  },
+  "sections": [
+    {
+      "label": "signals",
+      "groups": [
+        {
+          "label": "signals · totale",
+          "n": 26,
+          "days": 4,
+          "winRatePct": 42.3,
+          "meanGross": -0.1026,
+          "sumGross": -2.6675,
+          "meanNet": {
+            "10": -0.3544,
+            "25": -0.2344,
+            "50": -0.1944
+          },
+          "medianNet": {
+            "10": -0.6085,
+            "25": -0.4885,
+            "50": -0.4485
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.6034,
+              0.0037
+            ],
+            "25": [
+              -0.4834,
+              0.1237
+            ],
+            "50": [
+              -0.4434,
+              0.1637
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48.1,
+            "25": 43.5,
+            "50": 42
+          }
+        },
+        {
+          "label": "signals · EU:SHORT",
+          "n": 7,
+          "days": 2,
+          "winRatePct": 28.6,
+          "meanGross": -0.2571,
+          "sumGross": -1.7994,
+          "meanNet": {
+            "10": -0.494,
+            "25": -0.374,
+            "50": -0.334
+          },
+          "medianNet": {
+            "10": -1.2,
+            "25": -1.08,
+            "50": -1.04
+          },
+          "meanNetCi95": null,
+          "breakEvenWinRatePct": {
+            "10": 47.6,
+            "25": 43,
+            "50": 41.4
+          }
+        },
+        {
+          "label": "signals · EU:LONG",
+          "n": 18,
+          "days": 3,
+          "winRatePct": 50,
+          "meanGross": 0.0073,
+          "sumGross": 0.1319,
+          "meanNet": {
+            "10": -0.2458,
+            "25": -0.1258,
+            "50": -0.0858
+          },
+          "medianNet": {
+            "10": -0.1983,
+            "25": -0.0783,
+            "50": -0.0383
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.6687,
+              0.4968
+            ],
+            "25": [
+              -0.5487,
+              0.6168
+            ],
+            "50": [
+              -0.5087,
+              0.6568
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48.2,
+            "25": 43.6,
+            "50": 42
+          }
+        },
+        {
+          "label": "signals · US:SHORT",
+          "n": 1,
+          "days": 1,
+          "winRatePct": 0,
+          "meanGross": -1,
+          "sumGross": -1,
+          "meanNet": {
+            "10": -1.3316,
+            "25": -1.2116,
+            "50": -1.1716
+          },
+          "medianNet": {
+            "10": -1.3316,
+            "25": -1.2116,
+            "50": -1.1716
+          },
+          "meanNetCi95": null,
+          "breakEvenWinRatePct": {
+            "10": 51.2,
+            "25": 46.6,
+            "50": 45.1
+          }
+        }
+      ]
+    },
+    {
+      "label": "near_miss",
+      "groups": [
+        {
+          "label": "near_miss · totale",
+          "n": 43,
+          "days": 4,
+          "winRatePct": 48.8,
+          "meanGross": -0.0053,
+          "sumGross": -0.2273,
+          "meanNet": {
+            "10": -0.2453,
+            "25": -0.1253,
+            "50": -0.0853
+          },
+          "medianNet": {
+            "10": -0.2737,
+            "25": -0.1537,
+            "50": -0.1137
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.6118,
+              0.187
+            ],
+            "25": [
+              -0.4918,
+              0.307
+            ],
+            "50": [
+              -0.4518,
+              0.347
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.7,
+            "25": 43.1,
+            "50": 41.5
+          }
+        },
+        {
+          "label": "near_miss · EU:LONG",
+          "n": 28,
+          "days": 4,
+          "winRatePct": 60.7,
+          "meanGross": 0.1751,
+          "sumGross": 4.902,
+          "meanNet": {
+            "10": -0.0669,
+            "25": 0.0531,
+            "50": 0.0931
+          },
+          "medianNet": {
+            "10": -0.1005,
+            "25": 0.0195,
+            "50": 0.0595
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.6227,
+              0.8667
+            ],
+            "25": [
+              -0.5027,
+              0.9867
+            ],
+            "50": [
+              -0.4627,
+              1.0267
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.8,
+            "25": 43.2,
+            "50": 41.6
+          }
+        },
+        {
+          "label": "near_miss · EU:SHORT",
+          "n": 12,
+          "days": 2,
+          "winRatePct": 25,
+          "meanGross": -0.3987,
+          "sumGross": -4.7839,
+          "meanNet": {
+            "10": -0.614,
+            "25": -0.494,
+            "50": -0.454
+          },
+          "medianNet": {
+            "10": -1.2,
+            "25": -1.08,
+            "50": -1.04
+          },
+          "meanNetCi95": null,
+          "breakEvenWinRatePct": {
+            "10": 46.7,
+            "25": 42.1,
+            "50": 40.6
+          }
+        },
+        {
+          "label": "near_miss · US:SHORT",
+          "n": 3,
+          "days": 1,
+          "winRatePct": 33.3,
+          "meanGross": -0.1151,
+          "sumGross": -0.3454,
+          "meanNet": {
+            "10": -0.4347,
+            "25": -0.3147,
+            "50": -0.2747
+          },
+          "medianNet": {
+            "10": -0.8359,
+            "25": -0.7159,
+            "50": -0.6759
+          },
+          "meanNetCi95": null,
+          "breakEvenWinRatePct": {
+            "10": 50.8,
+            "25": 46.1,
+            "50": 44.6
+          }
+        }
+      ]
+    },
+    {
+      "label": "rejected",
+      "groups": [
+        {
+          "label": "rejected · totale",
+          "n": 0,
+          "days": 0,
+          "winRatePct": 0,
+          "meanGross": 0,
+          "sumGross": 0,
+          "meanNet": {
+            "10": 0,
+            "25": 0,
+            "50": 0
+          },
+          "medianNet": {
+            "10": 0,
+            "25": 0,
+            "50": 0
+          },
+          "meanNetCi95": null,
+          "breakEvenWinRatePct": {
+            "10": 38.5,
+            "25": 38.5,
+            "50": 38.5
+          }
+        }
+      ]
+    },
+    {
+      "label": "shadow_v2",
+      "groups": [
+        {
+          "label": "shadow_v2 · totale",
+          "n": 131,
+          "days": 14,
+          "winRatePct": 55,
+          "meanGross": 0.1165,
+          "sumGross": 15.2673,
+          "meanNet": {
+            "10": -0.1233,
+            "25": -0.0033,
+            "50": 0.0367
+          },
+          "medianNet": {
+            "10": -0.0944,
+            "25": 0.0256,
+            "50": 0.0656
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.3247,
+              0.0646
+            ],
+            "25": [
+              -0.2047,
+              0.1846
+            ],
+            "50": [
+              -0.1647,
+              0.2246
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.7,
+            "25": 43.1,
+            "50": 41.5
+          }
+        },
+        {
+          "label": "shadow_v2 · US:LONG",
+          "n": 25,
+          "days": 7,
+          "winRatePct": 64,
+          "meanGross": 0.1092,
+          "sumGross": 2.7302,
+          "meanNet": {
+            "10": -0.1296,
+            "25": -0.0096,
+            "50": 0.0304
+          },
+          "medianNet": {
+            "10": -0.0944,
+            "25": 0.0256,
+            "50": 0.0656
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.4821,
+              0.1098
+            ],
+            "25": [
+              -0.3621,
+              0.2298
+            ],
+            "50": [
+              -0.3221,
+              0.2698
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.6,
+            "25": 43,
+            "50": 41.5
+          }
+        },
+        {
+          "label": "shadow_v2 · US:SHORT",
+          "n": 37,
+          "days": 10,
+          "winRatePct": 62.2,
+          "meanGross": 0.2629,
+          "sumGross": 9.7274,
+          "meanNet": {
+            "10": 0.0362,
+            "25": 0.1562,
+            "50": 0.1962
+          },
+          "medianNet": {
+            "10": 0.0192,
+            "25": 0.1392,
+            "50": 0.1792
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.2935,
+              0.3611
+            ],
+            "25": [
+              -0.1735,
+              0.4811
+            ],
+            "50": [
+              -0.1335,
+              0.5211
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.2,
+            "25": 42.6,
+            "50": 41
+          }
+        },
+        {
+          "label": "shadow_v2 · EU:LONG",
+          "n": 35,
+          "days": 10,
+          "winRatePct": 45.7,
+          "meanGross": -0.0085,
+          "sumGross": -0.2966,
+          "meanNet": {
+            "10": -0.256,
+            "25": -0.136,
+            "50": -0.096
+          },
+          "medianNet": {
+            "10": -0.3067,
+            "25": -0.1867,
+            "50": -0.1467
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.5328,
+              0.1159
+            ],
+            "25": [
+              -0.4128,
+              0.2359
+            ],
+            "50": [
+              -0.3728,
+              0.2759
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48,
+            "25": 43.4,
+            "50": 41.8
+          }
+        },
+        {
+          "label": "shadow_v2 · EU:SHORT",
+          "n": 34,
+          "days": 7,
+          "winRatePct": 50,
+          "meanGross": 0.0914,
+          "sumGross": 3.1063,
+          "meanNet": {
+            "10": -0.1557,
+            "25": -0.0357,
+            "50": 0.0043
+          },
+          "medianNet": {
+            "10": -0.1871,
+            "25": -0.0671,
+            "50": -0.0271
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.4141,
+              0.1516
+            ],
+            "25": [
+              -0.2941,
+              0.2716
+            ],
+            "50": [
+              -0.2541,
+              0.3116
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48,
+            "25": 43.3,
+            "50": 41.8
+          }
+        }
+      ]
+    },
+    {
+      "label": "shadow_v2 (un trade per ticker/giorno/direzione)",
+      "groups": [
+        {
+          "label": "shadow_v2 dedup · totale",
+          "n": 115,
+          "days": 14,
+          "winRatePct": 58.3,
+          "meanGross": 0.1463,
+          "sumGross": 16.823,
+          "meanNet": {
+            "10": -0.0944,
+            "25": 0.0256,
+            "50": 0.0656
+          },
+          "medianNet": {
+            "10": -0.0485,
+            "25": 0.0715,
+            "50": 0.1115
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.2987,
+              0.0768
+            ],
+            "25": [
+              -0.1787,
+              0.1968
+            ],
+            "50": [
+              -0.1387,
+              0.2368
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.7,
+            "25": 43.1,
+            "50": 41.6
+          }
+        },
+        {
+          "label": "shadow_v2 dedup · US:LONG",
+          "n": 21,
+          "days": 7,
+          "winRatePct": 66.7,
+          "meanGross": 0.155,
+          "sumGross": 3.2544,
+          "meanNet": {
+            "10": -0.0856,
+            "25": 0.0344,
+            "50": 0.0744
+          },
+          "medianNet": {
+            "10": -0.0634,
+            "25": 0.0566,
+            "50": 0.0966
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.4783,
+              0.137
+            ],
+            "25": [
+              -0.3583,
+              0.257
+            ],
+            "50": [
+              -0.3183,
+              0.297
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.7,
+            "25": 43.1,
+            "50": 41.6
+          }
+        },
+        {
+          "label": "shadow_v2 dedup · US:SHORT",
+          "n": 34,
+          "days": 10,
+          "winRatePct": 61.8,
+          "meanGross": 0.2606,
+          "sumGross": 8.86,
+          "meanNet": {
+            "10": 0.0343,
+            "25": 0.1543,
+            "50": 0.1943
+          },
+          "medianNet": {
+            "10": 0.0064,
+            "25": 0.1264,
+            "50": 0.1664
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.3066,
+              0.3688
+            ],
+            "25": [
+              -0.1866,
+              0.4888
+            ],
+            "50": [
+              -0.1466,
+              0.5288
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 47.2,
+            "25": 42.6,
+            "50": 41
+          }
+        },
+        {
+          "label": "shadow_v2 dedup · EU:LONG",
+          "n": 31,
+          "days": 10,
+          "winRatePct": 51.6,
+          "meanGross": 0.0507,
+          "sumGross": 1.5729,
+          "meanNet": {
+            "10": -0.1997,
+            "25": -0.0797,
+            "50": -0.0397
+          },
+          "medianNet": {
+            "10": -0.1863,
+            "25": -0.0663,
+            "50": -0.0263
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.5445,
+              0.1493
+            ],
+            "25": [
+              -0.4245,
+              0.2693
+            ],
+            "50": [
+              -0.3845,
+              0.3093
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48.1,
+            "25": 43.5,
+            "50": 41.9
+          }
+        },
+        {
+          "label": "shadow_v2 dedup · EU:SHORT",
+          "n": 29,
+          "days": 7,
+          "winRatePct": 55.2,
+          "meanGross": 0.1081,
+          "sumGross": 3.1357,
+          "meanNet": {
+            "10": -0.1391,
+            "25": -0.0191,
+            "50": 0.0209
+          },
+          "medianNet": {
+            "10": -0.0647,
+            "25": 0.0553,
+            "50": 0.0953
+          },
+          "meanNetCi95": {
+            "10": [
+              -0.4034,
+              0.1954
+            ],
+            "25": [
+              -0.2834,
+              0.3154
+            ],
+            "50": [
+              -0.2434,
+              0.3554
+            ]
+          },
+          "breakEvenWinRatePct": {
+            "10": 48,
+            "25": 43.4,
+            "50": 41.8
+          }
+        }
+      ]
+    }
+  ]
+}

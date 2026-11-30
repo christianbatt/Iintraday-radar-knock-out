@@ -84,6 +84,14 @@ Il modello opera secondo vincoli etici e professionali ferrei:
 - **Metriche Quantitative di Performance**: Calcolo automatico dell'Aspettativa Statistica (EV in R per trade), Profit Factor, Win Rate, Max Drawdown, media guadagni vs perdite e selezione automatica del Best/Worst Trade.
 - **Vista Tripla Flessibile**: passaggio istantaneo tra "Performance Summary" (grafici Recharts), "Registro Esecuzioni" (tabella dettagliata) e "Vista Completa" per desktop terminal.
 
+### 6. Cambi recenti che cambiano cosa vedi (30 novembre 2026)
+
+- **G13 legge il tempo di mercato** (`STALENESS_USE_MARKET_TS = 'on'` in `src/config/stalenessFlag.ts`): prima confrontava l'orario di risposta del server, che è sempre "adesso", quindi un feed fermo non poteva fallire il gate. Ora un feed in ritardo reale blocca il setup; se il feed non espone `marketTs` si usa il timestamp, senza inventare un tempo di mercato. Attenzione: i feed europei di Yahoo sono a 15 minuti contrattuali e la soglia EU resta 25 minuti.
+- **Prezzo del certificato KO calcolato dal setup**: il ticket non parte più da 2,5 € fissi. Il prezzo teorico deriva da barriera implicita della leva, ratio e cambio (`computeKoPresetFromLeverage`) e si aggiorna al cambio di leva o di setup; scrivendolo a mano si passa in modalità manuale, e "Applica prezzo teorico" riporta in automatico. Su titoli da 200–700 € il vecchio default sbagliava la taglia di 10–25 volte.
+- **Soglia ADR USA anche nella UI**: `App.tsx` passa `ADR_MAX_US` (0,78) come lo scanner Shadow V1-live, invece del valore EU (0,60).
+- **Registro scarti ripulito**: i candidati senza ORB (G2) non vengono più registrati come scarti, perché i loro livelli erano un micro-stop fittizio allo 0,20% e non un setup; le 20 righe già presenti sono state rimosse con `npm run shadow:v1rejected-cleanup` (report in `artifacts/audit/rejected-cleanup-2026-12-01.json`).
+- **`SPCX` rimosso dal paniere** (SpaceX non è quotata) e **Finnhub non riceve più il ticker EU senza suffisso**: prima poteva rispondere l'omologo USA in dollari sullo stesso simbolo.
+
 ---
 
 ## 🔒 Sicurezza & Gestione API Keys

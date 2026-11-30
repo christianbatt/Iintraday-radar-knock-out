@@ -975,7 +975,9 @@ export function calculateCandidateScore(
   const trendScore = 0;
   details.push('Confluenza EMA20 daily esclusa dallo score (W_TREND=0).');
 
-  // 9. ORDER FLOW L2 (-legacy..+legacy -> peso W_ORDER_FLOW)
+  // 9. ORDER FLOW: proxy CLV su barre OHLC 5m (-legacy..+legacy -> peso W_ORDER_FLOW).
+  // Yahoo non fornisce L2 ne' tick bid/ask: il nome nelle `details` non deve
+  // suggerire un book che non esiste.
   let orderFlowLegacy = 0;
   const of = quote.orderFlow;
   const strongOfPct = P.ORDER_FLOW_STRONG_PCT;
@@ -987,7 +989,7 @@ export function calculateCandidateScore(
     } else if (isCandidateLong) {
       if (of.buyerVolumePercent >= strongOfPct && of.cvdTrend === 'EXPANDING_UP' && of.isPriceAboveVpoc) {
         orderFlowLegacy = 10;
-        details.push(`🔥 Order Flow Bullish Istituzionale`);
+        details.push(`🔥 Order Flow a favore (proxy CLV 5m)`);
       } else if (of.buyerVolumePercent >= modOfPct && of.cvdTrend !== 'EXPANDING_DOWN') {
         orderFlowLegacy = 6;
         details.push(`Order Flow a Favore`);
