@@ -4,20 +4,27 @@
  * Perché esiste: il confronto fra due versioni di prompt (9.7) richiede traffico
  * shadow che oggi non c'è. Questo modulo non chiama nessun modello: prende le
  * righe del catalizzatore **già registrate** (decisione, prompt, R netto) e le
- * ripartisce fra due varianti, calcolando per ognuna l'edge e confrontando le
- * medie con un intervallo bootstrap deterministico.
+ * ripartisce fra due varianti.
+ *
+ * Metrica: si confronta l'**edge** di ogni variante, cioè
+ * `meanRNet(AZIONE) − meanRNet(SCARTO)`, non la media di tutte le righe. La
+ * domanda di 9.7 è "quale prompt separa meglio i trade buoni dai cattivi",
+ * non "quale ha il R medio più alto": una variante che prende tutti i trade
+ * può avere la media migliore e l'edge peggiore. La differenza fra i due edge
+ * arriva con un bootstrap deterministico sui quattro gruppi (AZIONE/SCARTO per
+ * variante).
  *
  * Cosa non è: non rigenera le risposte dell'LLM. Un "replay" che inventasse le
  * risposte non sarebbe un confronto fra prompt, sarebbe un confronto fra
- * fantasie. Il harness risponde a: "sui casi registrati, la variante B ha fatto
- * meglio di A oltre il rumore?".
+ * fantasie. Il harness risponde a: "sui casi registrati, B separa meglio di A
+ * oltre il rumore?".
  *
  * Regole: nessun I/O, nessun orologio, seed fissa; stesso input ⇒ stesso output.
  */
 
-import { bootstrapMeanDifferenceInterval } from './aiMeanInterval';
+import { bootstrapEdgeDifferenceInterval, type EdgeDifferenceInterval } from './aiMeanInterval';
 
-export const AI_CHAMPION_CHALLENGER_VERSION = 'ai-champion-challenger@1';
+export const AI_CHAMPION_CHALLENGER_VERSION = 'ai-champion-challenger@2';
 /** Sotto questa numerosità per variante il confronto è `insufficient`. */
 export const AI_CHAMPION_CHALLENGER_MIN_ROWS = 10;
 
@@ -48,15 +55,9 @@ export interface ReplayVariantStats {
   meanRNet: number | null;
 }
 
-export interface ChampionChallengerDifference {
-  /** Challenger meno champion, sul R netto medio di tutte le righe. */
-  difference: number;
-  lower: number;
-  upper: number;
+export interface ChampionChallengerDifference extends EdgeDifferenceInterval {
   nChampion: number;
   nChallenger: number;
-  iterations: number;
-  confidence: number;
 }
 
 export interface ChampionChallengerResult {
@@ -64,6 +65,7 @@ export interface ChampionChallengerResult {
   minRows: number;
   champion: ReplayVariantStats;
   challenger: ReplayVariantStats;
+  /** Differenza fra i due edge (challenger meno champion), `null` se non calcolabile. */
   difference: ChampionChallengerDifference | null;
   verdict: 'challenger_better' | 'champion_better' | 'indistinguishable' | 'insufficient';
   note: string;
@@ -92,8 +94,8 @@ function statsFor(rows: readonly CatalystReplayRow[], label: string): ReplayVari
 
 /**
  * Confronto fra due varianti sulle righe registrate. Il verdetto lo decide
- * l'intervallo della differenza, non il punto: un +0,2 R con IC che copre lo
- * zero è un pareggio, non una vittoria.
+ * l'intervallo della differenza **fra edge**, non il punto e non la media
+ * complessiva: un edge migliore con IC che copre lo zero è un pareggio.
  */
 export function buildChampionChallenger(input: {
   rows: readonly CatalystReplayRow[];
@@ -105,32 +107,34 @@ export function buildChampionChallenger(input: {
   const minRows = Math.max(2, Math.floor(input.minRows ?? AI_CHAMPION_CHALLENGER_MIN_ROWS));
   const championRows = input.rows.filter((row) => input.champion.select(row));
   const challengerRows = input.rows.filter((row) => input.challenger.select(row));
-  // Le due varianti possono sovrapporsi (una riga può soddisfare entrambi i
-  // predicati): il harness non le rende disgiunte, lo dichiara. Per un confronto
-  // A/B pulito i predicati devono essere complementari (es. prompt diversi).
-  const overlap = championRows.filter((row) => challengerRows.includes(row)).length;
+  // Overlap in tempo lineare: le righe sono gli stessi riferimenti dell'input,
+  // quindi un Set basta. Prima era `includes` dentro un filter, O(n²).
+  const challengerSet = new Set(challengerRows);
+  const overlap = championRows.filter((row) => challengerSet.has(row)).length;
 
   const champion = statsFor(championRows, input.champion.label);
   const challenger = statsFor(challengerRows, input.challenger.label);
-  const interval = bootstrapMeanDifferenceInterval(
-    challengerRows.map((row) => row.rNet),
-    championRows.map((row) => row.rNet),
-    input.iterations === undefined ? {} : { iterations: input.iterations }
-  );
-  const difference: ChampionChallengerDifference | null = interval
+  const edgeInterval = bootstrapEdgeDifferenceInterval({
+    challengerAction: challengerRows.filter((row) => row.decision === 'AZIONE').map((row) => row.rNet),
+    challengerSkip: challengerRows.filter((row) => row.decision === 'SCARTO').map((row) => row.rNet),
+    championAction: championRows.filter((row) => row.decision === 'AZIONE').map((row) => row.rNet),
+    championSkip: championRows.filter((row) => row.decision === 'SCARTO').map((row) => row.rNet),
+    options: input.iterations === undefined ? undefined : { iterations: input.iterations },
+  });
+  const difference: ChampionChallengerDifference | null = edgeInterval
     ? {
-        difference: interval.difference,
-        lower: interval.lower,
-        upper: interval.upper,
-        nChampion: interval.nB,
-        nChallenger: interval.nA,
-        iterations: interval.iterations,
-        confidence: interval.confidence,
+        ...edgeInterval,
+        nChampion: championRows.length,
+        nChallenger: challengerRows.length,
       }
     : null;
 
   const tooSmall =
-    champion.rows < minRows || challenger.rows < minRows || difference === null;
+    champion.rows < minRows ||
+    challenger.rows < minRows ||
+    champion.edgeRNet === null ||
+    challenger.edgeRNet === null ||
+    difference === null;
   const verdict: ChampionChallengerResult['verdict'] = tooSmall
     ? 'insufficient'
     : difference.lower > 0
@@ -150,7 +154,7 @@ export function buildChampionChallenger(input: {
       (overlap > 0
         ? `${overlap} righe soddisfano entrambe le varianti: per un A/B pulito i predicati dovrebbero essere disgiunti. `
         : '') +
-      'Confronto sulle righe registrate, non su risposte LLM rigenerate. ' +
-      'Il verdetto lo decide l\'intervallo bootstrap della differenza, non il punto.',
+      'Confronto sull\'edge (AZIONE meno SCARTO) delle righe registrate, non su risposte LLM rigenerate. ' +
+      'Il verdetto lo decide l\'intervallo bootstrap della differenza fra edge, non il punto.',
   };
 }

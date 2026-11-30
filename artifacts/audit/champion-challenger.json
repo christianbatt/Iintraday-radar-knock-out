@@ -1,6 +1,6 @@
 {
   "input": "artifacts/audit/catalyst-replay.jsonl",
-  "version": "ai-champion-challenger@1",
+  "version": "ai-champion-challenger@2",
   "minRows": 10,
   "champion": {
     "label": "ai-catalyst@3",
@@ -20,5 +20,5 @@
   },
   "difference": null,
   "verdict": "insufficient",
-  "note": "Confronto sulle righe registrate, non su risposte LLM rigenerate. Il verdetto lo decide l'intervallo bootstrap della differenza, non il punto."
+  "note": "Confronto sull'edge (AZIONE meno SCARTO) delle righe registrate, non su risposte LLM rigenerate. Il verdetto lo decide l'intervallo bootstrap della differenza fra edge, non il punto."
 }

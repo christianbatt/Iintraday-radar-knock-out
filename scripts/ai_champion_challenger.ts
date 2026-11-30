@@ -65,7 +65,7 @@ console.log(
 );
 if (result.difference) {
   console.log(
-    `differenza ${result.difference.difference} [${result.difference.lower}, ${result.difference.upper}] ` +
+    `differenza edge ${result.difference.difference} [${result.difference.lower}, ${result.difference.upper}] ` +
       `→ ${result.verdict}`
   );
 } else {

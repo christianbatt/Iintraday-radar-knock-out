@@ -126,6 +126,97 @@ export function bootstrapMeanDifferenceInterval(
   };
 }
 
+export interface EdgeDifferenceInterval {
+  /** edge(challenger) − edge(champion), con edge = media(AZIONE) − media(SCARTO). */
+  difference: number;
+  lower: number;
+  upper: number;
+  edgeChallenger: number;
+  edgeChampion: number;
+  nChallengerAction: number;
+  nChallengerSkip: number;
+  nChampionAction: number;
+  nChampionSkip: number;
+  method: 'bootstrap-percentile';
+  iterations: number;
+  seed: number;
+  confidence: number;
+}
+
+/**
+ * Intervallo bootstrap della DIFFERENZA fra due edge (9.7).
+ *
+ * Perché non la media di tutte le righe: champion/challenger confronta la
+ * capacità di separare AZIONE da SCARTO, non il livello medio. La differenza è
+ * `(m_A − m_S)_challenger − (m_A − m_S)_champion`; ogni replica ricampiona i
+ * quattro gruppi e ricalcola le due differenze, quindi l'intervallo è quello
+ * della differenza fra edge, non due intervalli accostati.
+ *
+ * `null` se un gruppo ha meno di due valori: con un solo numero per lato
+ * l'intervallo sarebbe una certezza finta.
+ */
+export function bootstrapEdgeDifferenceInterval(input: {
+  challengerAction: readonly number[];
+  challengerSkip: readonly number[];
+  championAction: readonly number[];
+  championSkip: readonly number[];
+  options?: { iterations?: number; seed?: number; confidence?: number };
+}): EdgeDifferenceInterval | null {
+  const groups = {
+    challengerAction: input.challengerAction.filter((value) => Number.isFinite(value)),
+    challengerSkip: input.challengerSkip.filter((value) => Number.isFinite(value)),
+    championAction: input.championAction.filter((value) => Number.isFinite(value)),
+    championSkip: input.championSkip.filter((value) => Number.isFinite(value)),
+  };
+  if (Object.values(groups).some((values) => values.length < 2)) return null;
+
+  const options = input.options ?? {};
+  const iterations = Math.max(100, Math.floor(options.iterations ?? AI_MEAN_INTERVAL_ITERATIONS));
+  const seed = Number.isFinite(options.seed)
+    ? Number(options.seed)
+    : AI_MEAN_INTERVAL_SEED + AI_MEAN_DIFFERENCE_SEED_OFFSET;
+  const confidence =
+    Number.isFinite(options.confidence) && Number(options.confidence) > 0 && Number(options.confidence) < 1
+      ? Number(options.confidence)
+      : AI_MEAN_INTERVAL_CONFIDENCE;
+
+  const random = mulberry32(seed);
+  const meanOf = (values: readonly number[]) => {
+    let sum = 0;
+    for (let index = 0; index < values.length; index += 1) {
+      sum += values[Math.floor(random() * values.length)];
+    }
+    return sum / values.length;
+  };
+  const differences: number[] = [];
+  for (let replicate = 0; replicate < iterations; replicate += 1) {
+    const edgeChallenger = meanOf(groups.challengerAction) - meanOf(groups.challengerSkip);
+    const edgeChampion = meanOf(groups.championAction) - meanOf(groups.championSkip);
+    differences.push(edgeChallenger - edgeChampion);
+  }
+  differences.sort((a, b) => a - b);
+  const alpha = (1 - confidence) / 2;
+  const average = (values: readonly number[]) =>
+    round4(values.reduce((sum, value) => sum + value, 0) / values.length);
+  const edgeChallenger = average(groups.challengerAction) - average(groups.challengerSkip);
+  const edgeChampion = average(groups.championAction) - average(groups.championSkip);
+  return {
+    difference: round4(edgeChallenger - edgeChampion),
+    lower: round4(percentile(differences, alpha)),
+    upper: round4(percentile(differences, 1 - alpha)),
+    edgeChallenger: round4(edgeChallenger),
+    edgeChampion: round4(edgeChampion),
+    nChallengerAction: groups.challengerAction.length,
+    nChallengerSkip: groups.challengerSkip.length,
+    nChampionAction: groups.championAction.length,
+    nChampionSkip: groups.championSkip.length,
+    method: 'bootstrap-percentile',
+    iterations,
+    seed,
+    confidence,
+  };
+}
+
 export function bootstrapMeanInterval(
   values: readonly number[],
   options: { iterations?: number; seed?: number; confidence?: number } = {}

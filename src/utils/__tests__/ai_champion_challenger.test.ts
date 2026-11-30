@@ -1,8 +1,9 @@
 /**
  * Harness champion/challenger offline (punto 3 del follow-up).
  *
- * Verifica che il verdetto segua l'intervallo della differenza, non il punto, e
- * che senza righe sufficienti non si dichiari un vincitore.
+ * Verifica che il confronto sia sull'EDGE (AZIONE meno SCARTO), che il verdetto
+ * segua l'intervallo della differenza e non il punto, e che senza righe
+ * sufficienti non si dichiari un vincitore.
  */
 
 import { describe, it } from 'node:test';
@@ -22,9 +23,20 @@ const row = (partial: Partial<CatalystReplayRow> & { atMs: number }): CatalystRe
   ...partial,
 });
 
-function series(count: number, value: number, promptVersion: string): CatalystReplayRow[] {
+/** Metà AZIONE, metà SCARTO: un edge definito per la variante. */
+function variantRows(
+  count: number,
+  actionR: number,
+  skipR: number,
+  promptVersion: string
+): CatalystReplayRow[] {
   return Array.from({ length: count }, (_, index) =>
-    row({ atMs: index, rNet: value, promptVersion })
+    row({
+      atMs: index,
+      decision: index % 2 === 0 ? 'AZIONE' : 'SCARTO',
+      rNet: index % 2 === 0 ? actionR : skipR,
+      promptVersion,
+    })
   );
 }
 
@@ -34,51 +46,71 @@ const variants = {
 };
 
 describe('punto 3 — champion/challenger offline', () => {
-  it('challenger migliore: intervallo della differenza sopra zero', () => {
-    const rows = [...series(20, 0.1, 'v1'), ...series(20, 0.6, 'v2')];
+  it('challenger con edge migliore: intervallo della differenza sopra zero', () => {
+    // champion: edge 0,1 − (−0,1) = 0,2 · challenger: 0,6 − (−0,1) = 0,7
+    const rows = [...variantRows(20, 0.1, -0.1, 'v1'), ...variantRows(20, 0.6, -0.1, 'v2')];
     const out = buildChampionChallenger({ rows, ...variants, minRows: 5 });
     assert.equal(out.version, AI_CHAMPION_CHALLENGER_VERSION);
+    assert.equal(out.champion.edgeRNet, 0.2);
+    assert.equal(out.challenger.edgeRNet, 0.7);
+    assert.equal(out.difference?.difference, 0.5);
     assert.equal(out.verdict, 'challenger_better');
     assert.ok((out.difference?.lower as number) > 0);
-    assert.ok((out.difference?.difference as number) > 0);
   });
 
-  it('challenger peggiore: champion_better', () => {
-    const rows = [...series(20, 0.6, 'v1'), ...series(20, 0.1, 'v2')];
+  it('challenger con edge peggiore: champion_better', () => {
+    const rows = [...variantRows(20, 0.6, -0.1, 'v1'), ...variantRows(20, 0.1, -0.1, 'v2')];
     const out = buildChampionChallenger({ rows, ...variants, minRows: 5 });
     assert.equal(out.verdict, 'champion_better');
     assert.ok((out.difference?.upper as number) < 0);
   });
 
-  it('stessa distribuzione: indistinguibile, nessun vincitore', () => {
-    const rows = [...series(20, 0.3, 'v1'), ...series(20, 0.3, 'v2')];
+  it('stesso edge: indistinguibile, nessun vincitore', () => {
+    const rows = [...variantRows(20, 0.3, -0.2, 'v1'), ...variantRows(20, 0.3, -0.2, 'v2')];
     const out = buildChampionChallenger({ rows, ...variants, minRows: 5 });
     assert.equal(out.verdict, 'indistinguishable');
     assert.equal(out.difference?.difference, 0);
   });
 
-  it('poche righe: insufficiente, nessun verdetto', () => {
-    const rows = [...series(3, 0.1, 'v1'), ...series(3, 0.9, 'v2')];
-    const out = buildChampionChallenger({ rows, ...variants, minRows: 10 });
-    assert.equal(out.verdict, 'insufficient');
+  it("la media di tutte le righe non decide: conta l'edge", () => {
+    // Il challenger ha la media migliore (0,5 contro 0,2) ma un edge peggiore
+    // (0,1 contro 0,8): il verdetto deve seguire l'edge.
+    const champion = [
+      ...variantRows(10, 0.2, -0.6, 'v1'), // edge 0,8 · media −0,2
+    ];
+    const challenger = [
+      ...variantRows(10, 0.5, 0.5, 'v2'), // edge 0 · media 0,5
+    ];
+    const out = buildChampionChallenger({ rows: [...champion, ...challenger], ...variants, minRows: 5 });
+    assert.ok((out.challenger.meanRNet as number) > (out.champion.meanRNet as number));
+    assert.ok((out.champion.edgeRNet as number) > (out.challenger.edgeRNet as number));
+    assert.equal(out.verdict, 'champion_better');
   });
 
-  it('edge per variante: AZIONE meno SCARTO', () => {
-    const rows = [
-      row({ atMs: 0, decision: 'AZIONE', rNet: 1, promptVersion: 'v1' }),
-      row({ atMs: 1, decision: 'SCARTO', rNet: -1, promptVersion: 'v1' }),
-      row({ atMs: 2, decision: 'AZIONE', rNet: 0.2, promptVersion: 'v2' }),
-      row({ atMs: 3, decision: 'SCARTO', rNet: 0.2, promptVersion: 'v2' }),
+  it('poche righe o un lato mancante: insufficiente', () => {
+    const few = [...variantRows(4, 0.1, -0.1, 'v1'), ...variantRows(4, 0.9, -0.1, 'v2')];
+    assert.equal(buildChampionChallenger({ rows: few, ...variants, minRows: 10 }).verdict, 'insufficient');
+    // Solo AZIONE: l'edge non esiste, quindi nessun confronto.
+    const oneSided = [
+      ...Array.from({ length: 20 }, (_, index) => row({ atMs: index, promptVersion: 'v1', rNet: 0.5 })),
+      ...Array.from({ length: 20 }, (_, index) => row({ atMs: index, promptVersion: 'v2', rNet: 0.9 })),
     ];
-    const out = buildChampionChallenger({ rows, ...variants, minRows: 2 });
-    assert.equal(out.champion.edgeRNet, 2);
-    assert.equal(out.challenger.edgeRNet, 0);
-    assert.equal(out.champion.actionN, 1);
-    assert.equal(out.champion.skipN, 1);
+    assert.equal(buildChampionChallenger({ rows: oneSided, ...variants, minRows: 5 }).verdict, 'insufficient');
+  });
+
+  it('overlap calcolato senza O(n²) e dichiarato nella nota', () => {
+    const rows = Array.from({ length: 40 }, (_, index) => row({ atMs: index, promptVersion: 'v1' }));
+    const out = buildChampionChallenger({
+      rows,
+      champion: { label: 'all', select: () => true },
+      challenger: { label: 'all', select: () => true },
+      minRows: 5,
+    });
+    assert.match(out.note, /40 righe soddisfano entrambe/);
   });
 
   it('deterministico: stesso input, stesso risultato', () => {
-    const rows = [...series(15, 0.2, 'v1'), ...series(15, 0.35, 'v2')];
+    const rows = [...variantRows(20, 0.2, -0.2, 'v1'), ...variantRows(20, 0.35, -0.1, 'v2')];
     const a = buildChampionChallenger({ rows, ...variants, minRows: 5, iterations: 300 });
     const b = buildChampionChallenger({ rows, ...variants, minRows: 5, iterations: 300 });
     assert.deepEqual(JSON.parse(JSON.stringify(b)), JSON.parse(JSON.stringify(a)));
