@@ -22,7 +22,8 @@
 
 import { SHADOW_V1_LIVE_BRIDGE } from '../config/shadowV1LiveBridge';
 import { shadowV1LiveKeyOf } from '../knowledge/shadowV1Live';
-import type { ExecutionSetup } from '../types/radar';
+import { sanitizeShadowV1LiveDecisionVector } from './shadowV1LiveDecisionVector';
+import type { ExecutionSetup, ShadowV1LiveDecisionVector } from '../types/radar';
 
 export const SHADOW_V1_LIVE_BRIDGE_ENDPOINT = '/api/shadow/v1-live/observe';
 
@@ -52,6 +53,12 @@ export interface ShadowV1LiveBridgePayload {
    * solo nei test.
    */
   selectedLeverage?: number;
+  /**
+   * ADDITIVO: vettore di decisione del setup emesso (score, componenti, gate,
+   * catalizzatore). Opzionale e risanato prima dell'invio: senza vettore il
+   * payload resta quello di prima.
+   */
+  decisionVector?: ShadowV1LiveDecisionVector;
 }
 
 export interface BridgeResponse {
@@ -138,6 +145,10 @@ export function buildShadowV1LivePayload(
   // non dichiara una leva che il produttore non aveva scelto.
   const leverage = setup.selectedLeverage;
 
+  // Il vettore e' descrittivo: se non e' utilizzabile viene omesso, non inviato
+  // a meta' (il server lo risanizza comunque).
+  const decisionVector = sanitizeShadowV1LiveDecisionVector(setup.decisionVector ?? null);
+
   return {
     ticker: ticker.trim(),
     market,
@@ -147,6 +158,7 @@ export function buildShadowV1LivePayload(
     target,
     calculatedAt,
     ...(isPositiveFinite(leverage) ? { selectedLeverage: leverage } : {}),
+    ...(decisionVector ? { decisionVector } : {}),
   };
 }
 

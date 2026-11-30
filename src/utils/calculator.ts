@@ -45,6 +45,7 @@ import { getMarketTime, getExchangeDateStr } from './timezone';
 import { SETUP_SELECTOR_LIVE } from '../config/liveSelector';
 import { STALENESS_USE_MARKET_TS } from '../config/stalenessFlag';
 import { applyCalendarSelector } from './setupSelector';
+import { buildShadowV1LiveDecisionVector } from './shadowV1LiveDecisionVector';
 
 export interface DailyBarInput {
   date?: string;
@@ -2492,9 +2493,21 @@ export function buildExecutionSetup(
     ...(catalyst?.condizioni_invalidazione || []),
   ];
 
+  // Vettore di decisione (log diagnostico): score, componenti, gate e
+  // catalizzatore restano sul setup emesso, cosi' l'esito V1-live e' riconducibile
+  // alla decisione che lo ha prodotto. Descrittivo: non entra in nessun calcolo.
+  const decisionVector = buildShadowV1LiveDecisionVector({
+    score,
+    breakdown: topCandidate.score,
+    minScore,
+    gateResults,
+    catalyst,
+  });
+
   return applyCalendarSelector({
     candidate: quote,
     decision,
+    ...(decisionVector ? { decisionVector } : {}),
     reasonNoTrade,
     blockedGate,
     gateResults,

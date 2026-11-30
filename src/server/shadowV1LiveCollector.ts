@@ -30,6 +30,8 @@ import {
   type ShadowV1LiveBar,
 } from '../knowledge/shadowV1Live';
 import { sessionCloseMsFor, sessionDateFor } from '../utils/sessionClose';
+import { sanitizeShadowV1LiveDecisionVector } from '../utils/shadowV1LiveDecisionVector';
+import type { ShadowV1LiveDecisionVector } from '../types/radar';
 import {
   loadRecords,
   observationFromResult,
@@ -708,6 +710,9 @@ const PAYLOAD_KEYS = [
   // ADDITIVO (Fase 6.3): leva KO del setup, opzionale. Fuori da qui resta un
   // campo non atteso e il payload viene rifiutato come prima.
   'selectedLeverage',
+  // ADDITIVO: vettore di decisione del setup emesso (score, componenti, gate,
+  // catalizzatore). Opzionale e risanato: descrittivo, non autorevole.
+  'decisionVector',
 ] as const;
 
 /** Campi obbligatori: `selectedLeverage` e' l'unico ammesso e facoltativo. */
@@ -736,6 +741,8 @@ export interface ParsedObservePayload {
   decidedAtMs: number;
   /** Leva KO dichiarata dal setup; `null` quando il payload non la porta. */
   selectedLeverage: number | null;
+  /** Vettore di decisione risanato; `null` quando assente o interamente invalido. */
+  decisionVector: ShadowV1LiveDecisionVector | null;
 }
 
 export type ParseObservePayloadResult =
@@ -800,6 +807,10 @@ export function parseObservePayload(
   if (!isFinitePositive(raw.stop)) return { ok: false, reason: 'stop non finito o <= 0' };
   if (!isFinitePositive(raw.target)) return { ok: false, reason: 'target non finito o <= 0' };
 
+  // Descrittivo: un vettore malformato viene scartato (o limitato) senza far
+  // fallire l'osservazione del setup, che resta valida.
+  const decisionVector = sanitizeShadowV1LiveDecisionVector(raw.decisionVector);
+
   const calculatedAt = raw.calculatedAt;
   if (typeof calculatedAt !== 'string') {
     return { ok: false, reason: 'calculatedAt assente o non stringa' };
@@ -826,6 +837,7 @@ export function parseObservePayload(
       calculatedAt: new Date(serverNowMs).toISOString(),
       decidedAtMs: serverNowMs,
       selectedLeverage,
+      decisionVector,
     },
   };
 }
@@ -1247,6 +1259,7 @@ export function createObserveHandler(deps: CollectorDeps): ObserveHandler {
           ...(setup.selectedLeverage != null
             ? { selectedLeverage: setup.selectedLeverage }
             : {}),
+          ...(setup.decisionVector ? { decisionVector: setup.decisionVector } : {}),
         };
         const evalPayload = {
           candidate: { ticker: setup.ticker },

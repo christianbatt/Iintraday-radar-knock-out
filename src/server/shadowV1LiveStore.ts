@@ -25,6 +25,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ShadowV1LiveDecisionVector } from '../types/radar';
 import type {
   ShadowV1LiveBar,
   ShadowV1LiveInput,
@@ -125,6 +126,12 @@ export interface PersistedShadowV1LiveRecord {
    * certificato (la fonte lo dichiara). Non viene mai inventata ne' stimata.
    */
   selectedLeverage?: number;
+  /**
+   * ADDITIVO: vettore di decisione del setup emesso (score, componenti, gate,
+   * catalizzatore). Assente nei record scritti prima del campo: quelli restano
+   * senza, non vengono ricostruiti. Non viene mai inventato ne' stimato.
+   */
+  decisionVector?: ShadowV1LiveDecisionVector;
   updatedAtMs: number;
   /** Opzionale: assente nei record scritti prima dell'introduzione del campo. */
   source?: ShadowV1LiveRecordSource;
@@ -144,6 +151,8 @@ export interface ShadowV1LiveObservationContext {
   source?: ShadowV1LiveRecordSource;
   /** Leva KO del setup emesso, se il produttore la conosce. */
   selectedLeverage?: number;
+  /** Vettore di decisione del setup emesso, se il produttore lo conosce. */
+  decisionVector?: ShadowV1LiveDecisionVector;
 }
 
 export interface ShadowV1LiveObservation {
@@ -164,6 +173,7 @@ export interface ShadowV1LiveObservation {
   exitPrice: number | null;
   source?: ShadowV1LiveRecordSource;
   selectedLeverage?: number;
+  decisionVector?: ShadowV1LiveDecisionVector;
 }
 
 export type UpsertOutcome =
@@ -248,6 +258,7 @@ export function observationFromResult(
     ...(context.selectedLeverage !== undefined
       ? { selectedLeverage: context.selectedLeverage }
       : {}),
+    ...(context.decisionVector ? { decisionVector: context.decisionVector } : {}),
   };
 }
 
@@ -305,6 +316,7 @@ export function upsertObservation(
       ...(observation.selectedLeverage !== undefined
         ? { selectedLeverage: observation.selectedLeverage }
         : {}),
+      ...(observation.decisionVector ? { decisionVector: observation.decisionVector } : {}),
     };
     const next = [...records, inserted].sort(byOrder);
     return { records: next, changed: true, outcome: 'INSERTED' };
@@ -321,8 +333,17 @@ export function upsertObservation(
     existing.selectedLeverage == null &&
     observation.selectedLeverage != null;
 
+  // Lo stesso vale per il vettore di decisione: un record non terminale nato
+  // senza lo riceve alla prima osservazione che lo porta. I terminali restano
+  // immutabili e il vettore non viene mai sovrascritto con uno diverso.
+  const canBackfillDecisionVector =
+    !isTerminal(existing.status) &&
+    existing.decisionVector == null &&
+    observation.decisionVector != null;
+
   if (
     !canBackfillLeverage &&
+    !canBackfillDecisionVector &&
     existing.status === observation.status &&
     samePayload(existing, observation)
   ) {
@@ -365,6 +386,9 @@ export function upsertObservation(
     updatedAtMs: nowMs,
     ...(existing.selectedLeverage ?? observation.selectedLeverage) !== undefined
       ? { selectedLeverage: (existing.selectedLeverage ?? observation.selectedLeverage) as number }
+      : {},
+    ...(existing.decisionVector ?? observation.decisionVector)
+      ? { decisionVector: (existing.decisionVector ?? observation.decisionVector) as ShadowV1LiveDecisionVector }
       : {},
   };
   const next = [...records];
@@ -465,6 +489,15 @@ export function isValidPersistedRecord(value: unknown): value is PersistedShadow
   // `source` e' opzionale (record storici); se presente deve essere una stringa
   // non vuota. Un valore nuovo di una versione futura non invalida il record.
   if (r.source !== undefined && (typeof r.source !== 'string' || r.source.length === 0)) {
+    return false;
+  }
+  // `decisionVector` e' opzionale (record storici); se presente deve essere un
+  // oggetto. Il contenuto e' descrittivo e non viene richiesto campo per campo:
+  // una versione futura con campi in piu' resta leggibile.
+  if (
+    r.decisionVector !== undefined &&
+    (r.decisionVector === null || typeof r.decisionVector !== 'object' || Array.isArray(r.decisionVector))
+  ) {
     return false;
   }
   return true;

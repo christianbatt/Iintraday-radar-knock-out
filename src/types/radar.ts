@@ -385,6 +385,39 @@ export interface AILearnedInsight {
  */
 export type CalendarStatus = 'ok' | 'unavailable' | 'absent';
 
+/**
+ * Vettore di decisione di un setup emesso (log diagnostico, nessun effetto sulla
+ * selezione).
+ *
+ * Serve a rendere analizzabile cio' che prima si perdeva: le righe di
+ * `signals.jsonl` non dicevano con quale score, con quali componenti, con quali
+ * gate e con quale catalizzatore il setup era stato emesso, quindi l'esito non
+ * era riconducibile alla decisione che lo aveva prodotto. I campi sono
+ * descrittivi: non entrano in nessun calcolo e non cambiano la decisione.
+ */
+export interface ShadowV1LiveCatalystVector {
+  decisione: 'TRADE' | 'NESSUN_TRADE' | null;
+  /** Bonus notizie 0-15 richiesto dal modello (prima del tetto deterministico). */
+  newsBonusScore: number | null;
+  /** Confidenza dichiarata dal modello (0-100), non una probabilita' calibrata. */
+  confidenza: number | null;
+  vetoReason: string | null;
+  vetoSource: 'deterministic' | 'llm' | null;
+}
+
+export interface ShadowV1LiveDecisionVector {
+  v: number;
+  /** Punteggio totale usato da G11. */
+  score: number | null;
+  /** Soglia minima di mercato applicata a G11 (override compreso). */
+  minScore: number | null;
+  /** Contributi dello score, dal breakdown del candidato. */
+  components: Record<string, number>;
+  /** Esito dei gate G1-G14 al momento della decisione. */
+  gates: Record<string, boolean>;
+  catalyst: ShadowV1LiveCatalystVector | null;
+}
+
 export interface ExecutionSetup {
   candidate: RawQuoteData;
   decision: 'TRADE' | 'NESSUN_TRADE';
@@ -422,6 +455,11 @@ export interface ExecutionSetup {
   invalidationConditions: string[];
   cutoffTime: string;
   catalystAnalysis: GeminiCatalystAnalysis | null;
+  /**
+   * ADDITIVO: vettore di decisione del setup. Assente nei setup costruiti prima
+   * del campo o senza dati utili; non viene mai inventato a valle.
+   */
+  decisionVector?: ShadowV1LiveDecisionVector | null;
   dynamicBreakeven?: DynamicBreakevenInfo | null;
   stressReport?: DerivativeStressReport | null;
   scenarios?: PnLScenario[] | null;
