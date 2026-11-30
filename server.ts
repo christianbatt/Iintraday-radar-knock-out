@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import { registerShadowRoutesFromDisk } from './src/server/shadowRoute';
+import { resolveFirebaseTarget } from './src/server/firebaseTarget';
 import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -376,22 +377,22 @@ const validApiKeys = (process.env.VALID_API_KEYS || '').split(',').map((key) => 
  * IPOTESI: nome della variabile e default OFF (prima il fail-open era sempre attivo).
  */
 const ALLOW_LEGACY_API_AUTH = process.env.ALLOW_LEGACY_API_AUTH === 'true';
-const firebaseLocalConfigPath = path.join(__dirname, 'firebase-applet-config.json');
-let firebaseProjectId =
-  process.env.FIREBASE_PROJECT_ID ||
-  process.env.GOOGLE_CLOUD_PROJECT ||
-  process.env.GCLOUD_PROJECT ||
-  process.env.VITE_FIREBASE_PROJECT_ID ||
-  '';
-let firebaseDatabaseId = process.env.FIRESTORE_DATABASE_ID || '(default)';
-if (fs.existsSync(firebaseLocalConfigPath)) {
-  try {
-    const firebaseConfig = JSON.parse(fs.readFileSync(firebaseLocalConfigPath, 'utf8'));
-    firebaseProjectId ||= firebaseConfig.projectId || '';
-    firebaseDatabaseId = process.env.FIRESTORE_DATABASE_ID || firebaseConfig.firestoreDatabaseId || '(default)';
-  } catch {
-    console.warn('[Auth] firebase-applet-config.json non valido; Firebase token auth non disponibile.');
-  }
+/**
+ * Progetto e database in una sola funzione, condivisa con gli script di misura
+ * (`scripts/ai_budget_latency.ts --firestore`): la precedenza non puo' divergere
+ * fra servizio e benchmark. Se il file locale non e' utilizzabile si prosegue
+ * con le variabili d'ambiente e lo si dichiara.
+ */
+const firebaseTarget = resolveFirebaseTarget({
+  env: process.env,
+  configPath: path.join(__dirname, 'firebase-applet-config.json'),
+});
+const firebaseProjectId = firebaseTarget.projectId;
+const firebaseDatabaseId = firebaseTarget.databaseId;
+if (firebaseTarget.configFileError) {
+  console.warn(
+    `[Auth] firebase-applet-config.json non valido (${firebaseTarget.configFileError}); Firebase token auth non disponibile.`
+  );
 }
 
 let firebaseAdminApp: ReturnType<typeof initializeFirebaseAdminApp> | null = null;

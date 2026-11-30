@@ -123,6 +123,17 @@ test('segnaposto del template vale come non impostato', () => {
   assert.equal(target.projectIdSource, 'config-file');
 });
 
+test('server.ts usa la stessa funzione invece della catena duplicata', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+  assert.match(source, /import \{ resolveFirebaseTarget \} from '\.\/src\/server\/firebaseTarget';/);
+  assert.match(source, /resolveFirebaseTarget\(\{\s*\n\s*env: process\.env,/);
+  assert.match(source, /const firebaseProjectId = firebaseTarget\.projectId;/);
+  assert.match(source, /const firebaseDatabaseId = firebaseTarget\.databaseId;/);
+  // La catena inline non deve tornare: sarebbe una seconda verità sulla precedenza.
+  assert.doesNotMatch(source, /firebaseProjectId \|\|=/);
+  assert.doesNotMatch(source, /JSON\.parse\(fs\.readFileSync\(firebaseLocalConfigPath/);
+});
+
 test('file vero in una directory temporanea, come lo legge lo script', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'firebase-target-'));
   try {
