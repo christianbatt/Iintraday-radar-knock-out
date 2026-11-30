@@ -51,6 +51,8 @@ jobs:
         run: npx tsx src/utils/__tests__/shadow_market_scheduler.test.ts
       - name: Shadow Firestore sync tests
         run: npx tsx src/utils/__tests__/shadow_firestore_sync.test.ts
+      - name: Firebase target resolution tests (script --firestore, come server.ts)
+        run: npm run test:firebase-config
       - name: Firebase sync tests
         run: npm run test:firebase-sync
       - name: Client process guard (nessun process.env senza typeof process)

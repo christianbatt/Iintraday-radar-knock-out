@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-30T22:10:29.619Z",
+  "generatedAt": "2026-11-30T22:31:44.575Z",
   "iterations": 300,
   "unit": "millisecondi",
   "what": {
@@ -8,44 +8,44 @@
     "shared_memory_adapter": "reserveSharedLlmBudget con adapter transazionale in memoria: costo del nostro codice, NON del round-trip Firestore.",
     "wrapper_shared": "tryReserve completo con store condiviso in memoria: wrapper del budget di richiesta + specchio locale.",
     "timeout_path": "adapter che non risponde: attesa del timeout (1.5 s) + fallback locale. E' il caso peggiore dichiarato.",
-    "firestore": "transazione reale su Firestore (solo con --firestore e credenziali): e' il numero che chiude il criterio di stop del follow-up #3."
+    "firestore": "transazione reale su Firestore (solo con --firestore e credenziali): e' il numero che chiude il criterio di stop del follow-up #3. Progetto e database si risolvono come in server.ts, incluso firebase-applet-config.json."
   },
   "results": {
     "local_only": {
       "n": 300,
-      "p50": 0.172,
-      "p95": 0.293,
-      "p99": 0.747,
-      "max": 3.298,
-      "mean": 0.199
+      "p50": 0.166,
+      "p95": 0.276,
+      "p99": 0.853,
+      "max": 1.388,
+      "mean": 0.188
     },
     "shared_memory_adapter": {
       "n": 300,
-      "p50": 0.076,
-      "p95": 0.146,
-      "p99": 0.371,
-      "max": 0.782,
-      "mean": 0.079
+      "p50": 0.064,
+      "p95": 0.221,
+      "p99": 0.71,
+      "max": 1.965,
+      "mean": 0.093
     },
     "wrapper_shared": {
       "n": 300,
-      "p50": 0.233,
-      "p95": 0.372,
-      "p99": 0.571,
-      "max": 3.496,
-      "mean": 0.266
+      "p50": 0.255,
+      "p95": 1.395,
+      "p99": 2.313,
+      "max": 4.116,
+      "mean": 0.405
     },
     "timeout_path": {
       "n": 3,
-      "p50": 1502.34,
-      "p95": 1502.403,
-      "p99": 1502.403,
-      "max": 1502.403,
-      "mean": 1501.795
+      "p50": 1502.017,
+      "p95": 1502.187,
+      "p99": 1502.187,
+      "max": 1502.187,
+      "mean": 1501.692
     }
   },
   "firestore": {
     "measured": false,
-    "reason": "nessun progetto Firebase nelle variabili (FIREBASE_PROJECT_ID / GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / VITE_FIREBASE_PROJECT_ID)."
+    "reason": "nessun progetto Firebase: variabili FIREBASE_PROJECT_ID / GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / VITE_FIREBASE_PROJECT_ID assenti e firebase-applet-config.json non utilizzabile."
   }
 }

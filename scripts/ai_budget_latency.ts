@@ -16,16 +16,22 @@
  * 4. `timeout_path` — un adapter che non risponde mai: misura il costo del
  *    degrado fail-open (attesa del timeout + decisione locale).
  *
- * NON misurato qui: il round-trip di una transazione Firestore reale. In questo
- * ambiente non ci sono credenziali Firebase (`GOOGLE_APPLICATION_CREDENTIALS`,
- * `FIREBASE_*`) ne' un emulator: il report lo dichiara con `firestore.measured
- * = false` invece di inventare un numero. Lo script accetta `--firestore` per
- * documentare l'intenzione, ma senza credenziali lo salta dichiarandolo.
+ * 5. `firestore` — solo con `--firestore`: transazione reale su un documento di
+ *    prova (uid dedicato, cancellato alla fine). Progetto e database si
+ *    risolvono con la stessa precedenza di `server.ts`
+ *    (`src/server/firebaseTarget.ts`), incluso `firebase-applet-config.json`.
+ *
+ * In questo ambiente non ci sono credenziali Firebase
+ * (`GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_*`) ne' un emulator: il report lo
+ * dichiara con `firestore.measured = false` e il motivo, invece di inventare un
+ * numero. Con le credenziali si rilancia con `--firestore` e il p95 misurato e'
+ * il criterio di stop del follow-up #3.
  *
  * Uso:
  *   npx tsx scripts/ai_budget_latency.ts
  *   npx tsx scripts/ai_budget_latency.ts --n=500
  *   npx tsx scripts/ai_budget_latency.ts --json
+ *   npx tsx scripts/ai_budget_latency.ts --firestore --n=100
  */
 
 import fs from 'node:fs';
@@ -45,6 +51,10 @@ import {
   type AiLlmBudgetTransaction,
 } from '../src/server/aiLlmBudgetShared';
 import { createAdminFirestoreAdapter } from '../src/server/shadowFirestoreSync';
+import {
+  FIREBASE_APPLET_CONFIG_FILE,
+  resolveFirebaseTarget,
+} from '../src/server/firebaseTarget';
 
 const REPORT_PATH = 'artifacts/audit/ai-budget-latency-2026-11-30.json';
 
@@ -121,19 +131,17 @@ interface FirestoreMeasurement {
   reason: string;
   projectId?: string;
   databaseId?: string;
+  projectIdSource?: string;
+  databaseIdSource?: string;
+  configFileFound?: boolean;
+  configFileError?: string | null;
   coldTransactionMs?: number;
   samples?: Stats;
   cleanup?: string;
 }
 
-function firebaseProjectIdFromEnv(): string {
-  return (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.GOOGLE_CLOUD_PROJECT ||
-    process.env.GCLOUD_PROJECT ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    ''
-  );
+function firebaseTarget() {
+  return resolveFirebaseTarget({ configPath: path.join(process.cwd(), FIREBASE_APPLET_CONFIG_FILE) });
 }
 
 /**
@@ -153,15 +161,17 @@ async function measureFirestore(n: number): Promise<FirestoreMeasurement> {
         'modalita\' Firestore non attiva: rilanciare con --firestore quando ci sono credenziali ADC e un progetto.',
     };
   }
-  const projectId = firebaseProjectIdFromEnv();
+  const target = firebaseTarget();
+  const projectId = target.projectId;
   if (!projectId) {
     return {
       measured: false,
       reason:
-        'nessun progetto Firebase nelle variabili (FIREBASE_PROJECT_ID / GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / VITE_FIREBASE_PROJECT_ID).',
+        'nessun progetto Firebase: variabili FIREBASE_PROJECT_ID / GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / VITE_FIREBASE_PROJECT_ID assenti e firebase-applet-config.json non utilizzabile.' +
+        (target.configFileError ? ` (${target.configFileError})` : ''),
     };
   }
-  const databaseId = process.env.FIRESTORE_DATABASE_ID || '(default)';
+  const databaseId = target.databaseId;
   const uid = `latency-probe-${process.pid}-${Date.now()}`;
   const docPath = aiLlmBudgetSharedDocPath(uid);
   let cleanup: string | undefined;
@@ -234,6 +244,10 @@ async function measureFirestore(n: number): Promise<FirestoreMeasurement> {
       reason: 'transazione reale Firestore su un documento di prova dedicato',
       projectId,
       databaseId,
+      projectIdSource: target.projectIdSource,
+      databaseIdSource: target.databaseIdSource,
+      configFileFound: target.configFileFound,
+      configFileError: target.configFileError,
       coldTransactionMs,
       samples: stats(samples),
       cleanup,
@@ -361,7 +375,7 @@ async function main(): Promise<void> {
         timeout_path:
           'adapter che non risponde: attesa del timeout (1.5 s) + fallback locale. E\' il caso peggiore dichiarato.',
         firestore:
-          'transazione reale su Firestore (solo con --firestore e credenziali): e\' il numero che chiude il criterio di stop del follow-up #3.',
+          'transazione reale su Firestore (solo con --firestore e credenziali): e\' il numero che chiude il criterio di stop del follow-up #3. Progetto e database si risolvono come in server.ts, incluso firebase-applet-config.json.',
       },
       results: { local_only: localOnly, shared_memory_adapter: sharedMemory, wrapper_shared: wrapperShared, timeout_path: timeoutPath },
       firestore: await measureFirestore(n),
