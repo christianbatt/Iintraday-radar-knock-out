@@ -27,12 +27,20 @@ const D0 = Date.UTC(2026, 2, 16, 15, 0, 0); // lunedi' 10:00 ET (sessione US ape
 const BAR_MS = 5 * 60_000;
 
 function cand(
-  over: { veto?: string | null; warmupIncomplete?: boolean; ticker?: string; market?: 'EU' | 'US' } = {}
+  over: {
+    veto?: string | null;
+    warmupIncomplete?: boolean;
+    ticker?: string;
+    market?: 'EU' | 'US';
+    /** `false` toglie i livelli ORB: il setup non ha livelli veri. */
+    orb?: boolean;
+  } = {}
 ): ScoredCandidate {
   return {
     quote: {
       ticker: over.ticker ?? 'AAPL',
       market: over.market ?? 'US',
+      ...(over.orb === false ? {} : { orbHigh: 101, orbLow: 99 }),
       setupIndicators: { adx: { value: 25 } },
     },
     score: {
@@ -54,11 +62,12 @@ function setup(over: Record<string, unknown> = {}): ExecutionSetup {
     target1Level: 102,
     gateResults: {
       G1: { passed: true },
-      G2: { passed: false },
+      G2: { passed: true },
       G3: { passed: false },
+      G4: { passed: false },
     },
-    blockedGate: 'G2',
-    reasonNoTrade: 'G2 e G3',
+    blockedGate: 'G3',
+    reasonNoTrade: 'G3 e G4',
     ...over,
   } as unknown as ExecutionSetup;
 }
@@ -66,9 +75,26 @@ function setup(over: Record<string, unknown> = {}): ExecutionSetup {
 test('scarto multi-gate: registrato con i gate falliti e la causa principale', () => {
   const out = classifyRejectedCandidate(cand(), setup(), DEFAULT_SYSTEM_PARAMETERS);
   assert.ok(out);
-  assert.deepEqual(out.blockedGates, ['G2', 'G3']);
-  assert.equal(out.blockedPrimary, 'G2');
+  assert.deepEqual(out.blockedGates, ['G3', 'G4']);
+  assert.equal(out.blockedPrimary, 'G3');
   assert.match(out.gateDetail, /2 gate falliti/);
+});
+
+test('senza ORB lo scarto non si registra: lo stop 0,20% non esiste sul mercato', () => {
+  assert.equal(
+    classifyRejectedCandidate(cand({ orb: false }), setup(), DEFAULT_SYSTEM_PARAMETERS),
+    null,
+    'G2/dati insufficienti: entry = price e stop = price*(1-0,002) sono un micro-stop fittizio'
+  );
+  assert.equal(
+    classifyRejectedCandidate(
+      cand(),
+      setup({ gateResults: { G1: { passed: true }, G2: { passed: false }, G3: { passed: false } } }),
+      DEFAULT_SYSTEM_PARAMETERS
+    ),
+    null,
+    'anche con l ORB presente, un G2 fallito resta fuori: i livelli non sono affidabili'
+  );
 });
 
 test('un candidato gia coperto dal near-miss non viene duplicato', () => {
@@ -139,7 +165,7 @@ test('registra una riga per ticker/sessione e ne segue l esito fino al target', 
     assert.equal(records.length, 1);
     assert.equal(records[0].status, 'PENDING_FILL');
     assert.equal(records[0].id, 'US|RJT|2026-03-16');
-    assert.deepEqual(records[0].blockedGates, ['G2', 'G3']);
+    assert.deepEqual(records[0].blockedGates, ['G3', 'G4']);
     assert.ok(hasOpenRejectedRecords(dir), 'record aperto: la rivalutazione deve girare');
 
     // Stessa sessione, secondo scan: nessun duplicato.

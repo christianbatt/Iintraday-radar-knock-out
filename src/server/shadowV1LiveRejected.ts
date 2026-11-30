@@ -111,6 +111,14 @@ export function classifyRejectedCandidate(
   if (cand.score.warmupIncomplete) return null;
   if (setup.decision === 'TRADE') return null;
   if (!areSetupLevelsValid(setup)) return null;
+  // Senza ORB non ci sono livelli veri: `buildExecutionSetup` ripiega su
+  // entry = price e stop = price * (1 - STOP_BUF), cioe' un micro-stop dello
+  // 0,20% che non esiste sul mercato e che chiude nella stessa candela. Quei
+  // record falserebbero la popolazione `SCARTO` della calibrazione (verificato:
+  // 20/20 righe con G2 e stop a 0,200%), quindi non si registrano.
+  const hasRealOrb = Number.isFinite(cand.quote.orbHigh) && Number.isFinite(cand.quote.orbLow);
+  const g2 = setup.gateResults?.G2;
+  if (!hasRealOrb || (g2 != null && !g2.passed)) return null;
   // Gia' tracciato dal near-miss: le due fonti non devono produrre due esiti
   // per lo stesso candidato.
   if (classifyNearMissCandidate(cand, setup, parameters)) return null;

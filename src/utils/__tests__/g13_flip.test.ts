@@ -17,6 +17,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildExecutionSetup, DEFAULT_SYSTEM_PARAMETERS } from '../calculator';
+import { STALENESS_USE_MARKET_TS } from '../../config/stalenessFlag';
 import type {
   ExecutionSetup,
   RawQuoteData,
@@ -144,6 +145,19 @@ describe('I2c-bis — flip di G13 su quota SINTETICA', () => {
     assert.equal(gatesOf(s).G13.passed, true);
     assert.equal(s.blockedGate, null);
     assert.equal(s.decision, 'TRADE');
+  });
+
+  it('config: il default e\' acceso e G13 rifiuta il marketTs vecchio', () => {
+    assert.equal(STALENESS_USE_MARKET_TS, 'on', 'il default deve leggere il tempo di mercato');
+    const s = buildExecutionSetup(
+      candidate(syntheticQuote({ marketTs: NOW_SEC - 3600 })),
+      null,
+      'EU',
+      DEFAULT_SYSTEM_PARAMETERS,
+      { entryMode: 'SNAPSHOT_0915', currentTime: NOW }
+    );
+    assert.equal(s.decision, 'NESSUN_TRADE', 'senza override il flag di config deve valere');
+    assert.equal(s.blockedGate, 'G13');
   });
 
   it('il flip: stessa quota, solo il flag cambia l esito', () => {

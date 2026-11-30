@@ -109,7 +109,11 @@ export const SingleMarketHeroCard: React.FC<SingleMarketHeroCardProps> = ({
   const [leverage, setLeverage] = useState<number>(
     setup?.selectedLeverage ?? (market === 'US' ? TRADING_PARAMS.LEVE_US[0] : TRADING_PARAMS.LEVE[0])
   );
-  const [certPrice, setCertPrice] = useState<number>(2.5);
+  // Prezzo del certificato: se l'utente non lo tocca si calcola dal setup
+  // (barriera implicita della leva scelta, ratio, FX), non da un default fisso.
+  // Il vecchio 2,5 EUR su un titolo da 300 EUR sbagliava la taglia di 10-25x.
+  const [certPrice, setCertPrice] = useState<number>(0);
+  const [certPriceManual, setCertPriceManual] = useState<boolean>(false);
   const [ratio, setRatio] = useState<number>(market === 'US' ? 0.1 : 1);
   const [fxRateEurUsd, setFxRateEurUsd] = useState<number>(
     market === 'US' && typeof quote?.fxRate === 'number' && quote.fxRate > 0 ? +quote.fxRate.toFixed(4) : 1.08
@@ -134,6 +138,22 @@ export const SingleMarketHeroCard: React.FC<SingleMarketHeroCardProps> = ({
     setBarrierStrike(barrierFromSetup ?? 0);
     if (setup?.selectedLeverage != null) setLeverage(setup.selectedLeverage);
   }, [barrierFromSetup, setup?.selectedLeverage, setup?.direction, setup?.triggerLevel]);
+
+  // Prezzo teorico coerente con setup, leva, ratio e cambio: stessa formula del
+  // calcolatore (`computeKoPresetFromLeverage`), cosi' UI e safety non divergono.
+  // Un prezzo scritto a mano (`certPriceManual`) resta com'e'.
+  React.useEffect(() => {
+    if (certPriceManual) return;
+    const preset = computeKoPresetFromLeverage(
+      trigger,
+      setup?.direction === 'SHORT' ? 'SHORT' : 'LONG',
+      leverage,
+      ratio,
+      market === 'US',
+      fxRateEurUsd
+    );
+    if (preset.theoreticalCertPriceEur > 0) setCertPrice(preset.theoreticalCertPriceEur);
+  }, [certPriceManual, trigger, setup?.direction, leverage, ratio, market, fxRateEurUsd]);
 
   React.useEffect(() => {
     if (!fxManualOverride && market === 'US' && typeof quote?.fxRate === 'number' && quote.fxRate > 0) {
@@ -1333,7 +1353,10 @@ Regola Ferrea: Chiusura entro orario limite (${setup.cutoffTime}) - Nessun Turbo
                         type="number"
                         step="0.1"
                         value={certPrice || ''}
-                        onChange={(e) => setCertPrice(parseFloat(e.target.value) || 1)}
+                        onChange={(e) => {
+                          setCertPriceManual(true);
+                          setCertPrice(parseFloat(e.target.value) || 1);
+                        }}
                         className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
                       />
                     </div>
@@ -1373,7 +1396,10 @@ Regola Ferrea: Chiusura entro orario limite (${setup.cutoffTime}) - Nessun Turbo
                       </span>
                       <button
                         type="button"
-                        onClick={() => setCertPrice(koSafety.theoreticalCertPriceEur || certPrice)}
+                        onClick={() => {
+                          setCertPriceManual(false);
+                          setCertPrice(koSafety.theoreticalCertPriceEur || certPrice);
+                        }}
                         className="text-sky-400 hover:text-sky-300 underline cursor-pointer text-[10px]"
                       >
                         Applica Prezzo Teorico

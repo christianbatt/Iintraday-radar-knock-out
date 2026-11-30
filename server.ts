@@ -1678,9 +1678,13 @@ async function fetchQuoteForTicker(
   const finnhubKey = process.env.FINNHUB_API_KEY;
   if (finnhubKey) {
     try {
-      const cleanTicker = queryTicker.replace('.DE', '').replace('.MI', '').replace('.PA', '').replace('.AS', '');
+      // Il simbolo resta quello della borsa di origine. Togliere `.DE/.MI/.PA/.AS`
+      // faceva rispondere Finnhub con l'omologo USA in USD (SAP invece di SAP.DE):
+      // un prezzo di un altro strumento, in un'altra valuta, sullo stesso ticker.
+      // Se Finnhub non conosce il simbolo, la risposta non ha `c` e si passa a Yahoo.
+      const finnhubSymbol = queryTicker;
       const resp = await fetchWithTimeout(
-        `https://finnhub.io/api/v1/quote?symbol=${cleanTicker}&token=${finnhubKey}`
+        `https://finnhub.io/api/v1/quote?symbol=${finnhubSymbol}&token=${finnhubKey}`
       );
       if (resp.ok) {
         const json = await resp.json();

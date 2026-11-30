@@ -58,8 +58,10 @@ const read = (name: string): Snapshot =>
 const SNAP = read('pipeline_snapshot.json');
 const AGED = read('pipeline_snapshot_aged.json');
 
-// Valori asseriti. BASELINE_ON coincide con BASELINE_OFF: con marketTs fresco
-// G13 passa in entrambe le modalita', quindi il flag non cambia nulla.
+// Valori asseriti. BASELINE_ON coincide con BASELINE_OFF sullo snapshot normale
+// (marketTs fresco: G13 passa in entrambe le modalita'), mentre sulla fixture
+// aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
+// senza override segue BASELINE_ON / BASELINE_ON_AGED.
 const BASELINE_OFF = '3ea7044adddcb1c38c0a07bb6f6b8ad6c4d4f7e9e828b9963e0f3e3faa8b92ee';
 const BASELINE_ON = '3ea7044adddcb1c38c0a07bb6f6b8ad6c4d4f7e9e828b9963e0f3e3faa8b92ee';
 const BASELINE_ON_AGED = '728e93d26d6966e669fa8a99c3b616562f3134331780007cc0c1fd08759d65fa';
@@ -118,7 +120,13 @@ describe('I2b — flag STALENESS_USE_MARKET_TS', () => {
 
   it('PROVA A bis: con flag off la fixture aged non cambia nulla', () => {
     assert.equal(sha256(run(AGED, 'off')), BASELINE_OFF);
-    assert.equal(sha256(run(AGED)), BASELINE_OFF);
+  });
+
+  it('default di config: come il flag on (dal 30/11/2026)', () => {
+    // Il default e' 'on': l'output senza override deve coincidere con quello
+    // esplicito 'on', sia sullo snapshot normale sia su quello invecchiato.
+    assert.equal(sha256(run(SNAP)), BASELINE_ON);
+    assert.equal(sha256(run(AGED)), BASELINE_ON_AGED);
   });
 
   it('PROVA B: flag on sullo snapshot normale -> BASELINE_ON', () => {

@@ -57,7 +57,9 @@ export interface RawQuoteData {
   timestamp: string;
   // I2a: tempo di MERCATO della quota (unix secondi, da meta.regularMarketTime).
   // Opzionale perche' i siti di costruzione di RawQuoteData nel repo sono >8.
-  // null = il feed non espone il campo. Inerte finche' STALENESS_USE_MARKET_TS e' 'off'.
+  // null = il feed non espone il campo. G13 lo legge quando
+  // STALENESS_USE_MARKET_TS e' 'on' (default dal 30/11/2026); senza il campo
+  // ricade sul timestamp, senza inventare un tempo di mercato.
   marketTs?: number | null;
   source: string;
   nextEarningsDate?: string | null; // YYYY-MM-DD reale (null se non disponibile)

@@ -958,7 +958,7 @@ export default function App() {
       setTopCandidateEU(finalTopEU);
       setTopCandidateUS(finalTopUS);
       setSetupEU(buildExecutionSetup(finalTopEU, finalCatEU, 'EU', parameters, { entryMode: entryModeEU, riskEur: setupRiskEur, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
-      setSetupUS(buildExecutionSetup(finalTopUS, finalCatUS, 'US', parameters, { entryMode: entryModeUS, riskEur: setupRiskEur, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
+      setSetupUS(buildExecutionSetup(finalTopUS, finalCatUS, 'US', parameters, { entryMode: entryModeUS, riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
 
       // 4.5. Visual Filtering Audit Generation (triggers 3-5s notification banner)
       const currentCache: Record<string, GeminiCatalystAnalysis> = { ...catalystCacheRef.current };
@@ -1108,7 +1108,7 @@ export default function App() {
       setTopCandidateEU(finalTopEU);
       setTopCandidateUS(finalTopUS);
       setSetupEU(buildExecutionSetup(finalTopEU, finalCatEU, 'EU', parameters, { entryMode: entryModeEU, riskEur: setupRiskEur, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
-      setSetupUS(buildExecutionSetup(finalTopUS, finalCatUS, 'US', parameters, { entryMode: entryModeUS, riskEur: setupRiskEur, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
+      setSetupUS(buildExecutionSetup(finalTopUS, finalCatUS, 'US', parameters, { entryMode: entryModeUS, riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendarRef.current?.events, macroCalendar: macroCalendarRef.current ?? undefined }));
 
       // PASSO E: catalystCache resta dallo state di proposito (snapshot pre-run: in questo run setCatalystCache e' gia' stato chiamato).
       const currentCache: Record<string, GeminiCatalystAnalysis> = { ...catalystCache };
@@ -1356,7 +1356,7 @@ export default function App() {
         setSetupEU(buildExecutionSetup(cand, res, 'EU', parameters, { entryMode: getActiveEntryMode('EU'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       if (!cand.score.warmupIncomplete && topCandidateUS?.quote.ticker === ticker) {
-        setSetupUS(buildExecutionSetup(cand, res, 'US', parameters, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
+        setSetupUS(buildExecutionSetup(cand, res, 'US', parameters, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
     } catch (err) {
       console.error('Errore rianalisi:', err);
@@ -1385,6 +1385,9 @@ export default function App() {
     const newSetup = buildExecutionSetup(cand, existingCat, market, parameters, {
       entryMode: getActiveEntryMode(market),
       riskEur: setupRiskEur,
+      // Stessa soglia ADR dello scanner: senza override gli USA in UI usavano
+      // ADR_MAX (0,60) mentre lo Shadow V1-live usa ADR_MAX_US (0,78).
+      adrMax: market === 'US' ? TRADING_PARAMS.ADR_MAX_US : undefined,
       macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined,
     });
 
@@ -1668,7 +1671,7 @@ export default function App() {
         setSetupEU(buildExecutionSetup(dual.topEU, catalystCache[dual.topEU.quote.ticker] || null, 'EU', newParams, { entryMode: getActiveEntryMode('EU'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       if (dual.topUS) {
-        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', newParams, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
+        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', newParams, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       const audit = generateFilteringAuditReport(
         quotes,
@@ -1684,7 +1687,7 @@ export default function App() {
         setSetupEU(buildExecutionSetup(topCandidateEU, catalystCache[topCandidateEU.quote.ticker] || null, 'EU', newParams, { entryMode: getActiveEntryMode('EU'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       if (topCandidateUS) {
-        setSetupUS(buildExecutionSetup(topCandidateUS, catalystCache[topCandidateUS.quote.ticker] || null, 'US', newParams, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
+        setSetupUS(buildExecutionSetup(topCandidateUS, catalystCache[topCandidateUS.quote.ticker] || null, 'US', newParams, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
     }
   };
@@ -1817,7 +1820,7 @@ export default function App() {
         setSetupEU(buildExecutionSetup(dual.topEU, catalystCache[dual.topEU.quote.ticker] || null, 'EU', updated, { entryMode: getActiveEntryMode('EU'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       if (dual.topUS) {
-        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', updated, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
+        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', updated, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
 
       const audit = generateFilteringAuditReport(
@@ -1912,7 +1915,7 @@ export default function App() {
         setSetupEU(buildExecutionSetup(dual.topEU, catalystCache[dual.topEU.quote.ticker] || null, 'EU', updated, { entryMode: getActiveEntryMode('EU'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
       if (dual.topUS) {
-        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', updated, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
+        setSetupUS(buildExecutionSetup(dual.topUS, catalystCache[dual.topUS.quote.ticker] || null, 'US', updated, { entryMode: getActiveEntryMode('US'), riskEur: setupRiskEur, adrMax: TRADING_PARAMS.ADR_MAX_US, macroEvents: macroCalendar?.events, macroCalendar: macroCalendar ?? undefined }));
       }
 
       const audit = generateFilteringAuditReport(
