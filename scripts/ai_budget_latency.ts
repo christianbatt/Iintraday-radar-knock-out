@@ -39,10 +39,12 @@ import {
   resetAiLlmBudgetSharedStatsForTest,
 } from '../src/server/aiLlmBudgetStore';
 import {
+  aiLlmBudgetSharedDocPath,
   reserveSharedLlmBudget,
   type AiLlmBudgetSharedAdapter,
   type AiLlmBudgetTransaction,
 } from '../src/server/aiLlmBudgetShared';
+import { createAdminFirestoreAdapter } from '../src/server/shadowFirestoreSync';
 
 const REPORT_PATH = 'artifacts/audit/ai-budget-latency-2026-11-30.json';
 
@@ -112,6 +114,138 @@ function memoryAdapter(): AiLlmBudgetSharedAdapter {
 
 function hangingAdapter(): AiLlmBudgetSharedAdapter {
   return { runTransaction: () => new Promise(() => {}) };
+}
+
+interface FirestoreMeasurement {
+  measured: boolean;
+  reason: string;
+  projectId?: string;
+  databaseId?: string;
+  coldTransactionMs?: number;
+  samples?: Stats;
+  cleanup?: string;
+}
+
+function firebaseProjectIdFromEnv(): string {
+  return (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCLOUD_PROJECT ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  );
+}
+
+/**
+ * Misura il round-trip di una transazione Firestore reale.
+ *
+ * Va attivata con `--firestore` e richiede credenziali ADC
+ * (`GOOGLE_APPLICATION_CREDENTIALS`, Workload Identity o `gcloud auth
+ * application-default login`) piu' il progetto. Usa un uid di prova unico, non
+ * tocca documenti di utenti reali, e cancella il proprio documento alla fine.
+ * Non lancia: ogni impedimento diventa `measured: false` con il motivo.
+ */
+async function measureFirestore(n: number): Promise<FirestoreMeasurement> {
+  if (!process.argv.includes('--firestore')) {
+    return {
+      measured: false,
+      reason:
+        'modalita\' Firestore non attiva: rilanciare con --firestore quando ci sono credenziali ADC e un progetto.',
+    };
+  }
+  const projectId = firebaseProjectIdFromEnv();
+  if (!projectId) {
+    return {
+      measured: false,
+      reason:
+        'nessun progetto Firebase nelle variabili (FIREBASE_PROJECT_ID / GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / VITE_FIREBASE_PROJECT_ID).',
+    };
+  }
+  const databaseId = process.env.FIRESTORE_DATABASE_ID || '(default)';
+  const uid = `latency-probe-${process.pid}-${Date.now()}`;
+  const docPath = aiLlmBudgetSharedDocPath(uid);
+  let cleanup: string | undefined;
+
+  try {
+    const { getApps, initializeApp } = await import('firebase-admin/app');
+    const { getFirestore } = await import('firebase-admin/firestore');
+    const app =
+      getApps().find((candidate) => candidate.name === 'ai-budget-latency-probe') ??
+      initializeApp({ projectId }, 'ai-budget-latency-probe');
+    const firestore = getFirestore(app, databaseId);
+    const shadowAdapter = createAdminFirestoreAdapter(firestore);
+    if (!shadowAdapter.runTransaction) {
+      return {
+        measured: false,
+        reason: 'l\'adapter Firestore creato non espone runTransaction: misura impossibile.',
+        projectId,
+        databaseId,
+      };
+    }
+    const adapter: AiLlmBudgetSharedAdapter = {
+      runTransaction: shadowAdapter.runTransaction.bind(shadowAdapter),
+    };
+
+    // Transazione a freddo: include la prima connessione e la creazione del doc.
+    const coldStart = performance.now();
+    const cold = await reserveSharedLlmBudget(adapter, uid, {
+      maxCallsPerUser: n + 10,
+      windowMs: 60 * 60 * 1000,
+    });
+    const coldTransactionMs = +(performance.now() - coldStart).toFixed(3);
+    if (cold === null) {
+      return {
+        measured: false,
+        reason:
+          'la transazione a freddo non ha risposto: credenziali assenti/non valide, progetto errato o rete bloccata.',
+        projectId,
+        databaseId,
+      };
+    }
+
+    const samples: number[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const t0 = performance.now();
+      const decision = await reserveSharedLlmBudget(adapter, uid, {
+        maxCallsPerUser: n + 10,
+        windowMs: 60 * 60 * 1000,
+      });
+      samples.push(performance.now() - t0);
+      if (decision === null) {
+        return {
+          measured: false,
+          reason: 'una transazione a caldo non ha risposto: misura interrotta.',
+          projectId,
+          databaseId,
+          coldTransactionMs,
+        };
+      }
+    }
+
+    try {
+      await firestore.doc(docPath).delete();
+      cleanup = 'documento di prova eliminato';
+    } catch (error) {
+      cleanup = `documento di prova non eliminato: ${error instanceof Error ? error.message : String(error)}`;
+    }
+
+    return {
+      measured: true,
+      reason: 'transazione reale Firestore su un documento di prova dedicato',
+      projectId,
+      databaseId,
+      coldTransactionMs,
+      samples: stats(samples),
+      cleanup,
+    };
+  } catch (error) {
+    return {
+      measured: false,
+      reason: `inizializzazione Firestore non riuscita: ${error instanceof Error ? error.message : String(error)}`,
+      projectId,
+      databaseId,
+    };
+  }
 }
 
 function freshLedger(tmpDir: string, name: string, n: number) {
@@ -226,13 +360,11 @@ async function main(): Promise<void> {
           'tryReserve completo con store condiviso in memoria: wrapper del budget di richiesta + specchio locale.',
         timeout_path:
           'adapter che non risponde: attesa del timeout (1.5 s) + fallback locale. E\' il caso peggiore dichiarato.',
+        firestore:
+          'transazione reale su Firestore (solo con --firestore e credenziali): e\' il numero che chiude il criterio di stop del follow-up #3.',
       },
       results: { local_only: localOnly, shared_memory_adapter: sharedMemory, wrapper_shared: wrapperShared, timeout_path: timeoutPath },
-      firestore: {
-        measured: false,
-        reason:
-          'Nessuna credenziale Firebase (GOOGLE_APPLICATION_CREDENTIALS / FIREBASE_*) e nessun emulator in questo ambiente: il round-trip di una transazione Firestore reale non e\' misurato. Il criterio di stop del follow-up #3 resta aperto.',
-      },
+      firestore: await measureFirestore(n),
     };
 
     fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
@@ -249,7 +381,14 @@ async function main(): Promise<void> {
       print('shared_memory_adapter', sharedMemory);
       print('wrapper_shared', wrapperShared);
       print('timeout_path', timeoutPath);
-      console.log('firestore reale: NON misurato (nessuna credenziale/emulator)');
+      const fsReport = report.firestore;
+      if (fsReport.measured && fsReport.samples) {
+        console.log(
+          `firestore_reale           n=${fsReport.samples.n}  p50=${fsReport.samples.p50.toFixed(3)}ms  p95=${fsReport.samples.p95.toFixed(3)}ms  p99=${fsReport.samples.p99.toFixed(3)}ms  max=${fsReport.samples.max.toFixed(3)}ms  freddo=${fsReport.coldTransactionMs?.toFixed(3)}ms`
+        );
+      } else {
+        console.log(`firestore reale: NON misurato — ${fsReport.reason}`);
+      }
       console.log(`report: ${REPORT_PATH}`);
     }
   } finally {

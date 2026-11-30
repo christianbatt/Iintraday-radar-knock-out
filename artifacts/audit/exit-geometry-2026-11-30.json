@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-30T22:10:30.295Z",
+  "design": {
+    "question": "Stessi ingresso, stop e timing; cambia solo il livello di target. Motore evaluateShadowV1Live su barre 5m reali, zero look-ahead.",
+    "population": "solo le righe dichiarate rigiocabili dal report di rigiocabilità",
+    "excluded": "righe non rigiocabili, righe senza entry/stop coerenti, righe con risk nullo: non sostituite, fuori dal campione.",
+    "costs": {
+      "measuredR": 0.2889,
+      "declaredR": 0.36,
+      "source": "artifacts/audit/cost-per-row-2026-11-28.json (medio 57 esiti) e 0,36 R dichiarato"
+    },
+    "breakEven": "w*T1 - (1-w) - costo = 0, con perdita piena a -1 R; riportato per ogni target al costo misurato.",
+    "notAStrategyChange": "Nessuna modifica a selezione, gate o parametri: nessun target di questo esperimento è attivo."
+  },
+  "targets": [
+    0.8,
+    1,
+    1.6
+  ],
+  "populations": [
+    {
+      "label": "totale",
+      "rows": 103,
+      "byTarget": [
+        {
+          "targetR": 0.8,
+          "n": 103,
+          "statuses": {
+            "STOP": 24,
+            "TARGET": 50,
+            "EXPIRED": 15,
+            "NOT_FILLED": 14
+          },
+          "resolved": 89,
+          "meanR": 0.1359,
+          "medianR": 0.8,
+          "winRatePct": 60.7,
+          "sumR": 12.097,
+          "meanRNetMeasured": -0.153,
+          "meanRNetDeclared": -0.2241,
+          "breakEvenWinRatePct": 71.6
+        },
+        {
+          "targetR": 1,
+          "n": 103,
+          "statuses": {
+            "STOP": 27,
+            "TARGET": 35,
+            "EXPIRED": 27,
+            "NOT_FILLED": 14
+          },
+          "resolved": 89,
+          "meanR": 0.0923,
+          "medianR": 0.2146,
+          "winRatePct": 57.3,
+          "sumR": 8.2142,
+          "meanRNetMeasured": -0.1966,
+          "meanRNetDeclared": -0.2677,
+          "breakEvenWinRatePct": 64.4
+        },
+        {
+          "targetR": 1.6,
+          "n": 103,
+          "statuses": {
+            "STOP": 35,
+            "EXPIRED": 32,
+            "TARGET": 22,
+            "NOT_FILLED": 14
+          },
+          "resolved": 89,
+          "meanR": 0.0349,
+          "medianR": -0.1801,
+          "winRatePct": 47.2,
+          "sumR": 3.11,
+          "meanRNetMeasured": -0.254,
+          "meanRNetDeclared": -0.3251,
+          "breakEvenWinRatePct": 49.6
+        }
+      ]
+    },
+    {
+      "label": "signals",
+      "rows": 31,
+      "byTarget": [
+        {
+          "targetR": 0.8,
+          "n": 31,
+          "statuses": {
+            "STOP": 6,
+            "TARGET": 14,
+            "EXPIRED": 6,
+            "NOT_FILLED": 5
+          },
+          "resolved": 26,
+          "meanR": 0.1325,
+          "medianR": 0.8,
+          "winRatePct": 57.7,
+          "sumR": 3.4453,
+          "meanRNetMeasured": -0.1564,
+          "meanRNetDeclared": -0.2275,
+          "breakEvenWinRatePct": 71.6
+        },
+        {
+          "targetR": 1,
+          "n": 31,
+          "statuses": {
+            "STOP": 7,
+            "TARGET": 9,
+            "EXPIRED": 10,
+            "NOT_FILLED": 5
+          },
+          "resolved": 26,
+          "meanR": 0.0609,
+          "medianR": 0.0817,
+          "winRatePct": 53.8,
+          "sumR": 1.5839,
+          "meanRNetMeasured": -0.228,
+          "meanRNetDeclared": -0.2991,
+          "breakEvenWinRatePct": 64.4
+        },
+        {
+          "targetR": 1.6,
+          "n": 31,
+          "statuses": {
+            "STOP": 10,
+            "EXPIRED": 12,
+            "TARGET": 4,
+            "NOT_FILLED": 5
+          },
+          "resolved": 26,
+          "meanR": -0.1026,
+          "medianR": -0.3317,
+          "winRatePct": 42.3,
+          "sumR": -2.6684,
+          "meanRNetMeasured": -0.3915,
+          "meanRNetDeclared": -0.4626,
+          "breakEvenWinRatePct": 49.6
+        }
+      ]
+    },
+    {
+      "label": "near_miss",
+      "rows": 52,
+      "byTarget": [
+        {
+          "targetR": 0.8,
+          "n": 52,
+          "statuses": {
+            "TARGET": 25,
+            "STOP": 9,
+            "NOT_FILLED": 9,
+            "EXPIRED": 9
+          },
+          "resolved": 43,
+          "meanR": 0.2059,
+          "medianR": 0.8,
+          "winRatePct": 65.1,
+          "sumR": 8.8517,
+          "meanRNetMeasured": -0.083,
+          "meanRNetDeclared": -0.1541,
+          "breakEvenWinRatePct": 71.6
+        },
+        {
+          "targetR": 1,
+          "n": 52,
+          "statuses": {
+            "EXPIRED": 17,
+            "TARGET": 15,
+            "STOP": 11,
+            "NOT_FILLED": 9
+          },
+          "resolved": 43,
+          "meanR": 0.1077,
+          "medianR": 0.2146,
+          "winRatePct": 60.5,
+          "sumR": 4.6303,
+          "meanRNetMeasured": -0.1812,
+          "meanRNetDeclared": -0.2523,
+          "breakEvenWinRatePct": 64.4
+        },
+        {
+          "targetR": 1.6,
+          "n": 52,
+          "statuses": {
+            "EXPIRED": 20,
+            "STOP": 15,
+            "TARGET": 8,
+            "NOT_FILLED": 9
+          },
+          "resolved": 43,
+          "meanR": -0.0052,
+          "medianR": -0.0737,
+          "winRatePct": 48.8,
+          "sumR": -0.2216,
+          "meanRNetMeasured": -0.2941,
+          "meanRNetDeclared": -0.3652,
+          "breakEvenWinRatePct": 49.6
+        }
+      ]
+    },
+    {
+      "label": "rejected",
+      "rows": 20,
+      "byTarget": [
+        {
+          "targetR": 0.8,
+          "n": 20,
+          "statuses": {
+            "TARGET": 11,
+            "STOP": 9
+          },
+          "resolved": 20,
+          "meanR": -0.01,
+          "medianR": 0.8,
+          "winRatePct": 55,
+          "sumR": -0.2,
+          "meanRNetMeasured": -0.2989,
+          "meanRNetDeclared": -0.37,
+          "breakEvenWinRatePct": 71.6
+        },
+        {
+          "targetR": 1,
+          "n": 20,
+          "statuses": {
+            "TARGET": 11,
+            "STOP": 9
+          },
+          "resolved": 20,
+          "meanR": 0.1,
+          "medianR": 1,
+          "winRatePct": 55,
+          "sumR": 2,
+          "meanRNetMeasured": -0.1889,
+          "meanRNetDeclared": -0.26,
+          "breakEvenWinRatePct": 64.4
+        },
+        {
+          "targetR": 1.6,
+          "n": 20,
+          "statuses": {
+            "TARGET": 10,
+            "STOP": 10
+          },
+          "resolved": 20,
+          "meanR": 0.3,
+          "medianR": 0.3,
+          "winRatePct": 50,
+          "sumR": 6,
+          "meanRNetMeasured": 0.0111,
+          "meanRNetDeclared": -0.06,
+          "breakEvenWinRatePct": 49.6
+        }
+      ]
+    }
+  ],
+  "rows": 103,
+  "byFile": {
+    "signals": 31,
+    "near_miss": 52,
+    "rejected": 20
+  }
+}

@@ -67,6 +67,7 @@
     "test:validator-mc": "tsx scripts/validator_mc.ts",
     "audit:cost-per-row": "tsx scripts/ai_cost_per_row.ts",
     "audit:budget-latency": "tsx scripts/ai_budget_latency.ts",
+    "audit:exit-geometry": "tsx scripts/ai_exit_geometry.ts",
     "shadow:v1live-bars": "tsx scripts/shadow_v1_live_backfill_bars.ts"
   },
   "dependencies": {
