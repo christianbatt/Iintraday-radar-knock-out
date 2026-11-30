@@ -81,8 +81,15 @@ export type AiLlmBudgetDecision =
 export interface AiLlmRequestBudget {
   /** Utente a cui la richiesta e' attribuita; `null` per i percorsi automatici. */
   readonly uid: string | null;
-  /** Consuma una unita' o nega il permesso indicando quale tetto ha ceduto. */
+  /** Consuma una unita' sullo store locale o nega il permesso indicando il tetto. */
   tryConsume(): AiLlmBudgetDecision;
+  /**
+   * Consumo autorevole: quando e' attivo il budget condiviso vale la finestra
+   * su Firestore, altrimenti coincide con `tryConsume`. E' asincrona perche'
+   * una transazione Firestore non puo' essere sincrona; i punti di chiamata al
+   * provider LLM sono gia' asincroni e la attendono. Non lancia mai.
+   */
+  tryReserve(): Promise<AiLlmBudgetDecision>;
   /**
    * Come `tryConsume` ma SENZA consumare: serve a rifiutare una richiesta prima
    * di fare lavoro inutile, lasciando che sia la singola chiamata a consumare.
@@ -177,27 +184,29 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
   return {
     openRequest(uid: string | null): AiLlmRequestBudget {
       let used = 0;
+      const consumeLocally = (): AiLlmBudgetDecision => {
+        if (used >= maxPerRequest) {
+          return { ok: false, scope: 'request', limit: maxPerRequest };
+        }
+        if (uid !== null) {
+          const at = now();
+          const calls = pruneAndRead(uid, at);
+          if (calls.length >= maxPerUser) {
+            return { ok: false, scope: 'user', limit: maxPerUser };
+          }
+          calls.push(at);
+          userCalls.set(uid, calls);
+        }
+        used += 1;
+        options.onConsume?.(snapshot());
+        return { ok: true };
+      };
       return {
         uid,
         used: () => used,
         peek: (): AiLlmBudgetDecision => peek(uid, used),
-        tryConsume(): AiLlmBudgetDecision {
-          if (used >= maxPerRequest) {
-            return { ok: false, scope: 'request', limit: maxPerRequest };
-          }
-          if (uid !== null) {
-            const at = now();
-            const calls = pruneAndRead(uid, at);
-            if (calls.length >= maxPerUser) {
-              return { ok: false, scope: 'user', limit: maxPerUser };
-            }
-            calls.push(at);
-            userCalls.set(uid, calls);
-          }
-          used += 1;
-          options.onConsume?.(snapshot());
-          return { ok: true };
-        },
+        tryConsume: consumeLocally,
+        tryReserve: async (): Promise<AiLlmBudgetDecision> => consumeLocally(),
       };
     },
     userCallsInWindow(uid: string): number {

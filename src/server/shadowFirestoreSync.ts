@@ -96,6 +96,20 @@ export interface ShadowFirestoreAdapter {
     limit: number
   ): Promise<Array<{ id: string; data: Record<string, unknown> }>>;
   batchSetDocs(items: Array<{ path: string; data: Record<string, unknown> }>): Promise<void>;
+  /**
+   * Transazione di lettura-modifica-scrittura su documenti.
+   *
+   * ADDITIVO: serve ai contatori che devono essere atomici fra istanze (budget
+   * LLM condiviso). Un adapter senza questo metodo resta valido per la
+   * sincronizzazione shadow: chi ne ha bisogno tratta l'assenza come "store non
+   * disponibile" e degrada, non lancia.
+   */
+  runTransaction?<T>(
+    fn: (tx: {
+      get(docPath: string): Promise<Record<string, unknown> | null>;
+      set(docPath: string, data: Record<string, unknown>): void;
+    }) => Promise<T>
+  ): Promise<T>;
 }
 
 let activeAdapter: ShadowFirestoreAdapter | null = null;
@@ -138,6 +152,25 @@ export function createAdminFirestoreAdapter(firestore: Firestore): ShadowFiresto
     },
     async setDoc(docPath: string, data: Record<string, unknown>) {
       await firestore.doc(docPath).set(sanitizeForFirestore(data), { merge: true });
+    },
+    async runTransaction<T>(
+      fn: (tx: {
+        get(docPath: string): Promise<Record<string, unknown> | null>;
+        set(docPath: string, data: Record<string, unknown>): void;
+      }) => Promise<T>
+    ): Promise<T> {
+      return firestore.runTransaction(async (tx) =>
+        fn({
+          async get(docPath: string) {
+            const snap = await tx.get(firestore.doc(docPath));
+            if (!snap.exists) return null;
+            return (snap.data() as Record<string, unknown>) ?? null;
+          },
+          set(docPath: string, data: Record<string, unknown>) {
+            tx.set(firestore.doc(docPath), sanitizeForFirestore(data), { merge: true });
+          },
+        })
+      );
     },
     async listDocs(collectionPath: string) {
       const snap = await firestore.collection(collectionPath).get();

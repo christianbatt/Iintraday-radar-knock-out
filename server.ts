@@ -4277,7 +4277,7 @@ async function callOpenRouterModel(
     model?: string;
     schemaError?: string;
   } | null>(async () => {
-  if (options.budget && !options.budget.tryConsume().ok) {
+  if (options.budget && !(await options.budget.tryReserve()).ok) {
     console.info(`[OpenRouter] budget LLM esaurito per ${modelDesc}: chiamata non eseguita.`);
     return null;
   }
@@ -4431,7 +4431,7 @@ async function callOpenRouterRawText(
     : AI_LLM_ENDPOINT_MAX_TOKENS['ai-scan-batch'];
 
   return runWithLlmRetry<{ text: string; model: string | null } | null>(async () => {
-  if (options.budget && !options.budget.tryConsume().ok) {
+  if (options.budget && !(await options.budget.tryReserve()).ok) {
     console.info(`[OpenRouter] budget LLM esaurito per ${modelDesc} (batch candidati): chiamata non eseguita.`);
     return null;
   }
@@ -4538,7 +4538,7 @@ async function callGeminiModel(
     model?: string;
     schemaError?: string;
   } | null>(async () => {
-  if (options.budget && !options.budget.tryConsume().ok) {
+  if (options.budget && !(await options.budget.tryReserve()).ok) {
     console.info('[AI Gemini] budget LLM esaurito: chiamata non eseguita.');
     return null;
   }

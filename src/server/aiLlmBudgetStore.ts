@@ -26,13 +26,21 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 
 import {
+  AI_LLM_MAX_CALLS_PER_REQUEST,
   AI_LLM_MAX_CALLS_PER_USER,
   AI_LLM_USER_WINDOW_MS,
   createAiLlmBudgetLedger,
+  type AiLlmBudgetDecision,
   type AiLlmBudgetLedger,
   type AiLlmBudgetOptions,
   type AiLlmRequestBudget,
 } from './aiLlmBudget';
+import {
+  AI_LLM_BUDGET_SHARED_FLAG,
+  reserveSharedLlmBudget,
+  type AiLlmBudgetSharedAdapter,
+} from './aiLlmBudgetShared';
+import { getShadowFirestoreAdapter } from './shadowFirestoreSync';
 
 /** Percorso del file di stato, relativo alla radice del progetto. */
 export const AI_LLM_BUDGET_RELATIVE_PATH = 'artifacts/ai_llm_budget.json';
@@ -202,7 +210,172 @@ export function processAiLlmBudgetLedger(): AiLlmBudgetLedger {
   return processLedger;
 }
 
-/** Apre il budget di una richiesta sul registro persistente di processo. */
-export function openPersistentAiLlmRequest(uid: string | null): AiLlmRequestBudget {
-  return processAiLlmBudgetLedger().openRequest(uid);
+// ---------------------------------------------------------------------------
+// Store condiviso fra istanze + fallback fail-open sul ledger locale
+// ---------------------------------------------------------------------------
+
+/**
+ * Contatori del degrado: quante volte lo store condiviso e' stato usato o non
+ * disponibile. Vivono in memoria di processo e servono a capire, dai log e dai
+ * test, se il tetto condiviso sta davvero decidendo o se si sta ricadendo sul
+ * file locale.
+ */
+export interface AiLlmBudgetSharedStats {
+  granted: number;
+  denied: number;
+  fallback: number;
+  lastFallbackAtMs: number | null;
+}
+
+const sharedStats: AiLlmBudgetSharedStats = {
+  granted: 0,
+  denied: 0,
+  fallback: 0,
+  lastFallbackAtMs: null,
+};
+
+let lastFallbackWarnAtMs: number | null = null;
+const FALLBACK_WARN_INTERVAL_MS = 60_000;
+
+export function aiLlmBudgetSharedStats(): AiLlmBudgetSharedStats {
+  return { ...sharedStats };
+}
+
+export function resetAiLlmBudgetSharedStatsForTest(): void {
+  sharedStats.granted = 0;
+  sharedStats.denied = 0;
+  sharedStats.fallback = 0;
+  sharedStats.lastFallbackAtMs = null;
+  lastFallbackWarnAtMs = null;
+}
+
+/** Runtime iniettabile: env, orologio, adapter e registro locale (test e replay). */
+export interface AiLlmBudgetRuntimeOptions {
+  env?: Record<string, string | undefined>;
+  now?: () => number;
+  /** `undefined` = risolvi dall'adapter shadow; `null` = nessuno store condiviso. */
+  adapter?: AiLlmBudgetSharedAdapter | null;
+  localLedger?: AiLlmBudgetLedger;
+  maxCallsPerRequest?: number;
+  maxCallsPerUser?: number;
+  userWindowMs?: number;
+}
+
+/**
+ * Interruttore di emergenza: acceso di default. Si spegne solo con `0` o
+ * `false` (spazi e maiuscole ignorati), come gli altri flag del progetto.
+ */
+export function isSharedLlmBudgetEnabled(
+  env: Record<string, string | undefined> | undefined
+): boolean {
+  const raw = env?.[AI_LLM_BUDGET_SHARED_FLAG];
+  if (raw === undefined) return true;
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== '0' && normalized !== 'false';
+}
+
+/** Adapter dello store condiviso: quello shadow, se sa fare transazioni. */
+export function resolveSharedLlmBudgetAdapter(
+  options: AiLlmBudgetRuntimeOptions = {}
+): AiLlmBudgetSharedAdapter | null {
+  if (options.adapter !== undefined) return options.adapter;
+  const adapter = getShadowFirestoreAdapter();
+  if (!adapter || typeof adapter.runTransaction !== 'function') return null;
+  return adapter as unknown as AiLlmBudgetSharedAdapter;
+}
+
+function noteFallback(nowMs: number): void {
+  sharedStats.fallback += 1;
+  sharedStats.lastFallbackAtMs = nowMs;
+  if (lastFallbackWarnAtMs === null || nowMs - lastFallbackWarnAtMs >= FALLBACK_WARN_INTERVAL_MS) {
+    lastFallbackWarnAtMs = nowMs;
+    console.warn(
+      `[Budget LLM] store condiviso non disponibile: uso il ledger locale (fallback totali: ${sharedStats.fallback}).`
+    );
+  }
+}
+
+/**
+ * Budget di una richiesta con due fonti: lo store condiviso (autorevole quando
+ * disponibile) e il ledger locale persistente (fallback fail-open).
+ *
+ * `tryReserve()` e' la via autorevole ed e' quella usata dai punti di chiamata
+ * LLM; `tryConsume()` resta il consumo locale sincrono, utile solo al fallback e
+ * ai percorsi che non hanno un uid. Il tetto per richiesta e' applicato qui,
+ * prima di toccare qualsiasi store.
+ */
+export function createSharedAwareRequestBudget(
+  local: AiLlmRequestBudget,
+  uid: string | null,
+  options: AiLlmBudgetRuntimeOptions = {}
+): AiLlmRequestBudget {
+  const now = options.now ?? (() => Date.now());
+  const maxPerRequest = positive(options.maxCallsPerRequest, AI_LLM_MAX_CALLS_PER_REQUEST);
+  const maxPerUser = positive(options.maxCallsPerUser, AI_LLM_MAX_CALLS_PER_USER);
+  const windowMs = positive(options.userWindowMs, AI_LLM_USER_WINDOW_MS);
+  const sharedEnabled = isSharedLlmBudgetEnabled(options.env ?? process.env);
+  const adapter = sharedEnabled ? resolveSharedLlmBudgetAdapter(options) : null;
+  let used = 0;
+
+  const denyRequest = (): AiLlmBudgetDecision => ({
+    ok: false,
+    scope: 'request',
+    limit: maxPerRequest,
+  });
+
+  const consumeLocal = (): AiLlmBudgetDecision => {
+    if (used >= maxPerRequest) return denyRequest();
+    const decision = local.tryConsume();
+    if (decision.ok) used += 1;
+    return decision;
+  };
+
+  return {
+    uid,
+    used: () => used,
+    peek: (): AiLlmBudgetDecision => (used >= maxPerRequest ? denyRequest() : local.peek()),
+    tryConsume: consumeLocal,
+    tryReserve: async (): Promise<AiLlmBudgetDecision> => {
+      if (used >= maxPerRequest) return denyRequest();
+      // Percorsi automatici (uid null) e installazioni senza Firestore: il
+      // ledger locale resta l'unica fonte, senza contare un degrado.
+      if (uid === null || adapter === null) return consumeLocal();
+
+      const nowMs = now();
+      const decision = await reserveSharedLlmBudget(adapter, uid, {
+        nowMs,
+        maxCallsPerUser: maxPerUser,
+        windowMs,
+      });
+
+      if (decision === null) {
+        // Fail-open dichiarato: lo store non risponde, si consuma il locale.
+        noteFallback(nowMs);
+        return consumeLocal();
+      }
+      if (!decision.ok) {
+        sharedStats.denied += 1;
+        return decision;
+      }
+
+      sharedStats.granted += 1;
+      used += 1;
+      // Specchio locale, best-effort: mantiene caldo il fallback senza poter
+      // negare un permesso gia' concesso dallo store condiviso.
+      local.tryConsume();
+      return { ok: true };
+    },
+  };
+}
+
+/**
+ * Apre il budget di una richiesta: store condiviso quando disponibile, ledger
+ * locale persistente come fallback fail-open.
+ */
+export function openPersistentAiLlmRequest(
+  uid: string | null,
+  options: AiLlmBudgetRuntimeOptions = {}
+): AiLlmRequestBudget {
+  const ledger = options.localLedger ?? processAiLlmBudgetLedger();
+  return createSharedAwareRequestBudget(ledger.openRequest(uid), uid, options);
 }
