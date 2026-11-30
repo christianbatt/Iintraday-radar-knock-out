@@ -187,7 +187,7 @@ import {
   buildDeskEvidencePack,
   type DeskEvidenceSources,
 } from './src/server/aiDesk';
-import { AI_DESK_CONTRACT_VERSION, buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
+import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
 import { buildPredicateLift } from './src/server/aiPredicateLift';
 import {
   applyWeightToScore,
@@ -3612,8 +3612,11 @@ ${AI_SPECIALIZE_INSTRUCTIONS}`;
 
     const systemInstruction = AI_SPECIALIZE_SYSTEM_INSTRUCTION;
     // ADDITIVO (P5): versione del prompt e modello viaggiano con la riga di log.
+    // Il contratto (versione + testo dell'addendum) e' gia' dentro
+    // `AI_SPECIALIZE_PROMPT_VERSION`: qui resta solo il marcatore di presenza,
+    // altrimenti la stessa informazione entrerebbe due volte nell'etichetta.
     const specializePromptVersion = deskEvidencePack
-      ? `${AI_SPECIALIZE_PROMPT_VERSION}+${AI_DESK_CONTRACT_VERSION}`
+      ? `${AI_SPECIALIZE_PROMPT_VERSION}+evidence`
       : AI_SPECIALIZE_PROMPT_VERSION;
 
     let generated: any = null;
@@ -3963,8 +3966,10 @@ ${buildDeskInstructions(market)}`;
     const systemInstruction = AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION;
 
     // ADDITIVO (P5): versione del prompt e modello viaggiano con la riga di log.
+    // Come per la specializzazione: contratto e addendum sono nella versione,
+    // il suffisso dice solo se questa riga ha ricevuto il fascicolo.
     const deskPromptVersion = deskEvidencePack
-      ? `${AI_DESK_POSTMORTEM_PROMPT_VERSION}+${AI_DESK_CONTRACT_VERSION}`
+      ? `${AI_DESK_POSTMORTEM_PROMPT_VERSION}+evidence`
       : AI_DESK_POSTMORTEM_PROMPT_VERSION;
 
     let generated: any = null;

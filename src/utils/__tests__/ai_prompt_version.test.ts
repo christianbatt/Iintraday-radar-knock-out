@@ -19,7 +19,7 @@ import {
 import {
   AI_CATALYST_PROMPT_TEXT,
   AI_CATALYST_PROMPT_VERSION,
-  AI_DESK_CONTRACT_TEXT_HASH,
+  AI_DESK_ADDENDUM_SIGNATURE,
   AI_DESK_POSTMORTEM_PROMPT_TEXT,
   AI_DESK_POSTMORTEM_PROMPT_VERSION,
   AI_SPECIALIZE_PROMPT_TEXT,
@@ -91,8 +91,8 @@ describe('versioni prompt derivate dall\'hash', () => {
     // che la versione cambi. Aggiornare i valori qui sotto e verificare che la
     // calibrazione debba davvero separare le nuove righe dalle vecchie.
     assert.equal(AI_CATALYST_PROMPT_VERSION, 'ai-catalyst@c231c05b846b');
-    assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@0f57789fc169');
-    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@350223559b7a');
+    assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@ab3deb929b9b');
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@9b0b0c1ce39f');
     assert.equal(AI_SHADOW_SCAN_PROMPT_VERSION, 'ai-scan@33dd1f627d18');
   });
 
@@ -118,20 +118,36 @@ describe('versioni prompt derivate dall\'hash', () => {
     );
   });
 
-  it('contratto del fascicolo: coppia versione+impronta congelata', () => {
-    // Non deriviamo `AI_DESK_CONTRACT_VERSION` dall'hash del testo: il contratto
-    // comprende parser e validatore, che il testo non descrive. Questa coppia
-    // rende esplicito il bump quando il testo cambia.
-    assert.equal(AI_DESK_CONTRACT_VERSION, 'ai-desk@1');
-    assert.equal(AI_DESK_CONTRACT_TEXT_HASH, 'cd85c7a9011f');
-  });
-
   it('il contratto del fascicolo entra nella versione del desk', () => {
+    // `AI_DESK_CONTRACT_VERSION` resta manuale (parser e validatore non stanno
+    // nel testo), ma entra nell'hash: un bump esplicito separa i gruppi di
+    // calibrazione invece di mescolarli in silenzio.
     assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes(AI_DESK_CONTRACT_VERSION));
     const withoutContract = promptVersionFor(
       'ai-desk-postmortem',
       AI_DESK_POSTMORTEM_PROMPT_TEXT.replace(AI_DESK_CONTRACT_VERSION, '')
     );
     assert.notEqual(AI_DESK_POSTMORTEM_PROMPT_VERSION, withoutContract);
+  });
+
+  it('il testo dell addendum del fascicolo entra in entrambe le firme', () => {
+    // Il difetto che questo test chiude: l'addendum veniva accodato al prompt
+    // dall'handler, quindi modificarlo cambiava le istruzioni senza cambiare la
+    // versione. Ora lo scheletro statico e' dentro la firma di desk e
+    // specializzazione.
+    assert.ok(AI_DESK_ADDENDUM_SIGNATURE.includes('FASCICOLO PROBATORIO'));
+    assert.ok(AI_DESK_ADDENDUM_SIGNATURE.includes('REGOLE VINCOLANTI'));
+    assert.ok(AI_DESK_ADDENDUM_SIGNATURE.includes('predicateId ammessi'));
+    for (const [base, text, version] of [
+      ['ai-specialize', AI_SPECIALIZE_PROMPT_TEXT, AI_SPECIALIZE_PROMPT_VERSION],
+      ['ai-desk-postmortem', AI_DESK_POSTMORTEM_PROMPT_TEXT, AI_DESK_POSTMORTEM_PROMPT_VERSION],
+    ] as const) {
+      assert.ok(text.includes(AI_DESK_ADDENDUM_SIGNATURE), `${base}: addendum assente`);
+      const withoutAddendum = promptVersionFor(
+        base,
+        text.replace(AI_DESK_ADDENDUM_SIGNATURE, '')
+      );
+      assert.notEqual(version, withoutAddendum, `${base}: una modifica all addendum non cambia la versione`);
+    }
   });
 });

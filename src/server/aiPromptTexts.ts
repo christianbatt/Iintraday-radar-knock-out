@@ -21,6 +21,16 @@ import { promptVersionFor } from './aiPromptVersion';
 /** Testo dell'enum chiuso, identico a quello che entra nel prompt. */
 const LEARNING_PREDICATE_PROMPT = `predicateId ∈ { ${LEARNING_PREDICATE_IDS.join(' | ')} }`;
 
+/**
+ * Testo statico dell'addendum del fascicolo, con lo stesso elenco di predicati
+ * che gli handler passano (`LEARNING_PREDICATE_IDS`). Entra nella firma di
+ * **entrambi** i prompt che possono ricevere l'addendum: prima il contratto
+ * viaggiava accanto alla versione solo come stringa (`+ai-desk@1`), quindi
+ * cambiare le regole dell'addendum cambiava il prompt senza cambiare la
+ * versione. Il testo del fascicolo e' dato, non istruzione: fuori dalla firma.
+ */
+export const AI_DESK_ADDENDUM_SIGNATURE = buildEvidenceAddendumSkeleton(LEARNING_PREDICATE_IDS);
+
 // ---------------------------------------------------------------------------
 // Catalizzatore / notizie
 // ---------------------------------------------------------------------------
@@ -96,6 +106,7 @@ Non dichiarare una confidence statistica e non affermare che le proposte sono st
 export const AI_SPECIALIZE_PROMPT_TEXT = [
   AI_SPECIALIZE_SYSTEM_INSTRUCTION,
   AI_SPECIALIZE_INSTRUCTIONS,
+  AI_DESK_ADDENDUM_SIGNATURE,
 ].join('\n');
 
 export const AI_SPECIALIZE_PROMPT_VERSION = promptVersionFor(
@@ -111,11 +122,6 @@ export const AI_SPECIALIZE_PROMPT_VERSION = promptVersionFor(
 export const AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION =
   "Sei un Senior Risk Officer rigoroso ed esperto. Analizza con occhio clinico e linguaggio istituzionale da hedge fund. Non inventare dati e cita sempre le chiavi del fascicolo probatorio (inclusi nearMiss.*, veto.* e calibration.catalystLift.* quando disponibili e con campione sufficiente). Rispondi solo in formato JSON.";
 
-/**
- * Blocco `ISTRUZIONI DI REDAZIONE` del prompt. `market` entra solo nella forma
- * della direttiva; per l'hash si usa un valore fisso, cosi' la versione non
- * dipende dal mercato della singola richiesta.
- */
 /**
  * Persona del post-mortem del desk. Stava dentro il template dell'handler:
  * cambiarla non cambiava la versione. Ora e' qui e entra nella firma.
@@ -138,32 +144,18 @@ ${LEARNING_PREDICATE_PROMPT}
 Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "directive": string, "confidence": null, "sampleEvidence": string }).`;
 }
 
-/** Il contratto del fascicolo fa parte della versione: cambia con lui. */
+/**
+ * Il contratto del fascicolo fa parte della versione: cambia con lui. Due
+ * componenti: la versione manuale (parser e validatore, che il testo non
+ * descrive) e il testo dell'addendum, entrambi dentro l'hash.
+ */
 export const AI_DESK_POSTMORTEM_PROMPT_TEXT = [
   AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION,
   buildDeskPersona('EU'),
   buildDeskInstructions('EU'),
   AI_DESK_CONTRACT_VERSION,
+  AI_DESK_ADDENDUM_SIGNATURE,
 ].join('\n');
-
-/**
- * Impronta del testo del contratto (`ai-desk@1`), congelata accanto alla
- * versione. Non e' la versione: serve da test-guardia. Il contratto comprende
- * anche parser e validatore, che un hash del solo testo non puo' descrivere;
- * derivare `AI_DESK_CONTRACT_VERSION` dal testo darebbe una falsa garanzia
- * (una modifica al validatore non cambierebbe la versione). Qui invece:
- * se il testo cambia, il test fallisce e chiede di aggiornare la coppia
- * versione+impronta, quindi il bump resta una decisione esplicita.
- */
-export const AI_DESK_CONTRACT_PROMPT_TEXT = [
-  AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION,
-  buildEvidenceAddendumSkeleton(),
-].join('\n');
-
-export const AI_DESK_CONTRACT_TEXT_HASH = promptVersionFor(
-  'ai-desk-contract',
-  AI_DESK_CONTRACT_PROMPT_TEXT
-).split('@')[1];
 
 export const AI_DESK_POSTMORTEM_PROMPT_VERSION = promptVersionFor(
   'ai-desk-postmortem',
