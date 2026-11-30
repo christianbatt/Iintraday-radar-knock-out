@@ -19,11 +19,14 @@ import {
 import {
   AI_CATALYST_PROMPT_TEXT,
   AI_CATALYST_PROMPT_VERSION,
+  AI_DESK_CONTRACT_TEXT_HASH,
   AI_DESK_POSTMORTEM_PROMPT_TEXT,
   AI_DESK_POSTMORTEM_PROMPT_VERSION,
   AI_SPECIALIZE_PROMPT_TEXT,
   AI_SPECIALIZE_PROMPT_VERSION,
+  buildDeskPersona,
 } from '../../server/aiPromptTexts';
+import { NEWS_INTEGRITY_PROMPT_RULE } from '../newsIntegrity';
 import {
   AI_SHADOW_SCAN_PROMPT_VERSION,
   buildScanPromptSignature,
@@ -81,6 +84,46 @@ describe('versioni prompt derivate dall\'hash', () => {
     assert.notEqual(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@1');
     assert.notEqual(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@1');
     assert.notEqual(AI_SHADOW_SCAN_PROMPT_VERSION, 'ai-scan@1');
+  });
+
+  it('testo renderizzato fissato: qualsiasi modifica cambia la versione', () => {
+    // Se questo test fallisce, il testo delle istruzioni e' cambiato: e' voluto
+    // che la versione cambi. Aggiornare i valori qui sotto e verificare che la
+    // calibrazione debba davvero separare le nuove righe dalle vecchie.
+    assert.equal(AI_CATALYST_PROMPT_VERSION, 'ai-catalyst@c231c05b846b');
+    assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@0f57789fc169');
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@350223559b7a');
+    assert.equal(AI_SHADOW_SCAN_PROMPT_VERSION, 'ai-scan@33dd1f627d18');
+  });
+
+  it('la regola di integrità delle notizie entra nella firma del catalizzatore', () => {
+    assert.ok(AI_CATALYST_PROMPT_TEXT.includes(NEWS_INTEGRITY_PROMPT_RULE));
+    const withoutRule = AI_CATALYST_PROMPT_TEXT.replace(NEWS_INTEGRITY_PROMPT_RULE, '');
+    assert.notEqual(
+      AI_CATALYST_PROMPT_VERSION,
+      promptVersionFor('ai-catalyst', withoutRule)
+    );
+  });
+
+  it('la persona del desk entra nella firma, e non dipende dal mercato', () => {
+    assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes(buildDeskPersona('EU')));
+    assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes('Head of Quantitative Trading'));
+    assert.notEqual(buildDeskPersona('EU'), buildDeskPersona('US'));
+    // La firma usa il sentinella 'EU': la variante US non ci deve essere.
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes(buildDeskPersona('US')), false);
+    const withoutPersona = AI_DESK_POSTMORTEM_PROMPT_TEXT.replace(buildDeskPersona('EU'), '');
+    assert.notEqual(
+      AI_DESK_POSTMORTEM_PROMPT_VERSION,
+      promptVersionFor('ai-desk-postmortem', withoutPersona)
+    );
+  });
+
+  it('contratto del fascicolo: coppia versione+impronta congelata', () => {
+    // Non deriviamo `AI_DESK_CONTRACT_VERSION` dall'hash del testo: il contratto
+    // comprende parser e validatore, che il testo non descrive. Questa coppia
+    // rende esplicito il bump quando il testo cambia.
+    assert.equal(AI_DESK_CONTRACT_VERSION, 'ai-desk@1');
+    assert.equal(AI_DESK_CONTRACT_TEXT_HASH, 'cd85c7a9011f');
   });
 
   it('il contratto del fascicolo entra nella versione del desk', () => {

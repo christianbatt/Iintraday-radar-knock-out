@@ -14,6 +14,8 @@ import { VWAP_PROMPT_BLOCK } from '../config/vwapPrompt';
 import { SETUP_PROMPT_BLOCK } from '../config/setupPrompt';
 import { AI_DESK_CONTRACT_VERSION } from '../knowledge/aiDeskContract';
 import { LEARNING_PREDICATE_IDS } from '../utils/learningValidator';
+import { NEWS_INTEGRITY_PROMPT_RULE } from '../utils/newsIntegrity';
+import { buildEvidenceAddendumSkeleton } from '../knowledge/aiDeskContract';
 import { promptVersionFor } from './aiPromptVersion';
 
 /** Testo dell'enum chiuso, identico a quello che entra nel prompt. */
@@ -51,10 +53,15 @@ fonti: array di oggetti { title, url, source, time }
 newsBonusScore: numero intero da 0 a 15 (15 per upgrade/contratti/catalizzatori freschi <24h da agenzia primaria; 5-10 per news rilevanti ma moderate; 0 se NESSUN_TRADE o news neutre/scontate)
 confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel contesto tecnico/futures fornito`;
 
-/** Tutto il testo che definisce il comportamento del catalizzatore. */
+/**
+ * Tutto il testo che definisce il comportamento del catalizzatore.
+ * La regola di integrità delle notizie (punto 12) è qui: cambia il prompt,
+ * quindi deve cambiare la versione.
+ */
 export const AI_CATALYST_PROMPT_TEXT = [
   AI_CATALYST_SYSTEM_INSTRUCTION,
   AI_CATALYST_NEWS_RULES,
+  NEWS_INTEGRITY_PROMPT_RULE,
   AI_CATALYST_OUTPUT_CONTRACT,
   VWAP_PROMPT_BLOCK,
   SETUP_PROMPT_BLOCK,
@@ -96,6 +103,7 @@ export const AI_SPECIALIZE_PROMPT_VERSION = promptVersionFor(
   AI_SPECIALIZE_PROMPT_TEXT
 );
 
+
 // ---------------------------------------------------------------------------
 // Post-mortem del desk
 // ---------------------------------------------------------------------------
@@ -108,6 +116,16 @@ export const AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION =
  * della direttiva; per l'hash si usa un valore fisso, cosi' la versione non
  * dipende dal mercato della singola richiesta.
  */
+/**
+ * Persona del post-mortem del desk. Stava dentro il template dell'handler:
+ * cambiarla non cambiava la versione. Ora e' qui e entra nella firma.
+ */
+export function buildDeskPersona(market: string): string {
+  const marketLabel = market === 'EU' ? 'Europa' : market === 'US' ? 'USA' : 'Globale';
+  return `Sei l'Head of Quantitative Trading & Senior Risk Officer di un desk proprietario intraday.
+Redigi il "POST-MORTEM UFFICIALE DEL DESK" analizzando le ultime sessioni operative (${marketLabel}) includendo tutti i trade registrati a diario (sia eseguiti a mercato reale che in paper trading).`;
+}
+
 export function buildDeskInstructions(market: string): string {
   return `ISTRUZIONI DI REDAZIONE:
 Restituisci un JSON rigoroso con questi campi:
@@ -123,9 +141,29 @@ Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "direct
 /** Il contratto del fascicolo fa parte della versione: cambia con lui. */
 export const AI_DESK_POSTMORTEM_PROMPT_TEXT = [
   AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION,
+  buildDeskPersona('EU'),
   buildDeskInstructions('EU'),
   AI_DESK_CONTRACT_VERSION,
 ].join('\n');
+
+/**
+ * Impronta del testo del contratto (`ai-desk@1`), congelata accanto alla
+ * versione. Non e' la versione: serve da test-guardia. Il contratto comprende
+ * anche parser e validatore, che un hash del solo testo non puo' descrivere;
+ * derivare `AI_DESK_CONTRACT_VERSION` dal testo darebbe una falsa garanzia
+ * (una modifica al validatore non cambierebbe la versione). Qui invece:
+ * se il testo cambia, il test fallisce e chiede di aggiornare la coppia
+ * versione+impronta, quindi il bump resta una decisione esplicita.
+ */
+export const AI_DESK_CONTRACT_PROMPT_TEXT = [
+  AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION,
+  buildEvidenceAddendumSkeleton(),
+].join('\n');
+
+export const AI_DESK_CONTRACT_TEXT_HASH = promptVersionFor(
+  'ai-desk-contract',
+  AI_DESK_CONTRACT_PROMPT_TEXT
+).split('@')[1];
 
 export const AI_DESK_POSTMORTEM_PROMPT_VERSION = promptVersionFor(
   'ai-desk-postmortem',

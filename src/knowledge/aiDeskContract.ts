@@ -143,10 +143,31 @@ export function buildEvidencePromptAddendum(
 ): string {
   const serialized = serializeAiEvidencePack(pack, { maxChars: options.maxChars });
   const predicateIds = Array.isArray(options.predicateIds) ? options.predicateIds : [];
-  const lines = [
+  const lines = evidenceAddendumLines(predicateIds, serialized.text);
+  return lines.filter((line) => line.length > 0).join('\n');
+}
+
+/**
+ * Scheletro statico dell'addendum, senza fascicolo: serve all'impronta del
+ * contratto (test-guardia sulla versione). Il testo del fascicolo e' dato, non
+ * istruzione, quindi non entra nell'impronta.
+ */
+export function buildEvidenceAddendumSkeleton(
+  predicateIds: readonly string[] = []
+): string {
+  return evidenceAddendumLines(predicateIds, '<FASCICOLO>')
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
+function evidenceAddendumLines(
+  predicateIds: readonly string[],
+  packText: string
+): string[] {
+  return [
     '',
     '=== FASCICOLO PROBATORIO (unica fonte ammessa per i numeri) ===',
-    serialized.text,
+    packText,
     '',
     '=== CAMPI OBBLIGATORI AGGIUNTIVI, NELLO STESSO JSON ===',
     '{',
@@ -167,7 +188,6 @@ export function buildEvidencePromptAddendum(
     '- Mantieni intatti eventuali campi richiesti dal prompt principale (es. strengths, failurePatterns, tacticalAdvice) nello stesso oggetto JSON.',
     '- Nessun testo fuori dal JSON.',
   ];
-  return lines.filter((line) => line.length > 0).join('\n');
 }
 
 const RESPONSE_SCHEMA = [

@@ -180,6 +180,7 @@ import {
   AI_SPECIALIZE_PROMPT_VERSION,
   AI_SPECIALIZE_SYSTEM_INSTRUCTION,
   buildDeskInstructions,
+  buildDeskPersona,
 } from './src/server/aiPromptTexts';
 import {
   analyzeDeskEvidencePack,
@@ -3923,8 +3924,7 @@ app.post('/api/ai/desk-post-mortem', requireApiAuth, async (req: Request, res: R
       });
     }
 
-    let promptText = `Sei l'Head of Quantitative Trading & Senior Risk Officer di un desk proprietario intraday.
-Redigi il "POST-MORTEM UFFICIALE DEL DESK" analizzando le ultime sessioni operative (${market === 'EU' ? 'Europa' : market === 'US' ? 'USA' : 'Globale'}) includendo tutti i trade registrati a diario (sia eseguiti a mercato reale che in paper trading).
+    let promptText = `${buildDeskPersona(market)}
 
 METRICHE DI PERFORMANCE (REALI E PAPER TRADING):
 - Trade Totali Analizzati: ${total}
