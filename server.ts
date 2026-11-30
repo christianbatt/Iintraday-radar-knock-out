@@ -169,6 +169,7 @@ import {
   newsRecencyBand,
   normalizeFuturesPayload,
 } from './src/utils/newsFilter';
+import { assessNewsIntegrity, NEWS_INTEGRITY_PROMPT_RULE } from './src/utils/newsIntegrity';
 import {
   analyzeDeskEvidencePack,
   buildDeskEvidencePack,
@@ -4873,6 +4874,14 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
       }
     }
 
+    // ADDITIVO (punto 12): il testo delle notizie e' dato, non istruzione. Le
+    // frasi che chiedono al modello cosa rispondere o quanti punti assegnare
+    // vengono rimosse prima del prompt, insieme ai delimitatori; il tetto del
+    // bonus si ricalcola sul pool ripulito. Su un pool pulito nulla cambia.
+    const newsIntegrity = assessNewsIntegrity(verifiedNews);
+    verifiedNews = newsIntegrity.clean;
+    bonusPolicy = newsBonusPolicy(verifiedNews, nowMs);
+
     // Guardrail 3: Assenza di notizie fresche (<=72h) e pertinenti al ticker -> rigoroso NESSUN_TRADE lato catalizzatore
     // senza consumare chiamate LLM (mantiene la dicitura "Assenza di notizie verificate" per calculator.ts).
     if (verifiedNews.length === 0) {
@@ -5022,6 +5031,7 @@ DATI SOTTOSTANTE:
 - Futures Indice Riferimento (${normalizedFutures.benchmarkLabel}): ${futuresChangeForCandidate !== null ? `${futuresChangeForCandidate >= 0 ? '+' : ''}${futuresChangeForCandidate.toFixed(2)}%` : 'dato non disponibile'} | dettaglio ${JSON.stringify(normalizedFutures.normalized)}
 
 NOTIZIE REALI VERIFICATE (<=72h, pertinenti a ${candidate.ticker}):
+${NEWS_INTEGRITY_PROMPT_RULE}
 ${verifiedNews
   .map((n, i) => {
     const ageHours = newsAgeHours(n, nowMs);
@@ -5334,6 +5344,13 @@ confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel conte
     parsed.newsBonusScore = normalizedBonus;
     if (normalizedConf !== null) parsed.confidenza = normalizedConf;
     if (usedCatalystModel) parsed.aiProvider = usedCatalystModel;
+    if (newsIntegrity.flagged > 0 || newsIntegrity.dropped > 0) {
+      const existingRisks = Array.isArray(parsed.rischi) ? parsed.rischi : [];
+      parsed.rischi = [
+        ...existingRisks,
+        `Testo notizie sospetto: ${newsIntegrity.flagged} notizie contenevano istruzioni o delimitatori (${newsIntegrity.reasons.join(', ')}), ${newsIntegrity.dropped} scartate. Frasi rimosse prima del prompt; il bonus resta limitato dal tetto deterministico.`,
+      ];
+    }
     if (!Array.isArray(parsed.fonti) || parsed.fonti.length === 0) {
       parsed.fonti = verifiedNews.map((n) => ({
         title: n.title,
@@ -5358,6 +5375,11 @@ confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel conte
           // identica finche' 7.2 e' spento.
           (predicateWeightAdjustment.enabled && predicateWeightAdjustment.points !== 0
             ? `;predWeight=${predicateWeightAdjustment.points > 0 ? '+' : ''}${predicateWeightAdjustment.points}`
+            : '') +
+          // ADDITIVO (punto 12): quante notizie avevano testo di istruzione o
+          // delimitatori. Nessuna riga cambia se il pool era pulito.
+          (newsIntegrity.flagged > 0 || newsIntegrity.dropped > 0
+            ? `;newsFlag=${newsIntegrity.flagged};newsDropped=${newsIntegrity.dropped}`
             : ''),
         source: 'catalyst',
         evaluated: true,
