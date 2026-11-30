@@ -12,6 +12,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
+
+import { promptVersionFor } from './aiPromptVersion';
 import type {
   AiShadowDecision,
   AiShadowLogCandidateSource,
@@ -108,12 +110,7 @@ export const AI_SHADOW_BATCH_SIZE = 10;
 export const AI_SHADOW_CONCURRENCY = 2;
 /** Titolo della sezione informativa aggiunta al prompt. */
 export const AI_SHADOW_SCAN_SECTION = 'CANDIDATI_SCANSIONE';
-/**
- * ADDITIVO (P5): versione del prompt dei batch di valutazione. Cambia quando
- * cambia il testo del prompt: la calibrazione per versione non deve mescolare
- * valutazioni prodotte da istruzioni diverse.
- */
-export const AI_SHADOW_SCAN_PROMPT_VERSION = 'ai-scan@1';
+
 /** Tetto difensivo: oltre, i candidati vengono troncati (mai in produzione: 40 titoli). */
 export const AI_SHADOW_MAX_SCAN_CANDIDATES = 500;
 
@@ -121,6 +118,35 @@ export const AI_SHADOW_SCAN_SYSTEM_INSTRUCTION =
   'Sei un osservatore shadow quantitativo. Valuti ogni candidato che ricevi e registri un ' +
   'giudizio sintetico. Non decidi la selezione dei setup, non riscrivi le regole e non emetti ' +
   'ordini. Rispondi solo in JSON valido.';
+
+/**
+ * Versione del prompt dei batch, derivata dal testo (2026-11-30).
+ *
+ * `buildScanEvaluationPrompt` e' una funzione: per hashare il template si usa
+ * un candidato sentinella fisso, cosi' la versione dipende solo dal testo delle
+ * istruzioni e non dai candidati della singola scansione.
+ */
+const SCAN_PROMPT_SENTINEL = {
+  ticker: 'SENTINEL',
+  market: 'EU',
+  direction: 'LONG',
+  scoreTotal: 50,
+  veto: null,
+  gate: 'G1',
+  gateReason: 'sentinella',
+  runId: 'sentinel',
+  decision: 'TRADE',
+} as ScanCandidateSnapshot;
+
+/** Testo su cui si calcola la versione: istruzioni + template del batch. */
+export function buildScanPromptSignature(): string {
+  return `${AI_SHADOW_SCAN_SYSTEM_INSTRUCTION}\n${buildScanEvaluationPrompt([SCAN_PROMPT_SENTINEL])}`;
+}
+
+export const AI_SHADOW_SCAN_PROMPT_VERSION = promptVersionFor(
+  'ai-scan',
+  buildScanPromptSignature()
+);
 
 let lastScanCandidates: ScanCandidateSnapshot[] = [];
 /** ADDITIVO (P3): runId dell'ultima scansione di processo. */

@@ -3,7 +3,7 @@
   "version": "ai-champion-challenger@2",
   "minRows": 10,
   "champion": {
-    "label": "ai-catalyst@3",
+    "label": "(nessuna versione registrata)",
     "rows": 0,
     "actionN": 0,
     "skipN": 0,
@@ -11,7 +11,7 @@
     "meanRNet": null
   },
   "challenger": {
-    "label": "ai-catalyst@4",
+    "label": "(nessuna versione registrata)",
     "rows": 0,
     "actionN": 0,
     "skipN": 0,

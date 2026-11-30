@@ -95,7 +95,6 @@ import {
 } from './src/server/aiScanEvaluation';
 
 // ADDITIVO (v9, Parte 3.2): enum dei predicati esposto alla LLM.
-const LEARNING_PREDICATE_PROMPT = `predicateId ∈ { ${LEARNING_PREDICATE_IDS.join(' | ')} }`;
 import { authStartupWarning } from './src/utils/authStartupWarning';
 import { recordClosedBarsForShadowV2, observeShadowV2Scan, saveShadowV2BarsToDisk, syncShadowV2SummaryFromDisk } from './src/server/shadowV2Collector';
 import {
@@ -170,6 +169,18 @@ import {
   normalizeFuturesPayload,
 } from './src/utils/newsFilter';
 import { assessNewsIntegrity, NEWS_INTEGRITY_PROMPT_RULE } from './src/utils/newsIntegrity';
+import {
+  AI_CATALYST_NEWS_RULES,
+  AI_CATALYST_OUTPUT_CONTRACT,
+  AI_CATALYST_PROMPT_VERSION,
+  AI_CATALYST_SYSTEM_INSTRUCTION,
+  AI_DESK_POSTMORTEM_PROMPT_VERSION,
+  AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION,
+  AI_SPECIALIZE_INSTRUCTIONS,
+  AI_SPECIALIZE_PROMPT_VERSION,
+  AI_SPECIALIZE_SYSTEM_INSTRUCTION,
+  buildDeskInstructions,
+} from './src/server/aiPromptTexts';
 import {
   analyzeDeskEvidencePack,
   buildDeskEvidencePack,
@@ -3059,8 +3070,8 @@ app.get(['/api/ai/memory', '/api/ai-memory'], requireApiAuth, async (_req: Reque
  * decorativa: la calibrazione raggruppa per versione, quindi un cambio di
  * testo deve cambiare il numero.
  */
-const AI_SPECIALIZE_PROMPT_VERSION = 'ai-specialize@1';
-const AI_DESK_POSTMORTEM_PROMPT_VERSION = 'ai-desk-postmortem@1';
+// Le versioni dei prompt non sono piu' costanti: derivano dall'hash del testo
+// delle istruzioni (`src/server/aiPromptTexts.ts`).
 
 /**
  * ADDITIVO (P5): dipendenze di lettura della calibrazione, condivise fra la
@@ -3582,22 +3593,7 @@ STATISTICHE FORNITE (trade reali e paper trading):
 - Esempi Trade in Perdita: ${JSON.stringify(lossTrades.slice(0, 3).map((t) => ({ ticker: t.ticker, strategy: t.strategy, mode: t.isPaper ? 'PAPER' : 'REALE', rMult: t.rMultiple, notes: t.notes })))}
 - Esempi Esclusi Andati a Target: ${JSON.stringify(profitableExcluded.slice(0, 4).map((e) => ({ ticker: e.ticker, reason: e.primaryReasonCategory, gap: e.gapPercent, rvol: e.rvol })))}
 
-Istruzioni:
-Restituisci eventuali proposte non persistenti nel campo "newDirectives" (array). Ogni elemento deve contenere un predicato CHIUSO scelto esclusivamente da questo enum, senza inventarne altri:
-${LEARNING_PREDICATE_PROMPT}
-Non dichiarare una confidence statistica e non affermare che le proposte sono state validate:
-{
-  "newDirectives": [
-    {
-      "topic": "STRINGA_SINTETICA_MAIUSCOLA",
-      "market": "EU" | "US" | "GLOBAL",
-      "predicateId": "UNO_DEGLI_ID_DELL_ENUM",
-      "directive": "Regola operativa chiara, concisa e vincolante da applicare nelle future analisi",
-      "confidence": null,
-      "sampleEvidence": "Spiegazione quantitativa basata sui dati reali esaminati"
-    }
-  ]
-}`;
+${AI_SPECIALIZE_INSTRUCTIONS}`;
 
     // ADDITIVO (PR-B): il contratto (fascicolo + campi obbligatori) entra nella
     // STESSA chiamata LLM, prima del modello. Nessun secondo giro.
@@ -3613,7 +3609,7 @@ Non dichiarare una confidence statistica e non affermare che le proposte sono st
       });
     }
 
-    const systemInstruction = `Sei un Risk Manager quantitativo rigoroso. Estrai solo regole concrete, empiriche e non banali basate esclusivamente sui dati forniti. Rispondi solo in formato JSON.`;
+    const systemInstruction = AI_SPECIALIZE_SYSTEM_INSTRUCTION;
     // ADDITIVO (P5): versione del prompt e modello viaggiano con la riga di log.
     const specializePromptVersion = deskEvidencePack
       ? `${AI_SPECIALIZE_PROMPT_VERSION}+${AI_DESK_CONTRACT_VERSION}`
@@ -3944,15 +3940,7 @@ METRICHE DI PERFORMANCE (REALI E PAPER TRADING):
       notes: t.notes,
     })))}
 
-ISTRUZIONI DI REDAZIONE:
-Restituisci un JSON rigoroso con questi campi:
-1. "executiveSummary": stringa sintetica (3-4 frasi) con il giudizio istituzionale complessivo sull'efficienza del trading.
-2. "strengths": array di 2-3 stringhe che evidenziano cosa ha funzionato a livello di timing, selezione o disciplina.
-3. "failurePatterns": array di 2-3 stringhe che evidenziano i punti critici reali (falsi breakout, trade lenti, mancato allineamento o violazioni di timing).
-4. "tacticalAdvice": stringa con il piano d'azione operativo concreto per la prossima sessione.
-5. "newDirectives": array opzionale di ipotesi non persistenti. Ogni elemento deve contenere un predicato CHIUSO scelto esclusivamente da questo enum, senza inventarne altri:
-${LEARNING_PREDICATE_PROMPT}
-Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "directive": string, "confidence": null, "sampleEvidence": string }).`;
+${buildDeskInstructions(market)}`;
 
     // ADDITIVO (PR-B): contratto dentro la stessa e unica chiamata LLM, passando anche gli esclusi reali.
     const deskExcluded: any[] = Array.isArray(req.body?.excluded)
@@ -3972,7 +3960,7 @@ Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "direct
       });
     }
 
-    const systemInstruction = `Sei un Senior Risk Officer rigoroso ed esperto. Analizza con occhio clinico e linguaggio istituzionale da hedge fund. Non inventare dati e cita sempre le chiavi del fascicolo probatorio (inclusi nearMiss.*, veto.* e calibration.catalystLift.* quando disponibili e con campione sufficiente). Rispondi solo in formato JSON.`;
+    const systemInstruction = AI_DESK_POSTMORTEM_SYSTEM_INSTRUCTION;
 
     // ADDITIVO (P5): versione del prompt e modello viaggiano con la riga di log.
     const deskPromptVersion = deskEvidencePack
@@ -4707,7 +4695,6 @@ app.post('/api/test-openrouter', requireServerApiKey, async (req: Request, res: 
 });
 
 // Analyze Catalyst (Gerarchia: Guardrail deterministici -> OpenRouter -> Fallback Gemini; zero risposte simulate)
-const AI_CATALYST_PROMPT_VERSION = 'ai-catalyst@3';
 
 function readEmpiricalVetoContext(market: 'EU' | 'US', vetoCode: string | null | undefined): string {
   if (!vetoCode) return 'nessun veto attivo';
@@ -4985,16 +4972,10 @@ app.post('/api/analyze-catalyst', requireApiAuth, async (req: Request, res: Resp
       predicateWeightAdjustment.points
     );
 
-    const systemInstruction = `Sei un analista di trading intraday rigoroso. Ricevi dati di mercato già calcolati dal codice e notizie reali con fonti.
-REGOLE TASSATIVE:
-- Usa esclusivamente i dati forniti. Non inventare prezzi, notizie, livelli o statistiche.
-- Non fornire prezzi obiettivo, target o numeri non presenti nei dati.
-- Valuta SOLO il catalizzatore: tipo, direzione, freschezza, affidabilità della fonte, rischi (utili imminenti, notizie già scontate, mercato/futures opposti al titolo).
-- Preferisci rispondere "NESSUN_TRADE" piuttosto che forzare un segnale se le notizie sono generiche, contraddittorie, già scontate, stantie o opposte al regime di mercato/gap.
-- Rispondi "TRADE" solo se esiste un catalizzatore chiaro, fresco e coerente con la direzione operativa e senza rischi ostativi (es. trimestrale odierna, contenziosi, downgrade severo).
-- Indica sempre cosa invalida operativamente la tesi usando i livelli reali forniti.
-- Non promettere mai rendimenti.
-- Rispondi in italiano, rispettando esattamente la struttura JSON specificata.${
+    // ADDITIVO (2026-11-30): il testo base vive in `aiPromptTexts.ts`, cosi' la
+    // versione deriva dall'hash di cio' che il modello legge davvero. Le
+    // direttive di memoria restano dati: non entrano nell'hash.
+    const systemInstruction = `${AI_CATALYST_SYSTEM_INSTRUCTION}${
       activeDirectives
         ? `\n\nDIRETTIVE STATISTICHE VALIDATE DALLA MEMORIA DEL SISTEMA:\n${activeDirectives}`
         : ''
@@ -5040,26 +5021,13 @@ ${verifiedNews
   })
   .join('\n\n')}
 
-REGOLE SUL PESO DELLE NOTIZIE (obbligatorie):
-- Dai punti solo a notizie con eta inferiore a 24h che contengono un evento capace di muovere il prezzo oggi: sorpresa sugli utili, upgrade/downgrade o prezzo obiettivo, contratto/commessa, guidance, M&A/OPA, azione legale o regolatoria, sospensione, aumento di capitale o dividendo straordinario.
-- Una notizia piu vecchia di 24 ore vale 0 punti, anche se molto pertinente: non e' un catalizzatore di oggi.
-- Rassegne, commenti, analisi tecniche e articoli che ripetono notizie gia note valgono 0: sono gia prezzate.
-- Se nessun articolo e' entro 24h, il bonus deve essere 0.
+${AI_CATALYST_NEWS_RULES}
 Tetto di bonus calcolato dal server per questo pool: ${bonusPolicy.ceiling} punti (${bonusPolicy.reason}).
 
 ${VWAP_PROMPT_BLOCK}
 
 ${SETUP_PROMPT_BLOCK}
-Istruzione: Valuta il catalizzatore qualitativo e rispondi ESCLUSIVAMENTE in JSON valido con questi campi:
-decisione: "TRADE" oppure "NESSUN_TRADE"
-direzione: "LONG" oppure "SHORT" oppure "NESSUNA"
-catalizzatore: tipo, freschezza, affidabilità e descrizione del catalizzatore basata solo sulle notizie fornite
-punti_a_favore: array di stringhe
-rischi: array di stringhe (es. utili imminenti, notizie già scontate, futures opposti, rilasci macro imminenti)
-condizioni_invalidazione: array di stringhe con condizioni concrete basate sui dati forniti
-fonti: array di oggetti { title, url, source, time }
-newsBonusScore: numero intero da 0 a 15 (15 per upgrade/contratti/catalizzatori freschi <24h da agenzia primaria; 5-10 per news rilevanti ma moderate; 0 se NESSUN_TRADE o news neutre/scontate)
-confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel contesto tecnico/futures fornito`;
+${AI_CATALYST_OUTPUT_CONTRACT}`;
 
     let parsed: any = null;
     let usedCatalystModel: string | null = null;
