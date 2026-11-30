@@ -5381,6 +5381,21 @@ confidenza: numero intero da 0 a 100 sulla solidità del catalizzatore nel conte
           parsed.vetoSource === 'deterministic' || parsed.vetoSource === 'llm'
             ? parsed.vetoSource
             : null,
+        // ADDITIVO (punto 11): attribuzione strutturata della decisione. Il
+        // punteggio prima/dopo e i predicati che l'hanno spostato restano nel
+        // log, invece di doverli ricostruire dal testo del prompt.
+        attribution: {
+          scoreBefore: candidateSetupScore.total,
+          scoreAfter: setupScoreForPrompt.total,
+          predicateWeight: {
+            enabled: predicateWeightAdjustment.enabled,
+            points: predicateWeightAdjustment.points,
+            applied: predicateWeightAdjustment.applied,
+          },
+          newsBonus: normalizedBonus,
+          directionMatch: dirMatch,
+          regimeMatch: regimeMatch,
+        },
       },
       path.join(process.cwd(), AI_SHADOW_LOG_RELATIVE_PATH)
     );

@@ -116,6 +116,34 @@ export interface AiShadowLogEntry {
    * conosce. `null` se assente: non viene dedotto dal ticker.
    */
   sector?: string | null;
+  /**
+   * ADDITIVO (follow-up punto 11): attribuzione strutturata della decisione.
+   * `memoryRuleIds` dice quali regole sono state iniettate; questo dice quali
+   * hanno spostato il punteggio e di quanto, più i fatti del catalizzatore che
+   * hanno concorso (bonus notizie, allineamento, regime). Senza, l'attribuzione
+   * resta una ricostruzione a posteriori dal testo.
+   */
+  attribution?: AiDecisionAttribution | null;
+}
+
+export interface AiAttributionPredicate {
+  predicateId: string;
+  points: number;
+  liftR: number;
+}
+
+export interface AiDecisionAttribution {
+  /** Punteggio del setup prima/dopo il peso additivo del predicato. */
+  scoreBefore: number | null;
+  scoreAfter: number | null;
+  predicateWeight: {
+    enabled: boolean;
+    points: number;
+    applied: AiAttributionPredicate[];
+  } | null;
+  newsBonus: number | null;
+  directionMatch: string | null;
+  regimeMatch: string | null;
 }
 
 /** Tetto degli id conservati per riga (piu' di cosi' non ne vengono iniettati). */
@@ -127,6 +155,60 @@ export const AI_SHADOW_MAX_MEMORY_RULE_IDS = 8;
  */
 export function normalizeSector(raw: unknown): string | null {
   return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+function finiteOrNull(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+}
+
+/**
+ * Attribuzione: solo campi tipizzati e numeri finiti. Le voci del peso sono
+ * limitate a `AI_SHADOW_MAX_ATTRIBUTION_PREDICATES`; una voce senza id o con
+ * punti non numerici viene scartata invece di diventare `NaN` nel log.
+ */
+export const AI_SHADOW_MAX_ATTRIBUTION_PREDICATES = 8;
+
+export function normalizeAttribution(raw: unknown): AiDecisionAttribution | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const weightRaw = record.predicateWeight;
+  let predicateWeight: AiDecisionAttribution['predicateWeight'] = null;
+  if (weightRaw && typeof weightRaw === 'object') {
+    const weight = weightRaw as Record<string, unknown>;
+    const applied: AiAttributionPredicate[] = [];
+    const list = Array.isArray(weight.applied) ? weight.applied : [];
+    for (const item of list) {
+      if (applied.length >= AI_SHADOW_MAX_ATTRIBUTION_PREDICATES) break;
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Record<string, unknown>;
+      const predicateId = normalizeSector(entry.predicateId);
+      const points = finiteOrNull(entry.points);
+      const liftR = finiteOrNull(entry.liftR);
+      if (predicateId === null || points === null || liftR === null) continue;
+      applied.push({ predicateId, points, liftR });
+    }
+    predicateWeight = {
+      enabled: weight.enabled === true,
+      points: finiteOrNull(weight.points) ?? 0,
+      applied,
+    };
+  }
+  const attribution: AiDecisionAttribution = {
+    scoreBefore: finiteOrNull(record.scoreBefore),
+    scoreAfter: finiteOrNull(record.scoreAfter),
+    predicateWeight,
+    newsBonus: finiteOrNull(record.newsBonus),
+    directionMatch: normalizeSector(record.directionMatch),
+    regimeMatch: normalizeSector(record.regimeMatch),
+  };
+  const meaningful =
+    attribution.scoreBefore !== null ||
+    attribution.scoreAfter !== null ||
+    attribution.predicateWeight !== null ||
+    attribution.newsBonus !== null ||
+    attribution.directionMatch !== null ||
+    attribution.regimeMatch !== null;
+  return meaningful ? attribution : null;
 }
 
 export function normalizeMemoryRuleIds(raw: unknown): string[] | null {
@@ -259,6 +341,7 @@ function normalizeEntries(input: unknown): AiShadowLogEntry[] {
         vetoSource:
           r.vetoSource === 'deterministic' || r.vetoSource === 'llm' ? r.vetoSource : null,
         sector: normalizeSector(r.sector),
+        attribution: normalizeAttribution(r.attribution),
       });
       continue;
     }
@@ -309,6 +392,7 @@ function normalizeEntries(input: unknown): AiShadowLogEntry[] {
       model: typeof r.model === 'string' && r.model.trim().length > 0 ? r.model.trim() : null,
       memoryRuleIds: normalizeMemoryRuleIds(r.memoryRuleIds),
       sector: normalizeSector(r.sector),
+      attribution: normalizeAttribution(r.attribution),
     });
   }
   return out;
