@@ -39,7 +39,11 @@ export interface FirebaseTarget {
 }
 
 export interface ResolveFirebaseTargetOptions {
-  env?: Record<string, string | undefined>;
+  /**
+   * Variabili d'ambiente, sempre passate dal chiamante: questo modulo resta puro
+   * e fuori dal grafo del client (dove `process` non esiste).
+   */
+  env: Record<string, string | undefined>;
   /** Percorso del file locale; default: `firebase-applet-config.json` nella cwd. */
   configPath?: string;
   /** Iniezione per i test: sostituisce `fs.existsSync`. */
@@ -65,8 +69,8 @@ function firstEnv(
   return { value: '', key: null };
 }
 
-export function resolveFirebaseTarget(options: ResolveFirebaseTargetOptions = {}): FirebaseTarget {
-  const env = options.env ?? process.env;
+export function resolveFirebaseTarget(options: ResolveFirebaseTargetOptions): FirebaseTarget {
+  const env = options.env;
   const configPath = options.configPath ?? FIREBASE_APPLET_CONFIG_FILE;
   const fileExists = options.fileExists ?? ((path: string) => fs.existsSync(path));
   const readFile = options.readFile ?? ((path: string) => fs.readFileSync(path, 'utf8'));

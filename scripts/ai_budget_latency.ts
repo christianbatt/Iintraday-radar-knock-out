@@ -141,7 +141,10 @@ interface FirestoreMeasurement {
 }
 
 function firebaseTarget() {
-  return resolveFirebaseTarget({ configPath: path.join(process.cwd(), FIREBASE_APPLET_CONFIG_FILE) });
+  return resolveFirebaseTarget({
+    env: process.env,
+    configPath: path.join(process.cwd(), FIREBASE_APPLET_CONFIG_FILE),
+  });
 }
 
 /**
