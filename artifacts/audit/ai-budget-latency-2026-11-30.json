@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-30T21:49:18.906Z",
+  "iterations": 300,
+  "unit": "millisecondi",
+  "what": {
+    "local_only": "tryReserve con solo ledger locale persistente (include la scrittura del file a ogni consumo).",
+    "shared_memory_adapter": "reserveSharedLlmBudget con adapter transazionale in memoria: costo del nostro codice, NON del round-trip Firestore.",
+    "wrapper_shared": "tryReserve completo con store condiviso in memoria: wrapper del budget di richiesta + specchio locale.",
+    "timeout_path": "adapter che non risponde: attesa del timeout (1.5 s) + fallback locale. E' il caso peggiore dichiarato."
+  },
+  "results": {
+    "local_only": {
+      "n": 300,
+      "p50": 0.155,
+      "p95": 0.227,
+      "p99": 0.641,
+      "max": 0.792,
+      "mean": 0.166
+    },
+    "shared_memory_adapter": {
+      "n": 300,
+      "p50": 0.064,
+      "p95": 0.109,
+      "p99": 0.238,
+      "max": 0.56,
+      "mean": 0.066
+    },
+    "wrapper_shared": {
+      "n": 300,
+      "p50": 0.227,
+      "p95": 0.323,
+      "p99": 0.588,
+      "max": 1.958,
+      "mean": 0.243
+    },
+    "timeout_path": {
+      "n": 3,
+      "p50": 1501.856,
+      "p95": 1502.218,
+      "p99": 1502.218,
+      "max": 1502.218,
+      "mean": 1501.472
+    }
+  },
+  "firestore": {
+    "measured": false,
+    "reason": "Nessuna credenziale Firebase (GOOGLE_APPLICATION_CREDENTIALS / FIREBASE_*) e nessun emulator in questo ambiente: il round-trip di una transazione Firestore reale non e' misurato. Il criterio di stop del follow-up #3 resta aperto."
+  }
+}

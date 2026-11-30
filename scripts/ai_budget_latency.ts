@@ -1,0 +1,263 @@
+/**
+ * MISURA DELLA LATENZA AGGIUNTA DAL BUDGET LLM CONDIVISO (follow-up #3).
+ *
+ * Il follow-up #3 aveva un criterio di stop dichiarato: "se Firestore aggiunge
+ * latenza al percorso caldo". Qui si misura cosa e' misurabile in questo
+ * ambiente, e si dichiara cosa non lo e'.
+ *
+ * Misure:
+ * 1. `local_only` — `tryReserve()` senza store condiviso (baseline del ledger
+ *    locale persistente, che include la scrittura del file).
+ * 2. `shared_memory_adapter` — `reserveSharedLlmBudget` con un adapter
+ *    transazionale in memoria: e' il costo del NOSTRO codice (sanitizzazione,
+ *    decisione, wrapper, timer), non il round-trip Firestore.
+ * 3. `wrapper_shared` — lo stesso passaggio attraverso `tryReserve()`, quindi
+ *    include il wrapper del budget di richiesta e lo specchio locale.
+ * 4. `timeout_path` — un adapter che non risponde mai: misura il costo del
+ *    degrado fail-open (attesa del timeout + decisione locale).
+ *
+ * NON misurato qui: il round-trip di una transazione Firestore reale. In questo
+ * ambiente non ci sono credenziali Firebase (`GOOGLE_APPLICATION_CREDENTIALS`,
+ * `FIREBASE_*`) ne' un emulator: il report lo dichiara con `firestore.measured
+ * = false` invece di inventare un numero. Lo script accetta `--firestore` per
+ * documentare l'intenzione, ma senza credenziali lo salta dichiarandolo.
+ *
+ * Uso:
+ *   npx tsx scripts/ai_budget_latency.ts
+ *   npx tsx scripts/ai_budget_latency.ts --n=500
+ *   npx tsx scripts/ai_budget_latency.ts --json
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  createPersistentAiLlmBudgetLedger,
+  createSharedAwareRequestBudget,
+  openPersistentAiLlmRequest,
+  resetAiLlmBudgetSharedStatsForTest,
+} from '../src/server/aiLlmBudgetStore';
+import {
+  reserveSharedLlmBudget,
+  type AiLlmBudgetSharedAdapter,
+  type AiLlmBudgetTransaction,
+} from '../src/server/aiLlmBudgetShared';
+
+const REPORT_PATH = 'artifacts/audit/ai-budget-latency-2026-11-30.json';
+
+interface Stats {
+  n: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+  mean: number;
+}
+
+function argValue(name: string): string | null {
+  const prefix = `--${name}=`;
+  const hit = process.argv.find((arg) => arg.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : null;
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[index];
+}
+
+function stats(samples: number[]): Stats {
+  const sorted = [...samples].sort((a, b) => a - b);
+  const mean = samples.reduce((acc, value) => acc + value, 0) / samples.length;
+  return {
+    n: samples.length,
+    p50: +percentile(sorted, 50).toFixed(3),
+    p95: +percentile(sorted, 95).toFixed(3),
+    p99: +percentile(sorted, 99).toFixed(3),
+    max: +Math.max(...samples).toFixed(3),
+    mean: +mean.toFixed(3),
+  };
+}
+
+function memoryAdapter(): AiLlmBudgetSharedAdapter {
+  const docs = new Map<string, Record<string, unknown>>();
+  let chain: Promise<unknown> = Promise.resolve();
+  return {
+    runTransaction<T>(fn: (tx: AiLlmBudgetTransaction) => Promise<T>): Promise<T> {
+      const run = async (): Promise<T> => {
+        const writes: Array<{ path: string; data: Record<string, unknown> }> = [];
+        const tx: AiLlmBudgetTransaction = {
+          async get(docPath: string) {
+            const doc = docs.get(docPath);
+            return doc ? JSON.parse(JSON.stringify(doc)) : null;
+          },
+          set(docPath: string, data: Record<string, unknown>) {
+            writes.push({ path: docPath, data: JSON.parse(JSON.stringify(data)) });
+          },
+        };
+        const out = await fn(tx);
+        for (const write of writes) docs.set(write.path, write.data);
+        return out;
+      };
+      const result = chain.then(run, run);
+      chain = result.then(
+        () => undefined,
+        () => undefined
+      );
+      return result;
+    },
+  };
+}
+
+function hangingAdapter(): AiLlmBudgetSharedAdapter {
+  return { runTransaction: () => new Promise(() => {}) };
+}
+
+function freshLedger(tmpDir: string, name: string, n: number) {
+  return createPersistentAiLlmBudgetLedger(path.join(tmpDir, `${name}.json`), {
+    maxCallsPerRequest: n + 10,
+    maxCallsPerUser: n + 10,
+    userWindowMs: 60 * 60 * 1000,
+  });
+}
+
+async function main(): Promise<void> {
+  const n = Math.max(20, Math.min(2000, Number(argValue('n') ?? '300') || 300));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-budget-latency-'));
+  try {
+    resetAiLlmBudgetSharedStatsForTest();
+    const adapter = memoryAdapter();
+    let localOnly: Stats;
+    let sharedMemory: Stats;
+    let wrapperShared: Stats;
+    let timeoutPath: Stats;
+
+    // 1. Baseline: solo ledger locale.
+    {
+      const ledger = freshLedger(tmpDir, 'local', n);
+      const budget = openPersistentAiLlmRequest('latency-local', {
+        adapter: null,
+        localLedger: ledger,
+        maxCallsPerRequest: n + 10,
+        maxCallsPerUser: n + 10,
+      });
+      const samples: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        const t0 = performance.now();
+        await budget.tryReserve();
+        samples.push(performance.now() - t0);
+      }
+      localOnly = stats(samples);
+    }
+
+    // 2. reserveSharedLlmBudget con adapter in memoria (costo del nostro codice).
+    {
+      const samples: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        const t0 = performance.now();
+        await reserveSharedLlmBudget(adapter, 'latency-shared', {
+          maxCallsPerUser: n + 10,
+          windowMs: 60 * 60 * 1000,
+        });
+        samples.push(performance.now() - t0);
+      }
+      sharedMemory = stats(samples);
+    }
+
+    // 3. Percorso completo tryReserve con store condiviso.
+    {
+      const ledger = freshLedger(tmpDir, 'wrapper', n);
+      const budget = createSharedAwareRequestBudget(
+        ledger.openRequest('latency-wrapper'),
+        'latency-wrapper',
+        {
+          adapter,
+          localLedger: ledger,
+          maxCallsPerRequest: n + 10,
+          maxCallsPerUser: n + 10,
+          userWindowMs: 60 * 60 * 1000,
+        }
+      );
+      const samples: number[] = [];
+      for (let i = 0; i < n; i += 1) {
+        const t0 = performance.now();
+        await budget.tryReserve();
+        samples.push(performance.now() - t0);
+      }
+      wrapperShared = stats(samples);
+    }
+
+    // 4. Degrado fail-open: adapter che non risponde, timeout dichiarato.
+    {
+      const ledger = freshLedger(tmpDir, 'timeout', 5);
+      const budget = openPersistentAiLlmRequest('latency-timeout', {
+        adapter: hangingAdapter(),
+        localLedger: ledger,
+        maxCallsPerRequest: 5,
+        maxCallsPerUser: 5,
+      });
+      const samples: number[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        // Il timer del timeout in produzione e' `unref()` (non tiene vivo il
+        // processo): qui serve un keep-alive, altrimenti Node uscirebbe prima
+        // che il degrado si misuri.
+        const keepAlive = setTimeout(() => {}, 5_000);
+        const t0 = performance.now();
+        const decision = await budget.tryReserve();
+        samples.push(performance.now() - t0);
+        clearTimeout(keepAlive);
+        if (!decision.ok) throw new Error('fallback inatteso: il ledger locale deve concedere');
+      }
+      timeoutPath = stats(samples);
+    }
+
+    const report = {
+      version: 1,
+      generatedAt: new Date().toISOString(),
+      iterations: n,
+      unit: 'millisecondi',
+      what: {
+        local_only:
+          'tryReserve con solo ledger locale persistente (include la scrittura del file a ogni consumo).',
+        shared_memory_adapter:
+          'reserveSharedLlmBudget con adapter transazionale in memoria: costo del nostro codice, NON del round-trip Firestore.',
+        wrapper_shared:
+          'tryReserve completo con store condiviso in memoria: wrapper del budget di richiesta + specchio locale.',
+        timeout_path:
+          'adapter che non risponde: attesa del timeout (1.5 s) + fallback locale. E\' il caso peggiore dichiarato.',
+      },
+      results: { local_only: localOnly, shared_memory_adapter: sharedMemory, wrapper_shared: wrapperShared, timeout_path: timeoutPath },
+      firestore: {
+        measured: false,
+        reason:
+          'Nessuna credenziale Firebase (GOOGLE_APPLICATION_CREDENTIALS / FIREBASE_*) e nessun emulator in questo ambiente: il round-trip di una transazione Firestore reale non e\' misurato. Il criterio di stop del follow-up #3 resta aperto.',
+      },
+    };
+
+    fs.mkdirSync(path.dirname(REPORT_PATH), { recursive: true });
+    fs.writeFileSync(REPORT_PATH, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+
+    if (process.argv.includes('--json')) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      const print = (label: string, value: Stats) =>
+        console.log(
+          `${label.padEnd(26)} n=${String(value.n).padStart(4)}  p50=${value.p50.toFixed(3)}ms  p95=${value.p95.toFixed(3)}ms  p99=${value.p99.toFixed(3)}ms  max=${value.max.toFixed(3)}ms`
+        );
+      print('local_only', localOnly);
+      print('shared_memory_adapter', sharedMemory);
+      print('wrapper_shared', wrapperShared);
+      print('timeout_path', timeoutPath);
+      console.log('firestore reale: NON misurato (nessuna credenziale/emulator)');
+      console.log(`report: ${REPORT_PATH}`);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

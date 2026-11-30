@@ -65,7 +65,9 @@
     "news:lift": "tsx scripts/news_bonus_lift.ts",
     "learning:nightly": "tsx scripts/nightly_learning.ts",
     "test:validator-mc": "tsx scripts/validator_mc.ts",
-    "audit:cost-per-row": "tsx scripts/ai_cost_per_row.ts"
+    "audit:cost-per-row": "tsx scripts/ai_cost_per_row.ts",
+    "audit:budget-latency": "tsx scripts/ai_budget_latency.ts",
+    "shadow:v1live-bars": "tsx scripts/shadow_v1_live_backfill_bars.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
