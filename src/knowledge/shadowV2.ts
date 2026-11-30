@@ -21,6 +21,11 @@ import { IND_BAR_MS, TRADING_PARAMS } from '../config/tradingParams';
 import type { IndicatorBarInput } from '../types/radar';
 import { atrSeries, computeSupertrend, exchangeDate, exchangeMinutes, filterRegularSessionBars } from '../utils/indicators';
 import { getExchangeDateStr } from '../utils/timezone';
+import { koLeverageCapFor } from '../config/koLeverageCap';
+import {
+  normalizeShadowV2Variant,
+  type ShadowV2Variant,
+} from './shadowV2Experiment';
 
 export const SHADOW_V2_BAR_MS = IND_BAR_MS; // 5 * 60_000
 
@@ -501,7 +506,8 @@ export function selectShadowV2KoLeverage(
   entryPrice: number,
   structuralStop: number,
   atr5m: number,
-  direction: ShadowV2Direction
+  direction: ShadowV2Direction,
+  options: { maxLeverage?: number | null } = {}
 ): { leverage: number | null; barrier: number | null; reason: string | null } {
   if (!(entryPrice > 0) || !(atr5m > 0)) {
     return { leverage: null, barrier: null, reason: 'INVALID_PRICE_OR_ATR' };
@@ -515,7 +521,13 @@ export function selectShadowV2KoLeverage(
     atr5m * SHADOW_V2_HYPOTHESES.KO_MIN_ATR_MULT
   );
   const minFrac = minDist / entryPrice;
-  const descendingGrid = [...SHADOW_V2_HYPOTHESES.LEVERAGE_GRID].sort((a, b) => b - a);
+  // Tetto facoltativo (esperimento alta beta): la griglia resta la stessa, si
+  // scartano solo le leve sopra il tetto. Senza `maxLeverage` nulla cambia.
+  const maxLeverage =
+    typeof options.maxLeverage === 'number' && options.maxLeverage > 0 ? options.maxLeverage : null;
+  const descendingGrid = [...SHADOW_V2_HYPOTHESES.LEVERAGE_GRID]
+    .filter((lev) => maxLeverage === null || lev <= maxLeverage)
+    .sort((a, b) => b - a);
   for (const lev of descendingGrid) {
     const koFrac = 1 / lev;
     if (koFrac >= minFrac) {
@@ -541,9 +553,18 @@ export function evaluateShadowV2OnBars(
   ticker: string,
   market: 'EU' | 'US',
   rawBars: readonly IndicatorBarInput[],
-  options: { nowMs?: number } = {}
+  options: { nowMs?: number; variant?: Partial<ShadowV2Variant> & { id: string } } = {}
 ): ShadowV2Record[] {
   const nowMs = options.nowMs ?? Date.now();
+  // Variante pre-registrata (default: controllo, cioe' le costanti di modulo).
+  // Una variante fuori intervallo viene ignorata: meglio il controllo di un
+  // esperimento silenziosamente sbagliato.
+  const variant =
+    options.variant == null
+      ? null
+      : normalizeShadowV2Variant(options.variant) ?? null;
+  const targetR = variant?.targetR ?? SHADOW_V2_HYPOTHESES.TARGET_R;
+  const verticalBars = variant?.verticalBars ?? SHADOW_V2_HYPOTHESES.VERTICAL_BARS;
   const regularSorted = filterRegularSessionBars(rawBars, market);
   const closed = filterClosedBarsV2(regularSorted, nowMs, SHADOW_V2_BAR_MS);
   if (closed.length < SHADOW_V2_HYPOTHESES.WARMUP_MIN_BARS) {
@@ -811,7 +832,9 @@ export function evaluateShadowV2OnBars(
 
     const koSelection =
       blockedReason == null
-        ? selectShadowV2KoLeverage(entryPrice, structuralStop, a, direction)
+        ? selectShadowV2KoLeverage(entryPrice, structuralStop, a, direction, {
+            maxLeverage: variant?.capLeverage ? koLeverageCapFor(ticker) : null,
+          })
         : { leverage: null, barrier: null, reason: blockedReason };
 
     if (blockedReason == null && koSelection.reason != null) {
@@ -858,7 +881,7 @@ export function evaluateShadowV2OnBars(
         refSignalClose: +refSignalClose.toFixed(4),
         entryPrice: +entryPrice.toFixed(4),
         structuralStop,
-        target1: riskDist > 0 ? +(entryPrice + dir * SHADOW_V2_HYPOTHESES.TARGET_R * riskDist).toFixed(4) : null,
+        target1: riskDist > 0 ? +(entryPrice + dir * targetR * riskDist).toFixed(4) : null,
         riskDist: riskDist > 0 ? +riskDist.toFixed(4) : null,
         leverage: koSelection.leverage,
         koBarrier: koSelection.barrier,
@@ -882,7 +905,7 @@ export function evaluateShadowV2OnBars(
       continue;
     }
 
-    const target1 = +(entryPrice + dir * SHADOW_V2_HYPOTHESES.TARGET_R * riskDist).toFixed(4);
+    const target1 = +(entryPrice + dir * targetR * riskDist).toFixed(4);
     const barrier = koSelection.barrier;
     const closeLimitMin = sessionCloseMinutes(market) - SHADOW_V2_HYPOTHESES.EXIT_BEFORE_CLOSE_MIN;
 
@@ -893,7 +916,7 @@ export function evaluateShadowV2OnBars(
     let barsHeld = 0;
 
     const entryIdx = i + 1;
-    const maxIdx = Math.min(closed.length - 1, entryIdx + SHADOW_V2_HYPOTHESES.VERTICAL_BARS - 1);
+    const maxIdx = Math.min(closed.length - 1, entryIdx + verticalBars - 1);
 
     for (let k = entryIdx; k <= maxIdx; k++) {
       const barK = closed[k];
@@ -972,7 +995,7 @@ export function evaluateShadowV2OnBars(
       }
 
       const barMin = exchangeMinutes(barK.t, market);
-      const isLastInVertical = k === entryIdx + SHADOW_V2_HYPOTHESES.VERTICAL_BARS - 1;
+      const isLastInVertical = k === entryIdx + verticalBars - 1;
       if (isLastInVertical || barMin >= closeLimitMin) {
         outcome = 'TIME_BARRIER';
         exitBarTs = barK.t;
@@ -1069,7 +1092,7 @@ export function evaluateShadowV2OnBars(
           break;
         }
         // A 90 minuti (barra 18): estende fino a 120m solo se in trend positivo > +0.25R
-        if (altBarsHeld === SHADOW_V2_HYPOTHESES.VERTICAL_BARS && closeR <= 0.25) {
+        if (altBarsHeld === verticalBars && closeR <= 0.25) {
           altOutcome = 'TIME_BARRIER';
           altExitPrice = barK.c;
           break;

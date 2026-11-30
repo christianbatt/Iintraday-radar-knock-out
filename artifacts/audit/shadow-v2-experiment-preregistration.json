@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "registeredAt": "2026-11-30T23:49:54.948Z",
+  "registeredBeforeLooking": true,
+  "origin": "richiesta esplicita del 2026-12-01: parametrizzare V2 e confrontare senza cambiare i default",
+  "control": {
+    "id": "control",
+    "targetR": 1.35,
+    "verticalBars": 18,
+    "capLeverage": false
+  },
+  "controlMatchesHypotheses": {
+    "targetR": true,
+    "verticalBars": true
+  },
+  "variants": [
+    {
+      "id": "control",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": false
+    },
+    {
+      "id": "target-1.0",
+      "targetR": 1,
+      "verticalBars": 18,
+      "capLeverage": false
+    },
+    {
+      "id": "target-1.6",
+      "targetR": 1.6,
+      "verticalBars": 18,
+      "capLeverage": false
+    },
+    {
+      "id": "vertical-12",
+      "targetR": 1.35,
+      "verticalBars": 12,
+      "capLeverage": false
+    },
+    {
+      "id": "vertical-24",
+      "targetR": 1.35,
+      "verticalBars": 24,
+      "capLeverage": false
+    },
+    {
+      "id": "leverage-cap",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": true
+    }
+  ],
+  "primaryMetric": "R netto medio per trade risolto a rischio 50 EUR (fee 2 EUR = 0,04 R) su barre 5m reali",
+  "secondaryMetrics": [
+    "R lordo medio",
+    "win rate",
+    "R netto a rischio 25 EUR",
+    "intervallo bootstrap a cluster per sessione (2000 repliche, seed 20261201)"
+  ],
+  "decisionRule": [
+    "la variante si promuove solo se l IC95 per sessione del R netto a 50 EUR sta tutto sopra 0",
+    "e se il segno e coerente in almeno due dei gruppi EU/US × LONG/SHORT con n >= 10",
+    "altrimenti resta spenta: con meno di 8 settimane di dati il confronto e descrittivo"
+  ],
+  "evaluationWindow": "solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono",
+  "leakageNote": "le barre disponibili coprono le sessioni gia osservate: fino a quando non esistono sessioni successive, outOfSample ha 0 righe",
+  "seed": 20261201
+}

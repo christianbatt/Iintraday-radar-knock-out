@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { IndicatorBarInput, RawQuoteData } from '../types/radar';
+import { activeShadowV2Variant } from '../knowledge/shadowV2Experiment';
 import {
   evaluateShadowV2OnBars,
   SHADOW_V2_BAR_MS,
@@ -283,7 +284,12 @@ export function observeShadowV2Scan(
       if (scanTickers.size > 0 && !scanTickers.has(entry.ticker) && !openTickers.has(entry.ticker)) {
         continue;
       }
-      const computed = evaluateShadowV2OnBars(entry.ticker, entry.market, entry.bars, { nowMs });
+      // Esperimento spento di default: senza SHADOW_V2_EXPERIMENT=1 e un id di
+      // variante registrato, qui arriva il controllo e il comportamento non cambia.
+      const computed = evaluateShadowV2OnBars(entry.ticker, entry.market, entry.bars, {
+        nowMs,
+        variant: activeShadowV2Variant(process.env),
+      });
       for (const rec of computed) {
         const prev = byId.get(rec.id);
         if (!prev) {

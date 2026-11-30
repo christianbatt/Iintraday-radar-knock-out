@@ -91,6 +91,8 @@ Il modello opera secondo vincoli etici e professionali ferrei:
 - **Soglia ADR USA anche nella UI**: `App.tsx` passa `ADR_MAX_US` (0,78) come lo scanner Shadow V1-live, invece del valore EU (0,60).
 - **Registro scarti ripulito**: i candidati senza ORB (G2) non vengono più registrati come scarti, perché i loro livelli erano un micro-stop fittizio allo 0,20% e non un setup; le 20 righe già presenti sono state rimosse con `npm run shadow:v1rejected-cleanup` (report in `artifacts/audit/rejected-cleanup-2026-12-01.json`).
 - **`SPCX` rimosso dal paniere** (SpaceX non è quotata) e **Finnhub non riceve più il ticker EU senza suffisso**: prima poteva rispondere l'omologo USA in dollari sullo stesso simbolo.
+- **Esperimenti Shadow V2 spenti di default.** Le varianti sono pre-registrate in `src/knowledge/shadowV2Experiment.ts` (target 1,0 e 1,6 R, barriera verticale 12 e 24 barre, tetto leva KO) e il percorso live resta il controllo finché non si impostano **entrambi** `SHADOW_V2_EXPERIMENT=1` e `SHADOW_V2_VARIANT=<id>`. Il confronto si esegue con `npm run audit:v2-variants`: la prima esecuzione scrive la pre-registrazione (`artifacts/audit/shadow-v2-experiment-preregistration.json`) e da quel momento decide solo l'out-of-sample, cioè le sessioni successive alla registrazione; oggi sono zero e il report lo dice.
+- **Tetto leva KO per titoli ad alta beta** (`src/config/koLeverageCap.ts`): 10x su MSTR, COIN, SMCI, MARA, HOOD e 15x su NVDA, TSLA, AMD, ARM, MU, PLTR, AVGO, NFLX. Si applica solo con la variante `leverage-cap`: senza, nulla cambia.
 
 ---
 

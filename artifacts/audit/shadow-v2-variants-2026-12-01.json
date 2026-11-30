@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-30T23:49:54.948Z",
+  "preregistration": "artifacts/audit/shadow-v2-experiment-preregistration.json",
+  "registeredAt": "2026-11-30T23:49:54.948Z",
+  "windowStartDate": "2026-11-30",
+  "bars": {
+    "tickers": 40,
+    "lastBarIso": "2026-11-25T20:55:00.000Z",
+    "evaluatedAtIso": "2026-11-25T21:00:00.000Z",
+    "source": "artifacts/shadow_v2/bars.json"
+  },
+  "flags": {
+    "liveDefault": "control (SHADOW_V2_EXPERIMENT non impostato)",
+    "liveSwitch": "SHADOW_V2_EXPERIMENT=1 + SHADOW_V2_VARIANT=<id>"
+  },
+  "decisionPossible": false,
+  "outOfSampleNote": "Le sessioni successive alla registrazione non esistono ancora: il verdetto si legge qui, e per ora e vuoto per costruzione.",
+  "outOfSample": [
+    {
+      "id": "control",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    },
+    {
+      "id": "target-1.0",
+      "targetR": 1,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    },
+    {
+      "id": "target-1.6",
+      "targetR": 1.6,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    },
+    {
+      "id": "vertical-12",
+      "targetR": 1.35,
+      "verticalBars": 12,
+      "capLeverage": false,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    },
+    {
+      "id": "vertical-24",
+      "targetR": 1.35,
+      "verticalBars": 24,
+      "capLeverage": false,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    },
+    {
+      "id": "leverage-cap",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": true,
+      "n": 0,
+      "days": 0,
+      "winRatePct": 0,
+      "meanGross": 0,
+      "meanNet": {
+        "25": 0,
+        "50": 0
+      },
+      "meanNetCi95": {}
+    }
+  ],
+  "inSample": [
+    {
+      "id": "control",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 49,
+      "meanGross": 0.0873,
+      "meanNet": {
+        "25": -0.0275,
+        "50": 0.0125
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.2715,
+          0.1527
+        ],
+        "50": [
+          -0.2315,
+          0.1927
+        ]
+      }
+    },
+    {
+      "id": "target-1.0",
+      "targetR": 1,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 51,
+      "meanGross": 0.0933,
+      "meanNet": {
+        "25": -0.0215,
+        "50": 0.0185
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.2865,
+          0.1714
+        ],
+        "50": [
+          -0.2465,
+          0.2114
+        ]
+      }
+    },
+    {
+      "id": "target-1.6",
+      "targetR": 1.6,
+      "verticalBars": 18,
+      "capLeverage": false,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 49,
+      "meanGross": 0.1122,
+      "meanNet": {
+        "25": -0.0026,
+        "50": 0.0374
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.252,
+          0.1738
+        ],
+        "50": [
+          -0.212,
+          0.2138
+        ]
+      }
+    },
+    {
+      "id": "vertical-12",
+      "targetR": 1.35,
+      "verticalBars": 12,
+      "capLeverage": false,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 51,
+      "meanGross": 0.0645,
+      "meanNet": {
+        "25": -0.0503,
+        "50": -0.0103
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.3064,
+          0.1635
+        ],
+        "50": [
+          -0.2664,
+          0.2035
+        ]
+      }
+    },
+    {
+      "id": "vertical-24",
+      "targetR": 1.35,
+      "verticalBars": 24,
+      "capLeverage": false,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 51,
+      "meanGross": 0.1018,
+      "meanNet": {
+        "25": -0.0131,
+        "50": 0.0269
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.2965,
+          0.196
+        ],
+        "50": [
+          -0.2565,
+          0.236
+        ]
+      }
+    },
+    {
+      "id": "leverage-cap",
+      "targetR": 1.35,
+      "verticalBars": 18,
+      "capLeverage": true,
+      "n": 49,
+      "days": 8,
+      "winRatePct": 49,
+      "meanGross": 0.0873,
+      "meanNet": {
+        "25": -0.0297,
+        "50": 0.0103
+      },
+      "meanNetCi95": {
+        "25": [
+          -0.267,
+          0.1459
+        ],
+        "50": [
+          -0.227,
+          0.1859
+        ]
+      }
+    }
+  ]
+}

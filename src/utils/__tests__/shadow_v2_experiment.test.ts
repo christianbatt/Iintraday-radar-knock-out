@@ -1,0 +1,94 @@
+/**
+ * Esperimenti Shadow V2: varianti pre-registrate e tetto leva KO.
+ *
+ * Quello che questi test devono impedire:
+ * 1. che il controllo diverge dalle ipotesi di modulo senza che nessuno se ne
+ *    accorga (il runner confronta le varianti col controllo);
+ * 2. che una variante sbagliata entri nel percorso live per un flag dimenticato;
+ * 3. che il tetto leva cambi qualcosa quando non e' chiesto.
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { SHADOW_V2_HYPOTHESES, selectShadowV2KoLeverage } from '../../knowledge/shadowV2';
+import {
+  SHADOW_V2_CONTROL_TARGET_R,
+  SHADOW_V2_CONTROL_VARIANT,
+  SHADOW_V2_CONTROL_VERTICAL_BARS,
+  SHADOW_V2_REGISTERED_VARIANTS,
+  activeShadowV2Variant,
+  normalizeShadowV2Variant,
+  shadowV2VariantById,
+} from '../../knowledge/shadowV2Experiment';
+import { applyKoLeverageCap, koLeverageCapFor } from '../../config/koLeverageCap';
+
+test('il controllo coincide con le ipotesi di modulo', () => {
+  assert.equal(SHADOW_V2_CONTROL_TARGET_R, SHADOW_V2_HYPOTHESES.TARGET_R);
+  assert.equal(SHADOW_V2_CONTROL_VERTICAL_BARS, SHADOW_V2_HYPOTHESES.VERTICAL_BARS);
+  assert.equal(SHADOW_V2_CONTROL_VARIANT.capLeverage, false);
+});
+
+test('varianti registrate: target 1,0 e 1,6, barriere 12 e 24, tetto leva', () => {
+  const ids = SHADOW_V2_REGISTERED_VARIANTS.map((variant) => variant.id).sort();
+  assert.deepEqual(ids, ['leverage-cap', 'target-1.0', 'target-1.6', 'vertical-12', 'vertical-24']);
+  assert.equal(shadowV2VariantById('target-1.0')?.targetR, 1.0);
+  assert.equal(shadowV2VariantById('target-1.6')?.targetR, 1.6);
+  assert.equal(shadowV2VariantById('vertical-12')?.verticalBars, 12);
+  assert.equal(shadowV2VariantById('vertical-24')?.verticalBars, 24);
+  assert.equal(shadowV2VariantById('leverage-cap')?.capLeverage, true);
+  assert.equal(shadowV2VariantById('inesistente'), null);
+});
+
+test('normalizzazione: limiti espliciti, niente correzioni silenziose', () => {
+  assert.equal(normalizeShadowV2Variant({ id: 'x', targetR: 0.4, verticalBars: 18 }), null);
+  assert.equal(normalizeShadowV2Variant({ id: 'x', targetR: 3.5, verticalBars: 18 }), null);
+  assert.equal(normalizeShadowV2Variant({ id: 'x', targetR: 1.0, verticalBars: 5 }), null);
+  assert.equal(normalizeShadowV2Variant({ id: 'x', targetR: 1.0, verticalBars: 49 }), null);
+  assert.equal(normalizeShadowV2Variant({ id: 'x', targetR: 1.0, verticalBars: 18.5 }), null);
+  assert.deepEqual(normalizeShadowV2Variant({ id: 'x', targetR: 1.0, verticalBars: 12 }), {
+    id: 'x',
+    targetR: 1.0,
+    verticalBars: 12,
+    capLeverage: false,
+  });
+});
+
+test('percorso live: spento di default, serve il doppio interruttore', () => {
+  assert.equal(activeShadowV2Variant({}).id, 'control');
+  assert.equal(activeShadowV2Variant({ SHADOW_V2_EXPERIMENT: '1' }).id, 'control');
+  assert.equal(activeShadowV2Variant({ SHADOW_V2_VARIANT: 'target-1.0' }).id, 'control');
+  assert.equal(
+    activeShadowV2Variant({ SHADOW_V2_EXPERIMENT: '1', SHADOW_V2_VARIANT: 'target-1.0' }).id,
+    'target-1.0'
+  );
+  assert.equal(
+    activeShadowV2Variant({ SHADOW_V2_EXPERIMENT: '1', SHADOW_V2_VARIANT: 'boh' }).id,
+    'control'
+  );
+});
+
+test('tetto leva: mappa per ticker e nessun effetto sui titoli normali', () => {
+  assert.equal(koLeverageCapFor('MSTR'), 10);
+  assert.equal(koLeverageCapFor(' nvda '), 15);
+  assert.equal(koLeverageCapFor('SAP.DE'), null);
+  assert.deepEqual(applyKoLeverageCap('MSTR', 25), { leverage: 10, cap: 10, capped: true });
+  assert.deepEqual(applyKoLeverageCap('NVDA', 25), { leverage: 15, cap: 15, capped: true });
+  assert.deepEqual(applyKoLeverageCap('SAP.DE', 25), { leverage: 25, cap: null, capped: false });
+  assert.deepEqual(applyKoLeverageCap('MSTR', 7), { leverage: 7, cap: 10, capped: false });
+  assert.deepEqual(applyKoLeverageCap('MSTR', null), { leverage: null, cap: 10, capped: false });
+});
+
+test('selezione KO: il tetto sceglie la leva massima ammessa, senza tetto resta 25x', () => {
+  const free = selectShadowV2KoLeverage(100, 98.5, 0.4, 'LONG');
+  assert.equal(free.leverage, 25);
+  const capped15 = selectShadowV2KoLeverage(100, 98.5, 0.4, 'LONG', { maxLeverage: 15 });
+  assert.equal(capped15.leverage, 15);
+  const capped10 = selectShadowV2KoLeverage(100, 98.5, 0.4, 'LONG', { maxLeverage: 10 });
+  assert.equal(capped10.leverage, 10);
+  assert.ok(capped10.barrier !== null && capped10.barrier < free.barrier!);
+  // Tetto impossibile (sotto la leva minima che rispetta il buffer): blocca, non inventa.
+  const tooTight = selectShadowV2KoLeverage(100, 98.5, 0.4, 'LONG', { maxLeverage: 3 });
+  assert.equal(tooTight.leverage, null);
+  assert.equal(tooTight.reason, 'KO_BARRIER_TOO_CLOSE');
+});
