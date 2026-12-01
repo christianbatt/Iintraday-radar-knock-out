@@ -15,6 +15,7 @@ import {
   evaluateShadowV2Rule,
   filterClosedBarsV2,
   mulberry32,
+  readShadowV2NetCi95,
   selectShadowV2KoLeverage,
   SHADOW_V2_BAR_MS,
   SHADOW_V2_HYPOTHESES,
@@ -315,6 +316,23 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     );
     assert.equal(twoSessions.meanRNetCi95, null);
     assert.equal(twoSessions.meanRNet, 0.25);
+  });
+
+  it('T2-undecies: lettura unica dell IC95 — un solo testo per pannello e fascicolo', () => {
+    const inside = readShadowV2NetCi95([-0.34, 0.06]);
+    assert.equal(inside.state, 'contains-zero');
+    assert.ok(inside.text.includes('Nessuna evidenza di edge'));
+
+    const outside = readShadowV2NetCi95([0.02, 0.4]);
+    assert.equal(outside.state, 'excludes-zero');
+    assert.ok(outside.text.includes('fuori'));
+    assert.ok(!outside.text.includes('evidenza di edge'));
+
+    for (const missing of [null, undefined, [Number.NaN, 0.1] as [number, number]]) {
+      const reading = readShadowV2NetCi95(missing);
+      assert.equal(reading.state, 'not-estimable');
+      assert.ok(reading.text.includes('non stimabile'));
+    }
   });
 
   it('T2-decies: il pannello rende la card IC95 del R netto medio', async () => {

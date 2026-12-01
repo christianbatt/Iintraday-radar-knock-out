@@ -333,7 +333,7 @@ describe('aiEvidencePack — near miss, Shadow V1-live, Shadow V2', () => {
     );
     // Lo zero e' dentro: il fascicolo lo dice a parole, non solo con il p-value.
     assert.ok(
-      prompt.text.includes('contiene lo zero su 70 risolti: nessuna evidenza di edge'),
+      prompt.text.includes('su 70 risolti. Nessuna evidenza di edge'),
       pack.notes.join(' | ')
     );
   });
@@ -346,7 +346,7 @@ describe('aiEvidencePack — near miss, Shadow V1-live, Shadow V2', () => {
     assert.equal(pack.sections.shadowV2?.meanRNetCi95, null);
     assert.equal(indexAiEvidence(pack).get('shadowV2.meanRNetCi95Low')?.value, null);
     assert.ok(
-      pack.notes.some((note) => note.includes('IC95 del R netto medio non stimabile')),
+      pack.notes.some((note) => note.includes('Intervallo non stimabile: nessun giudizio di edge')),
       pack.notes.join(' | ')
     );
   });

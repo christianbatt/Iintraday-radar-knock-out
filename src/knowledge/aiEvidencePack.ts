@@ -24,6 +24,7 @@
  */
 
 import type { ExcludedSetupRecord, TradeJournalEntry } from '../types/radar';
+import { readShadowV2NetCi95 } from './shadowV2';
 
 /** Versione dello schema: cambia solo con modifiche incompatibili. */
 export const AI_EVIDENCE_PACK_VERSION = 'ai-evidence@1';
@@ -945,19 +946,15 @@ export function buildAiEvidencePack(input: AiEvidencePackInput): AiEvidencePack 
 
   const shadowV1Live = normalizeShadowV1Live(input?.shadowV1Live);
   const shadowV2 = normalizeShadowV2(input?.shadowV2);
-  // Interpretazione scritta accanto ai numeri: il p-value da solo non dice se
-  // l'intervallo contiene lo zero, e con lo zero dentro non c'e' evidenza di edge.
+  // Interpretazione scritta accanto ai numeri: la frase viene da
+  // readShadowV2NetCi95, la stessa che mostra il pannello di ricerca.
   if (shadowV2 !== null) {
     const ci95 = shadowV2.meanRNetCi95;
-    if (ci95 === null) {
-      notes.push(
-        'Shadow V2: IC95 del R netto medio non stimabile (troppo poche sessioni o estremi mancanti): nessun giudizio di edge.'
-      );
-    } else if (ci95[0] <= 0 && ci95[1] >= 0) {
-      notes.push(
-        `Shadow V2: IC95 del R netto medio [${ci95[0]}, ${ci95[1]}] contiene lo zero su ${shadowV2.nResolved} risolti: nessuna evidenza di edge, qualunque sia il p-value.`
-      );
-    }
+    const reading = readShadowV2NetCi95(ci95);
+    const bounds = ci95 === null ? '' : `[${ci95[0]}, ${ci95[1]}] `;
+    notes.push(
+      `Shadow V2: IC95 del R netto medio ${bounds}su ${shadowV2.nResolved} risolti. ${reading.text}`
+    );
   }
   const journal = isRecord(input?.journal)
     ? summarizeJournalEvidence(input.journal.trades, input.journal.excluded)

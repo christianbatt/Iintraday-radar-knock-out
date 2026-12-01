@@ -1719,6 +1719,35 @@ export function computeShadowV2ClusterMeanCi95(
 }
 
 /**
+ * Lettura unica dell'IC95 del R netto medio. Pannello di ricerca e nota del
+ * fascicolo del desk usano questa funzione: uno stato, una frase, cosi' le due
+ * formulazioni non possono divergere. Il p-value non entra mai nel giudizio:
+ * con lo zero nell'intervallo non c'e' evidenza di edge.
+ */
+export type ShadowV2NetCiReading = {
+  state: 'contains-zero' | 'excludes-zero' | 'not-estimable';
+  text: string;
+};
+
+export function readShadowV2NetCi95(
+  ci95: readonly [number, number] | null | undefined
+): ShadowV2NetCiReading {
+  if (ci95 == null || !Number.isFinite(ci95[0]) || !Number.isFinite(ci95[1])) {
+    return {
+      state: 'not-estimable',
+      text: 'Intervallo non stimabile: nessun giudizio di edge.',
+    };
+  }
+  if (ci95[0] <= 0 && ci95[1] >= 0) {
+    return {
+      state: 'contains-zero',
+      text: "Nessuna evidenza di edge: lo zero e' nell'intervallo, qualunque sia il p-value.",
+    };
+  }
+  return { state: 'excludes-zero', text: "Lo zero e' fuori dall'intervallo." };
+}
+
+/**
  * Differenza appaiata per sessione tra due rami misurati sulle STESSE sessioni
  * (per esempio dedupe meno controllo).
  *

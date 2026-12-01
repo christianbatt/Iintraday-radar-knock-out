@@ -1,5 +1,9 @@
 import React from 'react';
-import { formatShadowV2SignalsCsv, formatShadowV2SignalsJsonl } from '../knowledge/shadowV2';
+import {
+  formatShadowV2SignalsCsv,
+  formatShadowV2SignalsJsonl,
+  readShadowV2NetCi95,
+} from '../knowledge/shadowV2';
 
 /**
  * ShadowResearchPanel — display di sola lettura (Passo L).
@@ -711,13 +715,9 @@ export const ShadowV2Section: React.FC<{ shadowV2?: ShadowPanelData['shadowV2'] 
                   ? `[${shadowV2.meanRNetCi95[0].toFixed(2)}, ${shadowV2.meanRNetCi95[1].toFixed(2)}]R`
                   : 'n/d'}
               </div>
-              {/* Stessa lettura del fascicolo: senza questo la card lascia il p-value come unico giudizio. */}
+              {/* Stessa funzione del fascicolo: le due formulazioni non possono divergere. */}
               <div className="text-[10px] text-amber-300/80" data-testid="shadow-v2-net-ci-verdict">
-                {shadowV2.meanRNetCi95
-                  ? shadowV2.meanRNetCi95[0] <= 0 && shadowV2.meanRNetCi95[1] >= 0
-                    ? "Nessuna evidenza di edge: lo zero e' nell'intervallo, qualunque sia il p-value."
-                    : "Lo zero e' fuori dall'intervallo."
-                  : 'Intervallo non stimabile: nessun giudizio di edge.'}
+                {readShadowV2NetCi95(shadowV2.meanRNetCi95).text}
               </div>
             </div>
             <div className="rounded bg-slate-900/70 p-2">
