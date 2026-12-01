@@ -11,6 +11,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { IndicatorBarInput, RawQuoteData } from '../types/radar';
 import { activeShadowV2Variant } from '../knowledge/shadowV2Experiment';
+import { computeShadowV2Freshness, type ShadowV2Freshness } from '../knowledge/shadowV2';
 import {
   evaluateShadowV2OnBars,
   shadowV2VariantIdOf,
@@ -190,6 +191,18 @@ export function loadShadowV2Records(signalsPath: string): ShadowV2Record[] {
   return loadShadowV2RecordsWithStats(signalsPath).records;
 }
 
+/** Freschezza delle barre in memoria: ultima barra contro ultima sessione chiusa. */
+function currentBarsFreshness(nowMs: number): ShadowV2Freshness | null {
+  let lastBarTs: number | null = null;
+  for (const entry of recentBarsStore.values()) {
+    for (const bar of entry.bars) {
+      if (lastBarTs == null || bar.t > lastBarTs) lastBarTs = bar.t;
+    }
+  }
+  if (lastBarTs == null) return null;
+  return computeShadowV2Freshness({ lastBarTs, nowMs });
+}
+
 function writeFileAtomic(targetPath: string, content: string): void {
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
@@ -215,6 +228,8 @@ function isSummaryOutOfSync(
       raw.nPendingOpen !== expected.nPendingOpen ||
       raw.nBlocked !== expected.nBlocked ||
       raw.nSessions !== expected.nSessions ||
+      (raw.freshness?.stale ?? false) !== (expected.freshness?.stale ?? false) ||
+      raw.promotion?.nSessions !== expected.promotion?.nSessions ||
       rawExpCount !== expCount
     );
   } catch {
@@ -241,6 +256,7 @@ export function syncShadowV2SummaryFromDisk(
     const allRecords = loadShadowV2Records(signalsPath).sort((a, b) => a.signalBarTs - b.signalBarTs);
     const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString(), {
       variantId: activeShadowV2Variant(process.env).id,
+      freshness: currentBarsFreshness(nowMs),
     });
     if (isSummaryOutOfSync(summaryPath, summary)) {
       writeFileAtomic(summaryPath, JSON.stringify(summary, null, 2));
@@ -320,6 +336,7 @@ export function observeShadowV2Scan(
     const allRecords = Array.from(byId.values()).sort((a, b) => a.signalBarTs - b.signalBarTs);
     const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString(), {
       variantId: activeShadowV2Variant(process.env).id,
+      freshness: currentBarsFreshness(nowMs),
     });
 
     saveShadowV2BarsToDisk(rootDir, nowMs);

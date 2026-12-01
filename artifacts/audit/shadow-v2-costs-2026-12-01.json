@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-01T00:50:38.864Z",
+  "variantId": "control",
+  "source": "artifacts/shadow_v2/signals.jsonl",
+  "population": {
+    "recordsInFile": 177,
+    "recordsForVariant": 177,
+    "usedWithDecomposedCosts": 131,
+    "excluded": 46,
+    "sessions": 14,
+    "note": "Solo record RESOLVED con rGross/varSpreadR/totalFrictionR finiti; nessun ricalcolo del motore."
+  },
+  "assumptions": {
+    "feeBasis": "fee round-trip 2 € (2 € nel motore, 2 € per lato)",
+    "spread": "varSpreadR del motore (proxy Corwin-Schultz + spread certificato KO), riscalato 0,5x / 1x / 2x",
+    "decomposition": "totalFrictionR - varSpreadR = quota commissioni, riscalata per rischio (fee in R = fee € / rischio €)",
+    "impliedFeePerSideEur": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "grossMean": 0.1165,
+    "spreadMean": 0.0399
+  },
+  "table": [
+    {
+      "riskEur": 10,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 0.5,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.1034,
+      "sumRNet": -13.543,
+      "winRatePct": 43.5,
+      "breakEvenFeeRoundtripEur": 0.97,
+      "breakEvenFeePerSideEur": 0.48
+    },
+    {
+      "riskEur": 10,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 1,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.1233,
+      "sumRNet": -16.154,
+      "winRatePct": 42,
+      "breakEvenFeeRoundtripEur": 0.77,
+      "breakEvenFeePerSideEur": 0.38
+    },
+    {
+      "riskEur": 10,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 2,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.1632,
+      "sumRNet": -21.376,
+      "winRatePct": 38.9,
+      "breakEvenFeeRoundtripEur": 0.37,
+      "breakEvenFeePerSideEur": 0.18
+    },
+    {
+      "riskEur": 25,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 0.5,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": 0.0166,
+      "sumRNet": 2.177,
+      "winRatePct": 51.9,
+      "breakEvenFeeRoundtripEur": 2.42,
+      "breakEvenFeePerSideEur": 1.21
+    },
+    {
+      "riskEur": 25,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 1,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.0033,
+      "sumRNet": -0.434,
+      "winRatePct": 51.9,
+      "breakEvenFeeRoundtripEur": 1.92,
+      "breakEvenFeePerSideEur": 0.96
+    },
+    {
+      "riskEur": 25,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 2,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.0432,
+      "sumRNet": -5.656,
+      "winRatePct": 51.1,
+      "breakEvenFeeRoundtripEur": 0.92,
+      "breakEvenFeePerSideEur": 0.46
+    },
+    {
+      "riskEur": 50,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 0.5,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": 0.0566,
+      "sumRNet": 7.417,
+      "winRatePct": 53.4,
+      "breakEvenFeeRoundtripEur": 4.83,
+      "breakEvenFeePerSideEur": 2.42
+    },
+    {
+      "riskEur": 50,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 1,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": 0.0367,
+      "sumRNet": 4.806,
+      "winRatePct": 53.4,
+      "breakEvenFeeRoundtripEur": 3.83,
+      "breakEvenFeePerSideEur": 1.92
+    },
+    {
+      "riskEur": 50,
+      "feeRoundtripEur": 2,
+      "spreadMultiplier": 2,
+      "n": 131,
+      "meanRGross": 0.1165,
+      "meanSpreadR": 0.0399,
+      "meanRNet": -0.0032,
+      "sumRNet": -0.416,
+      "winRatePct": 52.7,
+      "breakEvenFeeRoundtripEur": 1.84,
+      "breakEvenFeePerSideEur": 0.92
+    }
+  ],
+  "reading": {
+    "breakEvenFeePerSideAt50Eur": 1.92,
+    "verdict": "A rischio 50 € e spread del motore il netto resta positivo finche' la fee per lato non supera 1.92 €.",
+    "honestLimit": "Lo spread e il suo raddoppio/dimezzamento sono un intervallo, non una misura: senza quotazioni reali il livello del netto resta un'ipotesi. Il confronto tra varianti V2 resta valido perche' condividono lo stesso bias."
+  }
+}

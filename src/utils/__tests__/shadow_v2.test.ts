@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   clusterBootstrapSignFlipPValue,
+  computeShadowV2Freshness,
   evaluateShadowV2OnBars,
   filterClosedBarsV2,
   mulberry32,
   selectShadowV2KoLeverage,
   SHADOW_V2_BAR_MS,
   SHADOW_V2_HYPOTHESES,
+  SHADOW_V2_PROMOTION_GATE,
   summarizeShadowV2,
   type ShadowV2Record,
 } from '../../knowledge/shadowV2';
@@ -237,6 +239,53 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     assert.equal(onlyVariant.nSignals, variant.length);
     assert.equal(onlyVariant.excludedOtherVariantRecords, legacy.length);
     assert.equal(onlyVariant.variantId, 'target-1.6');
+  });
+
+  it('T2-quater: freschezza barre e distanza dalla soglia di promozione', () => {
+    const fridayBar = Date.parse('2026-11-27T20:55:00.000Z');
+
+    // Sabato: l'ultima sessione conclusa e' venerdi', nessun ritardo.
+    const saturday = computeShadowV2Freshness({ lastBarTs: fridayBar, nowMs: Date.parse('2026-11-28T12:00:00.000Z') });
+    assert.equal(saturday.expectedLastSessionDate, '2026-11-27');
+    assert.equal(saturday.businessDaysBehind, 0);
+    assert.equal(saturday.stale, false);
+
+    // Lunedi' a meta' giornata: la sessione USA non e' chiusa, vale ancora venerdi'.
+    const mondayMorning = computeShadowV2Freshness({ lastBarTs: fridayBar, nowMs: Date.parse('2026-11-30T12:00:00.000Z') });
+    assert.equal(mondayMorning.stale, false);
+    assert.equal(mondayMorning.businessDaysBehind, 0);
+
+    // Martedi' a meta' giornata senza barre di lunedi': un giorno di borsa indietro.
+    const tuesdayMidday = computeShadowV2Freshness({ lastBarTs: fridayBar, nowMs: Date.parse('2026-12-01T12:00:00.000Z') });
+    assert.equal(tuesdayMidday.expectedLastSessionDate, '2026-11-30');
+    assert.equal(tuesdayMidday.businessDaysBehind, 1);
+    assert.equal(tuesdayMidday.stale, true);
+    assert.match(tuesdayMidday.note, /non avanza/);
+
+    // Stessa data, dopo la chiusura USA: due giorni di borsa indietro.
+    const tuesdayClose = computeShadowV2Freshness({ lastBarTs: fridayBar, nowMs: Date.parse('2026-12-01T22:00:00.000Z') });
+    assert.equal(tuesdayClose.businessDaysBehind, 2);
+
+    const noBars = computeShadowV2Freshness({ lastBarTs: null, nowMs: Date.parse('2026-12-01T12:00:00.000Z') });
+    assert.equal(noBars.lastBarIso, null);
+    assert.equal(noBars.stale, true);
+
+    const { bars, lastClosedBarEndMs } = buildDirectionalSeries('LONG');
+    const recs = evaluateShadowV2OnBars('NVDA', 'US', bars, { nowMs: lastClosedBarEndMs });
+    const summary = summarizeShadowV2(recs, '2026-12-01T00:00:00.000Z', {
+      freshness: computeShadowV2Freshness({ lastBarTs: fridayBar, nowMs: Date.parse('2026-12-01T12:00:00.000Z') }),
+    });
+    assert.equal(summary.freshness?.stale, true);
+    assert.equal(summary.promotion.minResolvedSignals, SHADOW_V2_PROMOTION_GATE.minResolvedSignals);
+    assert.equal(summary.promotion.minDistinctSessions, SHADOW_V2_PROMOTION_GATE.minDistinctSessions);
+    assert.equal(summary.promotion.nResolved, summary.nResolved);
+    assert.equal(summary.promotion.nSessions, summary.nSessions);
+    assert.equal(summary.promotion.ready, false);
+    assert.equal(
+      summary.promotion.missingSessions,
+      Math.max(0, SHADOW_V2_PROMOTION_GATE.minDistinctSessions - summary.nSessions)
+    );
+    assert.equal(summarizeShadowV2(recs).freshness, null);
   });
 
   it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {

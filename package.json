@@ -71,6 +71,7 @@
     "audit:exit-geometry": "tsx scripts/ai_exit_geometry.ts",
     "audit:economics": "tsx scripts/audit_trading_economics.ts",
     "audit:v2-variants": "tsx scripts/audit_v2_variants.ts",
+    "audit:v2-costs": "tsx scripts/audit_v2_costs.ts",
     "shadow:v1rejected-cleanup": "tsx scripts/shadow_v1_rejected_cleanup.ts",
     "shadow:v1live-bars": "tsx scripts/shadow_v1_live_backfill_bars.ts"
   },

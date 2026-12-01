@@ -239,6 +239,103 @@ export interface ShadowV2Summary {
   hypotheses: typeof SHADOW_V2_HYPOTHESES;
   limitations: string[];
   recentSignals: ShadowV2Record[];
+  /** Distanza del campione dalla regola di promozione (>=100 segnali, >=30 sessioni). */
+  promotion: ShadowV2PromotionStatus;
+  /** Freschezza delle barre al momento del riepilogo; null se non calcolabile. */
+  freshness: ShadowV2Freshness | null;
+}
+
+/** Soglia minima gia' scritta nelle limitazioni del motore. */
+export const SHADOW_V2_PROMOTION_GATE = {
+  minResolvedSignals: 100,
+  minDistinctSessions: 30,
+} as const;
+
+export interface ShadowV2PromotionStatus {
+  minResolvedSignals: number;
+  minDistinctSessions: number;
+  nResolved: number;
+  nSessions: number;
+  missingResolvedSignals: number;
+  missingSessions: number;
+  ready: boolean;
+  note: string;
+}
+
+export interface ShadowV2Freshness {
+  lastBarIso: string | null;
+  expectedLastSessionDate: string | null;
+  businessDaysBehind: number;
+  stale: boolean;
+  note: string;
+}
+
+function utcDateString(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function utcDayOfWeek(dateStr: string): number {
+  return new Date(`${dateStr}T00:00:00.000Z`).getUTCDay();
+}
+
+function shiftUtcDate(dateStr: string, days: number): string {
+  return utcDateString(Date.parse(`${dateStr}T00:00:00.000Z`) + days * 86_400_000);
+}
+
+/**
+ * Ultima sessione di borsa che si puo' considerare conclusa: prima delle 21:00
+ * UTC la sessione USA di oggi non e' chiusa, quindi vale il giorno di borsa
+ * precedente. Weekend saltati.
+ */
+export function expectedLastClosedSessionDate(nowMs: number): string {
+  let date = utcDateString(nowMs);
+  if (new Date(nowMs).getUTCHours() < 21) date = shiftUtcDate(date, -1);
+  while (utcDayOfWeek(date) === 0 || utcDayOfWeek(date) === 6) {
+    date = shiftUtcDate(date, -1);
+  }
+  return date;
+}
+
+/**
+ * Quanti giorni di borsa separano l'ultima barra dall'ultima sessione conclusa.
+ * Se le barre ci sono, `stale` e' false; se la raccolta si e' fermata, il numero
+ * dice da quanto e la finestra out-of-sample non sta avanzando.
+ */
+export function computeShadowV2Freshness(params: {
+  lastBarTs: number | null;
+  nowMs: number;
+}): ShadowV2Freshness {
+  const { lastBarTs, nowMs } = params;
+  const expected = expectedLastClosedSessionDate(nowMs);
+  if (lastBarTs == null || !Number.isFinite(lastBarTs) || lastBarTs <= 0) {
+    return {
+      lastBarIso: null,
+      expectedLastSessionDate: expected,
+      businessDaysBehind: 0,
+      stale: true,
+      note: 'Nessuna barra V2 disponibile: raccolta mai avviata o barre illeggibili.',
+    };
+  }
+  const lastDate = utcDateString(lastBarTs);
+  let behind = 0;
+  let cursor = lastDate;
+  while (cursor < expected) {
+    cursor = shiftUtcDate(cursor, 1);
+    const dow = utcDayOfWeek(cursor);
+    if (dow !== 0 && dow !== 6) behind += 1;
+  }
+  const stale = behind > 0;
+  return {
+    lastBarIso: new Date(lastBarTs).toISOString(),
+    expectedLastSessionDate: expected,
+    businessDaysBehind: behind,
+    stale,
+    note: stale
+      ? `Ultima barra ${lastDate}, ultima sessione conclusa ${expected}: ${behind} giorn${
+          behind === 1 ? 'o' : 'i'
+        } di borsa indietro. La finestra out-of-sample non avanza finche' la raccolta non riprende.`
+      : `Barre allineate all'ultima sessione conclusa (${expected}).`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1248,7 +1345,7 @@ export function clusterBootstrapSignFlipPValue(
 export function summarizeShadowV2(
   records: readonly ShadowV2Record[],
   generatedAt: string = new Date().toISOString(),
-  options: { variantId?: string } = {}
+  options: { variantId?: string; freshness?: ShadowV2Freshness | null } = {}
 ): ShadowV2Summary {
   const variantId = options.variantId ?? SHADOW_V2_CONTROL_VARIANT.id;
   const variantsPresent: Record<string, number> = {};
@@ -1296,6 +1393,27 @@ export function summarizeShadowV2(
   const boot = clusterBootstrapSignFlipPValue(resolved);
 
   const distinctSessions = new Set(scoped.map((r) => r.sessionDate)).size;
+
+  const promotion: ShadowV2PromotionStatus = (() => {
+    const missingResolvedSignals = Math.max(
+      0,
+      SHADOW_V2_PROMOTION_GATE.minResolvedSignals - resolved.length
+    );
+    const missingSessions = Math.max(0, SHADOW_V2_PROMOTION_GATE.minDistinctSessions - distinctSessions);
+    const ready = missingResolvedSignals === 0 && missingSessions === 0;
+    return {
+      minResolvedSignals: SHADOW_V2_PROMOTION_GATE.minResolvedSignals,
+      minDistinctSessions: SHADOW_V2_PROMOTION_GATE.minDistinctSessions,
+      nResolved: resolved.length,
+      nSessions: distinctSessions,
+      missingResolvedSignals,
+      missingSessions,
+      ready,
+      note: ready
+        ? `Soglia raggiunta: ${resolved.length} segnali risolti su ${distinctSessions} sessioni. Non e' una promozione automatica.`
+        : `Soglia non raggiunta: ${resolved.length}/${SHADOW_V2_PROMOTION_GATE.minResolvedSignals} segnali risolti e ${distinctSessions}/${SHADOW_V2_PROMOTION_GATE.minDistinctSessions} sessioni distinte (mancano ${missingResolvedSignals} segnali e ${missingSessions} sessioni).`,
+    };
+  })();
 
   const limitations: string[] = [
     'Motore sperimentale Shadow V2 (CUSUM + VWAP Pullback-Reclaim + Volatility KO): tutti i parametri numerici sono IPOTESI non ancora validate out-of-sample.',
@@ -1432,6 +1550,8 @@ export function summarizeShadowV2(
     experiments,
     hypotheses: SHADOW_V2_HYPOTHESES,
     limitations,
+    promotion,
+    freshness: options.freshness ?? null,
     recentSignals: (() => {
       const active = [...scoped]
         .filter((r) => r.status === 'OPEN' || r.status === 'PENDING_OPEN')
