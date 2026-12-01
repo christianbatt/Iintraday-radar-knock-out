@@ -1625,6 +1625,202 @@ export function computeShadowV2TickerDependence(
   };
 }
 
+/** Media per sessione di un valore scelto dal chiamante (null se non finito). */
+function meanBySession(
+  rows: readonly ShadowV2Record[],
+  pick: (record: ShadowV2Record) => number | null
+): Map<string, number> {
+  const buckets = new Map<string, number[]>();
+  for (const row of rows) {
+    const value = pick(row);
+    if (value == null || !Number.isFinite(value)) continue;
+    const bucket = buckets.get(row.sessionDate);
+    if (bucket) bucket.push(value);
+    else buckets.set(row.sessionDate, [value]);
+  }
+  const out = new Map<string, number>();
+  for (const [date, values] of buckets) {
+    out.set(date, values.reduce((a, b) => a + b, 0) / values.length);
+  }
+  return out;
+}
+
+export interface ShadowV2PairedSessionDifference {
+  /** Sessioni presenti in entrambi i rami: solo su queste la differenza e' appaiata. */
+  nSessions: number;
+  nControlTrades: number;
+  nVariantTrades: number;
+  meanDifference: number | null;
+  /** Bootstrap a cluster per sessione della differenza media. */
+  ci95: [number, number] | null;
+  sessionsBetter: number;
+  sessionsWorse: number;
+  note: string;
+}
+
+/**
+ * Differenza appaiata per sessione tra due rami misurati sulle STESSE sessioni
+ * (per esempio dedupe meno controllo).
+ *
+ * Perche' appaiata: i due rami condividono le sessioni, quindi il confronto
+ * giusto e' la differenza dentro ogni sessione, non la differenza tra due medie
+ * calcolate su campioni diversi. L'IC e' bootstrap a cluster per sessione: le
+ * sessioni sono le unita' indipendenti, i trade dentro una sessione no.
+ */
+export function computeShadowV2PairedSessionDifference(
+  control: readonly ShadowV2Record[],
+  variant: readonly ShadowV2Record[],
+  options: {
+    pick: (record: ShadowV2Record) => number | null;
+    iterations?: number;
+    seed?: number;
+  }
+): ShadowV2PairedSessionDifference {
+  const iterations = options.iterations ?? SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS;
+  const seed = options.seed ?? SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED;
+  const controlMeans = meanBySession(control, options.pick);
+  const variantMeans = meanBySession(variant, options.pick);
+  const commonDates = Array.from(controlMeans.keys())
+    .filter((date) => variantMeans.has(date))
+    .sort();
+  const diffs = commonDates.map((date) => variantMeans.get(date)! - controlMeans.get(date)!);
+  const nSessions = diffs.length;
+
+  if (nSessions === 0) {
+    return {
+      nSessions: 0,
+      nControlTrades: control.length,
+      nVariantTrades: variant.length,
+      meanDifference: null,
+      ci95: null,
+      sessionsBetter: 0,
+      sessionsWorse: 0,
+      note: 'Nessuna sessione in comune tra i due rami: differenza appaiata non calcolabile.',
+    };
+  }
+
+  const meanDifference = +(diffs.reduce((a, b) => a + b, 0) / nSessions).toFixed(4);
+  let ci95: [number, number] | null = null;
+  if (nSessions >= 3 && iterations > 0) {
+    const rand = mulberry32(seed);
+    const means: number[] = [];
+    for (let rep = 0; rep < iterations; rep += 1) {
+      let sum = 0;
+      for (let k = 0; k < nSessions; k += 1) {
+        sum += diffs[Math.floor(rand() * nSessions)];
+      }
+      means.push(sum / nSessions);
+    }
+    means.sort((a, b) => a - b);
+    ci95 = [
+      +means[Math.floor(0.025 * means.length)].toFixed(4),
+      +means[Math.min(means.length - 1, Math.ceil(0.975 * means.length) - 1)].toFixed(4),
+    ];
+  }
+
+  const sessionsBetter = diffs.filter((d) => d > 0).length;
+  const sessionsWorse = diffs.filter((d) => d < 0).length;
+  return {
+    nSessions,
+    nControlTrades: control.length,
+    nVariantTrades: variant.length,
+    meanDifference,
+    ci95,
+    sessionsBetter,
+    sessionsWorse,
+    note:
+      ci95 == null
+        ? `Differenza appaiata su ${nSessions} sessioni comuni: servono almeno 3 sessioni per un intervallo.`
+        : `Differenza appaiata su ${nSessions} sessioni comuni (${sessionsBetter} migliori, ${sessionsWorse} peggiori).`,
+  };
+}
+
+export interface ShadowV2LeaveOneSessionOut {
+  nSessions: number;
+  mean: number | null;
+  /** Vero se, togliendo QUALSIASI sessione, la media resta positiva. */
+  allSessionsRemovedPositive: boolean | null;
+  worstSessionDate: string | null;
+  /** Media che si ottiene togliendo la sessione la cui rimozione la abbassa di piu'. */
+  meanWithoutWorstCase: number | null;
+  bestSessionDate: string | null;
+  meanWithoutBestSession: number | null;
+  note: string;
+}
+
+/**
+ * Leave-one-session-out: l'effetto sopravvive alla rimozione di una singola
+ * sessione? Serve a distinguere un vantaggio diffuso da una giornata fortunata.
+ * Soglia: tutte le medie lasciate fuori una sessione devono restare positive.
+ */
+export function computeShadowV2LeaveOneSessionOut(
+  rows: readonly ShadowV2Record[],
+  pick: (record: ShadowV2Record) => number | null
+): ShadowV2LeaveOneSessionOut {
+  const means = meanBySession(rows, pick);
+  const dates = Array.from(means.keys()).sort();
+  const nSessions = dates.length;
+  if (nSessions === 0) {
+    return {
+      nSessions: 0,
+      mean: null,
+      allSessionsRemovedPositive: null,
+      worstSessionDate: null,
+      meanWithoutWorstCase: null,
+      bestSessionDate: null,
+      meanWithoutBestSession: null,
+      note: 'Nessuna sessione: leave-one-session-out non calcolabile.',
+    };
+  }
+
+  const values = dates.map((date) => means.get(date)!);
+  const mean = +(values.reduce((a, b) => a + b, 0) / nSessions).toFixed(4);
+  if (nSessions < 2) {
+    return {
+      nSessions,
+      mean,
+      allSessionsRemovedPositive: null,
+      worstSessionDate: null,
+      meanWithoutWorstCase: null,
+      bestSessionDate: dates[0],
+      meanWithoutBestSession: null,
+      note: 'Una sola sessione: toglierla non lascia nulla da misurare.',
+    };
+  }
+
+  const total = values.reduce((a, b) => a + b, 0);
+  let worstSessionDate: string | null = null;
+  let worstMean: number | null = null;
+  let bestSessionDate: string | null = null;
+  let bestValue = -Infinity;
+  for (let i = 0; i < nSessions; i += 1) {
+    const remaining = (total - values[i]) / (nSessions - 1);
+    if (worstMean == null || remaining < worstMean) {
+      worstMean = remaining;
+      worstSessionDate = dates[i];
+    }
+    if (values[i] > bestValue) {
+      bestValue = values[i];
+      bestSessionDate = dates[i];
+    }
+  }
+  const withoutWorst = +(worstMean ?? 0).toFixed(4);
+  const withoutBest = +((total - bestValue) / (nSessions - 1)).toFixed(4);
+  return {
+    nSessions,
+    mean,
+    allSessionsRemovedPositive: withoutWorst > 0,
+    worstSessionDate,
+    meanWithoutWorstCase: withoutWorst,
+    bestSessionDate,
+    meanWithoutBestSession: withoutBest,
+    note:
+      withoutWorst > 0
+        ? `La media resta positiva anche togliendo ${worstSessionDate} (${withoutWorst}).`
+        : `Togliendo ${worstSessionDate} la media diventa ${withoutWorst}: il vantaggio dipende da quella sessione.`,
+  };
+}
+
 /**
  * Riepilogo metriche Shadow V2 di UNA variante (100% dati reali raccolti).
  *

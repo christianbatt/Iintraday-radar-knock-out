@@ -6,6 +6,8 @@ import {
   clusterBootstrapSignFlipPValue,
   computeShadowV2ConcurrencyRisk,
   computeShadowV2Freshness,
+  computeShadowV2LeaveOneSessionOut,
+  computeShadowV2PairedSessionDifference,
   computeShadowV2TickerDependence,
   evaluateShadowV2OnBars,
   filterClosedBarsV2,
@@ -385,6 +387,75 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     assert.equal(summary.riskConcentration.concurrency.nTrades, 3);
     assert.equal(summary.riskConcentration.tickerDependence.nTickers, 1);
     assert.ok(summary.riskConcentration.note.length > 0);
+  });
+
+  it('T2-sexies: criteri pre-registrati calcolabili — differenza appaiata e leave-one-session-out', () => {
+    const dates = ['2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10'];
+    const control = dates.map((date, i) => mkRecord(`c-${i}`, date, 0.1));
+    const better = dates.map((date, i) => mkRecord(`v-${i}`, date, 0.5));
+    const paired = computeShadowV2PairedSessionDifference(control, better, {
+      pick: (r) => r.rNet,
+      iterations: 500,
+      seed: 11,
+    });
+    assert.equal(paired.nSessions, 4);
+    assert.equal(paired.nControlTrades, 4);
+    assert.equal(paired.nVariantTrades, 4);
+    assert.equal(paired.meanDifference, 0.4);
+    assert.equal(paired.sessionsBetter, 4);
+    assert.equal(paired.sessionsWorse, 0);
+    assert.ok(paired.ci95 != null && paired.ci95[0] > 0, 'differenza costante positiva: IC tutto sopra 0');
+
+    // Una sessione in cui il ramo peggiora: l'IC non sta piu' tutto sopra 0.
+    const mixedVariant = dates.map((date, i) => mkRecord(`m-${i}`, date, i === 2 ? -0.3 : 0.5));
+    const mixed = computeShadowV2PairedSessionDifference(control, mixedVariant, {
+      pick: (r) => r.rNet,
+      iterations: 500,
+      seed: 11,
+    });
+    assert.equal(mixed.sessionsWorse, 1);
+    assert.equal(mixed.meanDifference, 0.2);
+    assert.ok(mixed.ci95 != null && mixed.ci95[0] < 0, 'con una sessione negativa l\'IC deve includere lo zero');
+
+    // Le sessioni presenti in un solo ramo non entrano nella differenza appaiata.
+    const extraControl = [...control, mkRecord('extra', '2026-11-11', 9)];
+    const stillFour = computeShadowV2PairedSessionDifference(extraControl, better, {
+      pick: (r) => r.rNet,
+      iterations: 200,
+      seed: 12,
+    });
+    assert.equal(stillFour.nSessions, 4);
+    assert.equal(stillFour.meanDifference, 0.4);
+
+    // Con meno di 3 sessioni comuni l'intervallo e' null, non zero: non e' un criterio superato.
+    const few = computeShadowV2PairedSessionDifference(control.slice(0, 2), better.slice(0, 2), {
+      pick: (r) => r.rNet,
+    });
+    assert.equal(few.meanDifference, 0.4);
+    assert.equal(few.ci95, null);
+
+    // Leave-one-session-out: un vantaggio che sparisce togliendo la sessione migliore.
+    const fragile = [1.0, -0.1, -0.1].map((value, i) => mkRecord(`l-${i}`, dates[i], value));
+    const loo = computeShadowV2LeaveOneSessionOut(fragile, (r) => r.rNet);
+    assert.equal(loo.nSessions, 3);
+    assert.equal(loo.mean, 0.2667);
+    assert.equal(loo.bestSessionDate, '2026-11-05');
+    assert.equal(loo.meanWithoutBestSession, -0.1);
+    assert.equal(loo.allSessionsRemovedPositive, false);
+    assert.match(loo.note, /dipende da quella sessione/);
+
+    // Stesso ordine di grandezza ma distribuito: il vantaggio regge alla rimozione.
+    const stable = computeShadowV2LeaveOneSessionOut(
+      [0.5, 0.4, -0.2, 0.3].map((value, i) => mkRecord(`s-${i}`, dates[i], value)),
+      (r) => r.rNet
+    );
+    assert.equal(stable.bestSessionDate, '2026-11-05');
+    assert.equal(stable.meanWithoutBestSession, 0.1667);
+    assert.equal(stable.allSessionsRemovedPositive, true);
+
+    const empty = computeShadowV2LeaveOneSessionOut([], (r) => r.rNet);
+    assert.equal(empty.nSessions, 0);
+    assert.equal(empty.allSessionsRemovedPositive, null);
   });
 
   it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-01T21:57:03.707Z",
+  "generatedAt": "2026-12-01T22:03:10.369Z",
   "source": "artifacts/shadow_v2/signals.jsonl",
   "population": {
     "recordsInFile": 177,
@@ -81,10 +81,23 @@
           }
         }
       },
-      "dropped": 16
+      "dropped": 16,
+      "pairedDifference": {
+        "nSessions": 14,
+        "nControlTrades": 131,
+        "nVariantTrades": 115,
+        "meanDifference": 0.0147,
+        "ci95": [
+          -0.0028,
+          0.0384
+        ],
+        "sessionsBetter": 4,
+        "sessionsWorse": 2,
+        "note": "Differenza appaiata su 14 sessioni comuni (4 migliori, 2 peggiori)."
+      },
+      "note": "verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide"
     },
     "outOfSample": {
-      "decisionPossible": false,
       "control": {
         "n": 0,
         "sessions": 0,
@@ -147,7 +160,25 @@
           }
         }
       },
-      "dropped": 0
+      "dropped": 0,
+      "pairedDifference": {
+        "nSessions": 0,
+        "nControlTrades": 0,
+        "nVariantTrades": 0,
+        "meanDifference": null,
+        "ci95": null,
+        "sessionsBetter": 0,
+        "sessionsWorse": 0,
+        "note": "Nessuna sessione in comune tra i due rami: differenza appaiata non calcolabile."
+      },
+      "criteria": {
+        "meanPerTradeBetter": false,
+        "sumNetNotLower": true,
+        "ci95DifferenceAboveZero": null
+      },
+      "decisionPossible": false,
+      "allCriteriaMet": false,
+      "verdict": "non valutabile"
     }
   },
   "usShort": {
@@ -191,10 +222,20 @@
           "meanNet50": 0.1962,
           "positive": true
         }
-      }
+      },
+      "leaveOneSessionOut": {
+        "nSessions": 10,
+        "mean": 0.1872,
+        "allSessionsRemovedPositive": true,
+        "worstSessionDate": "2026-11-24",
+        "meanWithoutWorstCase": 0.0654,
+        "bestSessionDate": "2026-11-24",
+        "meanWithoutBestSession": 0.0654,
+        "note": "La media resta positiva anche togliendo 2026-11-24 (0.0654)."
+      },
+      "note": "verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide"
     },
     "outOfSample": {
-      "decisionPossible": false,
       "stats": {
         "n": 0,
         "sessions": 0,
@@ -225,7 +266,26 @@
             "positive": null
           }
         }
-      }
+      },
+      "leaveOneSessionOut": {
+        "nSessions": 0,
+        "mean": null,
+        "allSessionsRemovedPositive": null,
+        "worstSessionDate": null,
+        "meanWithoutWorstCase": null,
+        "bestSessionDate": null,
+        "meanWithoutBestSession": null,
+        "note": "Nessuna sessione: leave-one-session-out non calcolabile."
+      },
+      "criteria": {
+        "enoughTrades": false,
+        "enoughSessions": false,
+        "ci95AboveZero": null,
+        "leaveOneSessionOutPositive": null
+      },
+      "decisionPossible": false,
+      "allCriteriaMet": false,
+      "verdict": "non valutabile"
     }
   },
   "dependence": {

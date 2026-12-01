@@ -26,6 +26,8 @@ import {
   SHADOW_V2_HYPOTHESES,
   clusterBootstrapSignFlipPValue,
   computeShadowV2ConcurrencyRisk,
+  computeShadowV2LeaveOneSessionOut,
+  computeShadowV2PairedSessionDifference,
   computeShadowV2TickerDependence,
   shadowV2DayGroupKey,
   shadowV2VariantIdOf,
@@ -46,6 +48,7 @@ const FEE_ROUNDTRIP_EUR = 2;
 const RISK_EUR = 50;
 const BOOTSTRAP_REPS = 2000;
 const MIN_GROUP_N = 10;
+const MIN_GROUP_SESSIONS = 10;
 
 interface SampleStats {
   n: number;
@@ -169,6 +172,7 @@ function main(): number {
     return 2;
   }
   const control = resolvedRows(all.filter((r) => shadowV2VariantIdOf(r) === 'control'));
+  const seed = SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED;
 
   // -------------------------------------------------------------------------
   // 1. Regola di portafoglio: primo segnale per ticker/sessione/direzione
@@ -259,6 +263,78 @@ function main(): number {
     (r) => r.sessionDate > usShortWindowStart && isInShadowV2UsShortSubset(r)
   );
 
+  // Criterio 1 (dedupe): media per trade migliore, somma non inferiore, IC della
+  // differenza appaiata tutto sopra 0. `decisionPossible` e' vero solo quando i
+  // criteri statistici sono calcolabili: prima non bastava avere una riga.
+  // Verifica che i criteri si calcolino davvero anche con il campione attuale
+  // (out-of-sample vuoto): la stessa formula applicata in-sample, dichiarata
+  // descrittiva. Serve a non avere criteri"scritti ma mai eseguibili".
+  const dedupeInSamplePaired = computeShadowV2PairedSessionDifference(
+    dedupeInSample,
+    dedupeInSampleKept,
+    { pick: net50, seed }
+  );
+
+  const dedupeControlStats = statsOf(dedupeOutSample, seed + 1);
+  const dedupeVariantStats = statsOf(dedupeOutSampleKept, seed + 2);
+  const dedupePaired = computeShadowV2PairedSessionDifference(dedupeOutSample, dedupeOutSampleKept, {
+    pick: net50,
+    seed: seed + 6,
+  });
+  const dedupeCriteria = {
+    meanPerTradeBetter:
+      dedupeVariantStats.meanNet50 != null &&
+      dedupeControlStats.meanNet50 != null &&
+      dedupeVariantStats.meanNet50 > dedupeControlStats.meanNet50,
+    sumNetNotLower:
+      dedupeVariantStats.sumNet50 != null &&
+      dedupeControlStats.sumNet50 != null &&
+      dedupeVariantStats.sumNet50 >= dedupeControlStats.sumNet50,
+    ci95DifferenceAboveZero:
+      dedupePaired.ci95 == null ? null : dedupePaired.ci95[0] > 0,
+  };
+  const dedupeDecisionPossible =
+    dedupeOutSample.length > 0 &&
+    dedupeOutSampleKept.length > 0 &&
+    dedupeCriteria.ci95DifferenceAboveZero != null;
+  const dedupeAllCriteriaMet =
+    dedupeDecisionPossible &&
+    dedupeCriteria.meanPerTradeBetter &&
+    dedupeCriteria.sumNetNotLower &&
+    dedupeCriteria.ci95DifferenceAboveZero === true;
+  const dedupeVerdict = !dedupeDecisionPossible
+    ? 'non valutabile'
+    : dedupeAllCriteriaMet
+      ? 'regola confermata'
+      : 'regola respinta';
+
+  // Criterio 2 (US SHORT): campione minimo, IC tutto sopra 0 e tenuta al
+  // leave-one-session-out. Anche qui `decisionPossible` pretende i criteri
+  // statistici calcolabili, non solo righe presenti.
+  const usShortStats = statsOf(usShortOutSample, seed + 4);
+  const usShortLoo = computeShadowV2LeaveOneSessionOut(usShortOutSample, net50);
+  const usShortCriteria = {
+    enoughTrades: usShortStats.n >= MIN_GROUP_N,
+    enoughSessions: usShortStats.sessions >= MIN_GROUP_SESSIONS,
+    ci95AboveZero: usShortStats.ci95Net50 == null ? null : usShortStats.ci95Net50[0] > 0,
+    leaveOneSessionOutPositive: usShortLoo.allSessionsRemovedPositive,
+  };
+  const usShortDecisionPossible =
+    usShortStats.n > 0 &&
+    usShortCriteria.ci95AboveZero != null &&
+    usShortCriteria.leaveOneSessionOutPositive != null;
+  const usShortAllCriteriaMet =
+    usShortDecisionPossible &&
+    usShortCriteria.enoughTrades &&
+    usShortCriteria.enoughSessions &&
+    usShortCriteria.ci95AboveZero === true &&
+    usShortCriteria.leaveOneSessionOutPositive === true;
+  const usShortVerdict = !usShortDecisionPossible
+    ? 'non valutabile'
+    : usShortAllCriteriaMet
+      ? 'sotto-analisi confermata'
+      : 'sotto-analisi respinta';
+
   // -------------------------------------------------------------------------
   // 3. Dipendenza: concorrenza, correlazione tra ticker, cluster giorno × gruppo
   // -------------------------------------------------------------------------
@@ -272,7 +348,6 @@ function main(): number {
     shadowV2DayGroupKey
   );
 
-  const seed = SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED;
   const report = {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -291,12 +366,18 @@ function main(): number {
         control: statsOf(dedupeInSample, seed),
         dedupe: statsOf(dedupeInSampleKept, seed),
         dropped: dedupeInSample.length - dedupeInSampleKept.length,
+        pairedDifference: dedupeInSamplePaired,
+        note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
       },
       outOfSample: {
-        decisionPossible: dedupeOutSample.length > 0,
-        control: statsOf(dedupeOutSample, seed + 1),
-        dedupe: statsOf(dedupeOutSampleKept, seed + 2),
+        control: dedupeControlStats,
+        dedupe: dedupeVariantStats,
         dropped: dedupeOutSample.length - dedupeOutSampleKept.length,
+        pairedDifference: dedupePaired,
+        criteria: dedupeCriteria,
+        decisionPossible: dedupeDecisionPossible,
+        allCriteriaMet: dedupeAllCriteriaMet,
+        verdict: dedupeVerdict,
       },
     },
     usShort: {
@@ -304,10 +385,18 @@ function main(): number {
       registeredAt: usShortPrereg.registeredAt,
       windowStartDate: usShortWindowStart,
       subset: SHADOW_V2_US_SHORT_SUBSET,
-      inSample: statsOf(usShortInSample, seed + 3),
+      inSample: {
+        ...statsOf(usShortInSample, seed + 3),
+        leaveOneSessionOut: computeShadowV2LeaveOneSessionOut(usShortInSample, net50),
+        note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
+      },
       outOfSample: {
-        decisionPossible: usShortOutSample.length >= MIN_GROUP_N,
-        stats: statsOf(usShortOutSample, seed + 4),
+        stats: usShortStats,
+        leaveOneSessionOut: usShortLoo,
+        criteria: usShortCriteria,
+        decisionPossible: usShortDecisionPossible,
+        allCriteriaMet: usShortAllCriteriaMet,
+        verdict: usShortVerdict,
       },
     },
     dependence: {
@@ -326,7 +415,8 @@ function main(): number {
   const outPath = path.join(AUDIT_DIR, `shadow-v2-dependence-${new Date().toISOString().slice(0, 10)}.json`);
   fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 
-  const fmt = (value: number | string | null | undefined) => (value == null ? 'n/d' : String(value));
+  const fmt = (value: number | string | boolean | null | undefined) =>
+    value == null ? 'n/d' : String(value);
   console.log(`V2 dependence audit — ${control.length} record control risolti · ${report.population.sessions} sessioni`);
   console.log(
     `\ndedupe ${SHADOW_V2_DEDUPE_VARIANT_ID}: ${dedupe.kept.length} tenuti / ${dedupe.dropped.length} scartati ` +
@@ -334,24 +424,29 @@ function main(): number {
   );
   console.log(
     `  in-sample   controllo n=${fmt(report.dedupe.inSample.control.n)} netto50=${fmt(report.dedupe.inSample.control.meanNet50)} ` +
-      `| dedupe n=${fmt(report.dedupe.inSample.dedupe.n)} netto50=${fmt(report.dedupe.inSample.dedupe.meanNet50)}`
+      `| dedupe n=${fmt(report.dedupe.inSample.dedupe.n)} netto50=${fmt(report.dedupe.inSample.dedupe.meanNet50)} ` +
+      `| IC differenza ${dedupeInSamplePaired.ci95 ? `[${dedupeInSamplePaired.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
   );
   console.log(
-    report.dedupe.outOfSample.decisionPossible
-      ? `  out-sample  controllo n=${fmt(report.dedupe.outOfSample.control.n)} netto50=${fmt(report.dedupe.outOfSample.control.meanNet50)} ` +
-          `| dedupe n=${fmt(report.dedupe.outOfSample.dedupe.n)} netto50=${fmt(report.dedupe.outOfSample.dedupe.meanNet50)}`
-      : '  out-sample  nessuna sessione successiva alla registrazione: verdetto non disponibile.'
+    `  out-sample  controllo n=${fmt(dedupeControlStats.n)} netto50=${fmt(dedupeControlStats.meanNet50)} somma=${fmt(dedupeControlStats.sumNet50)} ` +
+      `| dedupe n=${fmt(dedupeVariantStats.n)} netto50=${fmt(dedupeVariantStats.meanNet50)} somma=${fmt(dedupeVariantStats.sumNet50)}`
+  );
+  console.log(
+    `  differenza  media=${fmt(dedupePaired.meanDifference)} IC95=${dedupePaired.ci95 ? `[${dedupePaired.ci95.join(', ')}]` : 'n/d'} ` +
+      `(${dedupePaired.nSessions} sessioni comuni) → ${dedupeVerdict}`
   );
 
   console.log(
     `\nUS SHORT: in-sample n=${fmt(report.usShort.inSample.n)} sessioni=${fmt(report.usShort.inSample.sessions)} ` +
       `lordo=${fmt(report.usShort.inSample.meanGross)} netto50=${fmt(report.usShort.inSample.meanNet50)} ` +
-      `IC95=${report.usShort.inSample.ci95Net50 ? `[${report.usShort.inSample.ci95Net50.join(', ')}]` : 'n/d'}`
+      `IC95=${report.usShort.inSample.ci95Net50 ? `[${report.usShort.inSample.ci95Net50.join(', ')}]` : 'n/d'} ` +
+      `LOO=${fmt(report.usShort.inSample.leaveOneSessionOut.allSessionsRemovedPositive)} (solo verifica)`
   );
   console.log(
-    report.usShort.outOfSample.decisionPossible
-      ? `  out-sample n=${fmt(report.usShort.outOfSample.stats.n)} netto50=${fmt(report.usShort.outOfSample.stats.meanNet50)}`
-      : `  out-sample n=${fmt(report.usShort.outOfSample.stats.n)} (< ${MIN_GROUP_N}): verdetto non disponibile.`
+    `  out-sample n=${fmt(usShortStats.n)} sessioni=${fmt(usShortStats.sessions)} netto50=${fmt(usShortStats.meanNet50)} ` +
+      `IC95=${usShortStats.ci95Net50 ? `[${usShortStats.ci95Net50.join(', ')}]` : 'n/d'} ` +
+      `LOO=${fmt(usShortLoo.allSessionsRemovedPositive)} (peggiore senza ${fmt(usShortLoo.worstSessionDate)}: ${fmt(usShortLoo.meanWithoutWorstCase)}) ` +
+      `→ ${usShortVerdict}`
   );
 
   console.log('\ndipendenza');
