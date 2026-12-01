@@ -239,7 +239,9 @@ export function syncShadowV2SummaryFromDisk(
     if (!fs.existsSync(signalsPath)) return null;
 
     const allRecords = loadShadowV2Records(signalsPath).sort((a, b) => a.signalBarTs - b.signalBarTs);
-    const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString());
+    const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString(), {
+      variantId: activeShadowV2Variant(process.env).id,
+    });
     if (isSummaryOutOfSync(summaryPath, summary)) {
       writeFileAtomic(summaryPath, JSON.stringify(summary, null, 2));
     }
@@ -316,7 +318,9 @@ export function observeShadowV2Scan(
     }
 
     const allRecords = Array.from(byId.values()).sort((a, b) => a.signalBarTs - b.signalBarTs);
-    const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString());
+    const summary = summarizeShadowV2(allRecords, new Date(nowMs).toISOString(), {
+      variantId: activeShadowV2Variant(process.env).id,
+    });
 
     saveShadowV2BarsToDisk(rootDir, nowMs);
 

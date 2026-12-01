@@ -206,6 +206,12 @@ export interface ShadowV2TrailPairingDiagnostic {
 export interface ShadowV2Summary {
   strategyName: string;
   generatedAt: string;
+  /** Variante riassunta: di default `control`, come le righe storiche. */
+  variantId: string;
+  /** Quanti record esistono per ciascuna variante (per vedere cosa e' escluso). */
+  variantsPresent: Record<string, number>;
+  /** Record di altre varianti esclusi da questo riepilogo. */
+  excludedOtherVariantRecords: number;
   nSessions: number;
   nSignals: number;
   nResolved: number;
@@ -1231,14 +1237,32 @@ export function clusterBootstrapSignFlipPValue(
   };
 }
 
-/** Riepilogo metriche Shadow V2 da tutti i record osservati (100% dati reali raccolti). */
-export function summarizeShadowV2(records: readonly ShadowV2Record[], generatedAt: string = new Date().toISOString()): ShadowV2Summary {
-  const resolved = records
+/**
+ * Riepilogo metriche Shadow V2 di UNA variante (100% dati reali raccolti).
+ *
+ * Le varianti non si mescolano: il riepilogo filtra per `variantId` (default
+ * `control`, che e' anche il valore delle righe storiche senza campo). Se nel
+ * registro convivono piu' varianti il riepilogo lo dichiara con
+ * `variantsPresent` e `excludedOtherVariantRecords`, invece di sommarle.
+ */
+export function summarizeShadowV2(
+  records: readonly ShadowV2Record[],
+  generatedAt: string = new Date().toISOString(),
+  options: { variantId?: string } = {}
+): ShadowV2Summary {
+  const variantId = options.variantId ?? SHADOW_V2_CONTROL_VARIANT.id;
+  const variantsPresent: Record<string, number> = {};
+  for (const record of records) {
+    const id = shadowV2VariantIdOf(record);
+    variantsPresent[id] = (variantsPresent[id] ?? 0) + 1;
+  }
+  const scoped = records.filter((record) => shadowV2VariantIdOf(record) === variantId);
+  const resolved = scoped
     .filter((r) => r.status === 'RESOLVED' && r.rGross != null && r.rNet != null)
     .sort((a, b) => (a.exitBarTs ?? a.signalBarTs) - (b.exitBarTs ?? b.signalBarTs));
-  const open = records.filter((r) => r.status === 'OPEN');
-  const pendingOpen = records.filter((r) => r.status === 'PENDING_OPEN');
-  const blocked = records.filter((r) => r.status === 'BLOCKED');
+  const open = scoped.filter((r) => r.status === 'OPEN');
+  const pendingOpen = scoped.filter((r) => r.status === 'PENDING_OPEN');
+  const blocked = scoped.filter((r) => r.status === 'BLOCKED');
 
   const wins = resolved.filter((r) => (r.rNet ?? 0) > 0).length;
   const koHits = resolved.filter((r) => r.outcome === 'KO_HIT').length;
@@ -1271,7 +1295,7 @@ export function summarizeShadowV2(records: readonly ShadowV2Record[], generatedA
   const dsrRes = computeDeflatedSharpe(rNetList);
   const boot = clusterBootstrapSignFlipPValue(resolved);
 
-  const distinctSessions = new Set(records.map((r) => r.sessionDate)).size;
+  const distinctSessions = new Set(scoped.map((r) => r.sessionDate)).size;
 
   const limitations: string[] = [
     'Motore sperimentale Shadow V2 (CUSUM + VWAP Pullback-Reclaim + Volatility KO): tutti i parametri numerici sono IPOTESI non ancora validate out-of-sample.',
@@ -1380,8 +1404,11 @@ export function summarizeShadowV2(records: readonly ShadowV2Record[], generatedA
   return {
     strategyName: 'Shadow V2 — CUSUM Displacement + VWAP Pullback-Reclaim (KO Vol-Matched)',
     generatedAt,
+    variantId,
+    variantsPresent,
+    excludedOtherVariantRecords: records.length - scoped.length,
     nSessions: distinctSessions,
-    nSignals: records.length,
+    nSignals: scoped.length,
     nResolved: resolved.length,
     nOpen: open.length,
     nPendingOpen: pendingOpen.length,
@@ -1406,10 +1433,10 @@ export function summarizeShadowV2(records: readonly ShadowV2Record[], generatedA
     hypotheses: SHADOW_V2_HYPOTHESES,
     limitations,
     recentSignals: (() => {
-      const active = [...records]
+      const active = [...scoped]
         .filter((r) => r.status === 'OPEN' || r.status === 'PENDING_OPEN')
         .sort((a, b) => b.signalBarTs - a.signalBarTs);
-      const rest = [...records]
+      const rest = [...scoped]
         .filter((r) => r.status !== 'OPEN' && r.status !== 'PENDING_OPEN')
         .sort((a, b) => b.signalBarTs - a.signalBarTs);
       const euRest = rest.filter((r) => r.market === 'EU');

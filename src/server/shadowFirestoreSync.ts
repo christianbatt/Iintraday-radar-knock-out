@@ -19,6 +19,7 @@ import path from 'node:path';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { ShadowV1LiveBar } from '../knowledge/shadowV1Live';
 import { summarizeShadowV2, type ShadowV2Record, type ShadowV2Summary } from '../knowledge/shadowV2';
+import { activeShadowV2Variant } from '../knowledge/shadowV2Experiment';
 import type { ShadowV1LiveMarksPayload } from './shadowV1LiveMarks';
 import {
   loadNearMissRecordsWithStats,
@@ -876,7 +877,9 @@ export async function hydrateAllShadowStateFromFirestore(
     report.v2SignalsMerged = mergedV2.length;
 
     if (mergedV2.length > 0) {
-      const summary = summarizeShadowV2(mergedV2, new Date(nowMs).toISOString());
+      const summary = summarizeShadowV2(mergedV2, new Date(nowMs).toISOString(), {
+        variantId: activeShadowV2Variant(process.env).id,
+      });
       const jsonl = mergedV2.map((r) => JSON.stringify(r)).join('\n') + '\n';
       backupBeforeRewrite(v2SignalsPath, localV2Load.skipped, 'Shadow V2 signals', nowMs);
       writeFileAtomicSync(v2SignalsPath, jsonl);

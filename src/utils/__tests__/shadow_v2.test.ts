@@ -214,6 +214,31 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     }
   });
 
+  it('T2-ter: summarizeShadowV2 non mescola varianti (default controllo, storici compresi)', () => {
+    const { bars, lastClosedBarEndMs } = buildDirectionalSeries('LONG');
+    const control = evaluateShadowV2OnBars('NVDA', 'US', bars, { nowMs: lastClosedBarEndMs });
+    const variant = evaluateShadowV2OnBars('NVDA', 'US', bars, {
+      nowMs: lastClosedBarEndMs,
+      variant: { id: 'target-1.6', targetR: 1.6, verticalBars: 18, capLeverage: false },
+    });
+    assert.ok(control.length > 0 && variant.length > 0);
+    // Righe storiche senza campo: devono contare come controllo, non sparire.
+    const legacy = control.map(({ variantId: _drop, ...rest }) => rest as typeof control[number]);
+    const mixed = [...legacy, ...variant];
+
+    const def = summarizeShadowV2(mixed, '2026-12-01T00:00:00.000Z');
+    assert.equal(def.variantId, 'control');
+    assert.equal(def.nSignals, legacy.length);
+    assert.equal(def.excludedOtherVariantRecords, variant.length);
+    assert.deepEqual(def.variantsPresent, { control: legacy.length, 'target-1.6': variant.length });
+    assert.ok(def.recentSignals.every((r) => (r.variantId ?? 'control') === 'control'));
+
+    const onlyVariant = summarizeShadowV2(mixed, '2026-12-01T00:00:00.000Z', { variantId: 'target-1.6' });
+    assert.equal(onlyVariant.nSignals, variant.length);
+    assert.equal(onlyVariant.excludedOtherVariantRecords, legacy.length);
+    assert.equal(onlyVariant.variantId, 'target-1.6');
+  });
+
   it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {
     const { bars, lastClosedBarEndMs } = buildDirectionalSeries('LONG');
     const variantRecs = evaluateShadowV2OnBars('NVDA', 'US', bars, {
