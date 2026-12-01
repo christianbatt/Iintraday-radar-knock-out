@@ -149,6 +149,12 @@ export interface AiEvidenceShadowV2Section {
   losses: number;
   winRatePct: number | null;
   meanRNet: number | null;
+  /**
+   * IC95 a cluster per sessione del R netto medio. Il p-value da solo non dice
+   * quanto e' largo l'intervallo: senza questo il desk non sa se uno zero e'
+   * dentro o fuori. Stessa funzione del runner di audit (`meanRNetCi95`).
+   */
+  meanRNetCi95: readonly [number, number] | null;
   profitFactor: number | null;
   maxDrawdownR: number | null;
   dsr: number | null;
@@ -543,6 +549,15 @@ function normalizeShadowV1Live(raw: unknown): AiEvidenceShadowV1LiveSection | nu
   return empty ? null : section;
 }
 
+/** Coppia [basso, alto] di numeri finiti, altrimenti `null`: mai un bordo inventato. */
+function numPair(value: unknown, decimals = 4): [number, number] | null {
+  if (!Array.isArray(value) || value.length < 2) return null;
+  const low = num(value[0], decimals);
+  const high = num(value[1], decimals);
+  if (low === null || high === null) return null;
+  return [low, high];
+}
+
 function normalizeShadowV2(raw: unknown): AiEvidenceShadowV2Section | null {
   if (!isRecord(raw)) return null;
   const nSignals = count(raw.nSignals);
@@ -560,6 +575,7 @@ function normalizeShadowV2(raw: unknown): AiEvidenceShadowV2Section | null {
     losses: count(raw.losses),
     winRatePct: num(raw.winRatePct, 2),
     meanRNet: num(raw.meanRNet),
+    meanRNetCi95: numPair(raw.meanRNetCi95),
     profitFactor: num(raw.profitFactor),
     maxDrawdownR: num(raw.maxDrawdownR),
     dsr: num(raw.dsr),
@@ -797,6 +813,22 @@ function buildEvidence(sections: AiEvidenceSections): AiEvidenceEntry[] {
     out.push(entry('shadowV2', 'shadowV2.losses', s.losses, s.nResolved));
     out.push(entry('shadowV2', 'shadowV2.winRatePct', s.winRatePct, s.nResolved));
     out.push(entry('shadowV2', 'shadowV2.meanRNet', s.meanRNet, s.nResolved));
+    out.push(
+      entry(
+        'shadowV2',
+        'shadowV2.meanRNetCi95Low',
+        s.meanRNetCi95 ? s.meanRNetCi95[0] : null,
+        s.nResolved
+      )
+    );
+    out.push(
+      entry(
+        'shadowV2',
+        'shadowV2.meanRNetCi95High',
+        s.meanRNetCi95 ? s.meanRNetCi95[1] : null,
+        s.nResolved
+      )
+    );
     out.push(entry('shadowV2', 'shadowV2.profitFactor', s.profitFactor, s.nResolved));
     out.push(entry('shadowV2', 'shadowV2.maxDrawdownR', s.maxDrawdownR, s.nResolved));
     out.push(entry('shadowV2', 'shadowV2.dsr', s.dsr, s.nResolved));

@@ -153,6 +153,7 @@ function baseInput(): AiEvidencePackInput {
       losses: 32,
       winRatePct: 54.29,
       meanRNet: 0.11,
+      meanRNetCi95: [-0.05, 0.27],
       profitFactor: 1.24,
       maxDrawdownR: -5.5,
       dsr: 0.31,
@@ -314,6 +315,31 @@ describe('aiEvidencePack — near miss, Shadow V1-live, Shadow V2', () => {
     assert.equal(pack.sections.shadowV2?.limitations.length, 2);
     assert.equal(pack.sections.shadowV2?.nResolved, 70);
     assert.ok(pack.notes.some((note) => note.includes('non sono confrontabili')));
+  });
+
+  it('porta l intervallo a cluster del R netto V2 fino al testo del prompt', () => {
+    const pack = buildAiEvidencePack(baseInput());
+    assert.deepEqual(pack.sections.shadowV2?.meanRNetCi95, [-0.05, 0.27]);
+
+    const index = indexAiEvidence(pack);
+    assert.equal(index.get('shadowV2.meanRNetCi95Low')?.value, -0.05);
+    assert.equal(index.get('shadowV2.meanRNetCi95High')?.value, 0.27);
+    assert.equal(index.get('shadowV2.meanRNetCi95High')?.n, 70);
+
+    const prompt = serializeAiEvidencePack(pack);
+    assert.ok(
+      prompt.text.includes('"meanRNetCi95":[-0.05,0.27]'),
+      `intervallo assente dal prompt: ${prompt.text.slice(0, 200)}`
+    );
+  });
+
+  it('un intervallo malformato resta null, non un bordo inventato', () => {
+    const pack = buildAiEvidencePack({
+      generatedAtMs: T0,
+      shadowV2: { nSignals: 3, nResolved: 2, meanRNetCi95: [0.1] },
+    });
+    assert.equal(pack.sections.shadowV2?.meanRNetCi95, null);
+    assert.equal(indexAiEvidence(pack).get('shadowV2.meanRNetCi95Low')?.value, null);
   });
 });
 

@@ -317,6 +317,27 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     assert.equal(twoSessions.meanRNet, 0.25);
   });
 
+  it('T2-decies: il pannello rende la card IC95 del R netto medio', async () => {
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { ShadowResearchPanel } = await import('../../components/ShadowResearchPanel');
+
+    const rows = ['2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10'].map((d, i) =>
+      mkRecord(`ci-panel-${i}`, d, 0.25)
+    );
+    const summary = summarizeShadowV2(rows, '2026-11-10T22:00:00.000Z');
+    assert.deepEqual(summary.meanRNetCi95, [0.25, 0.25]);
+
+    const html = renderToStaticMarkup(
+      React.createElement(ShadowResearchPanel, {
+        data: { available: true, shadowV2: summary } as never,
+      })
+    );
+    assert.ok(html.includes('data-testid="shadow-v2-net-ci"'));
+    assert.ok(html.includes('IC95 R Netto'));
+    assert.ok(html.includes('[0.25, 0.25]R'));
+  });
+
   it('T2-quinquies: concorrenza, dipendenza tra ticker e IC su cluster giorno × gruppo', () => {
     const sessionStart = Date.UTC(2026, 10, 5, 14, 30);
     const bar = SHADOW_V2_BAR_MS;
