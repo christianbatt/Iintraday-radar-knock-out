@@ -230,6 +230,8 @@ function isSummaryOutOfSync(
       raw.nSessions !== expected.nSessions ||
       (raw.freshness?.stale ?? false) !== (expected.freshness?.stale ?? false) ||
       raw.promotion?.nSessions !== expected.promotion?.nSessions ||
+      JSON.stringify(raw.meanRNetCi95 ?? null) !==
+        JSON.stringify(expected.meanRNetCi95 ?? null) ||
       // Ricalcola anche quando cambia la concentrazione del rischio (concorrenza,
       // cluster giorno × gruppo): un summary scritto prima di quei campi va rigenerato.
       raw.riskConcentration?.nDayGroupClusters !== expected.riskConcentration?.nDayGroupClusters ||

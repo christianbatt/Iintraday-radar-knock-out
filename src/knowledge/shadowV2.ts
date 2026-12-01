@@ -271,6 +271,8 @@ export interface ShadowV2Summary {
   winRatePct: number | null;
   meanRGross: number | null;
   meanRNet: number | null;
+  /** IC95 a cluster per sessione del R netto medio (null sotto le 3 sessioni). */
+  meanRNetCi95: [number, number] | null;
   medianFrictionR: number | null;
   medianFrictionR2500: number | null;
   profitFactor: number | null;
@@ -2038,6 +2040,9 @@ export function summarizeShadowV2(
 
   const dsrRes = computeDeflatedSharpe(rNetList);
   const boot = clusterBootstrapSignFlipPValue(resolved);
+  // Stesso bootstrap a cluster del runner di audit: UI e audit mostrano cosi' lo
+  // stesso intervallo attorno al R netto medio, non solo un p-value.
+  const meanRNetCi95 = computeShadowV2ClusterMeanCi95(resolved, (r) => r.rNet);
   const bootByGroup = clusterBootstrapSignFlipPValue(
     resolved,
     SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
@@ -2221,6 +2226,7 @@ export function summarizeShadowV2(
     winRatePct: resolved.length > 0 ? +((wins / resolved.length) * 100).toFixed(1) : null,
     meanRGross,
     meanRNet,
+    meanRNetCi95,
     medianFrictionR: median(fricList) != null ? +median(fricList)!.toFixed(4) : null,
     medianFrictionR2500: median(fric2500List) != null ? +median(fric2500List)!.toFixed(4) : null,
     profitFactor,

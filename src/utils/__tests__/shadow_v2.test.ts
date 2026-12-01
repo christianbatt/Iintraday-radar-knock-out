@@ -297,6 +297,26 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     assert.equal(summarizeShadowV2(recs).freshness, null);
   });
 
+  it('T2-nonies: il riepilogo espone l IC95 a cluster del R netto medio', () => {
+    const rows = ['2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10'].map((d, i) =>
+      mkRecord(`ci-${i}`, d, 0.25)
+    );
+    const summary = summarizeShadowV2(rows, '2026-11-10T22:00:00.000Z');
+    assert.deepEqual(summary.meanRNetCi95, [0.25, 0.25]);
+    // Stessa funzione del runner di audit: UI e audit non possono divergere.
+    assert.deepEqual(
+      summary.meanRNetCi95,
+      computeShadowV2ClusterMeanCi95(rows, (r) => r.rNet)
+    );
+
+    // Sotto le 3 sessioni l'intervallo e' null, non zero.
+    const twoSessions = summarizeShadowV2(
+      ['2026-11-05', '2026-11-06'].map((d, i) => mkRecord(`ci-short-${i}`, d, 0.25))
+    );
+    assert.equal(twoSessions.meanRNetCi95, null);
+    assert.equal(twoSessions.meanRNet, 0.25);
+  });
+
   it('T2-quinquies: concorrenza, dipendenza tra ticker e IC su cluster giorno × gruppo', () => {
     const sessionStart = Date.UTC(2026, 10, 5, 14, 30);
     const bar = SHADOW_V2_BAR_MS;

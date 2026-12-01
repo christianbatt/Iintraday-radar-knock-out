@@ -109,6 +109,8 @@ export type ShadowPanelData = {
     winRatePct: number | null;
     meanRGross: number | null;
     meanRNet: number | null;
+    /** IC95 a cluster per sessione del R netto medio (payload vecchi senza campo: n/d). */
+    meanRNetCi95?: [number, number] | null;
     medianFrictionR: number | null;
     medianFrictionR2500: number | null;
     profitFactor: number | null;
@@ -701,6 +703,14 @@ export const ShadowV2Section: React.FC<{ shadowV2?: ShadowPanelData['shadowV2'] 
             <div className="rounded bg-slate-900/70 p-2">
               <div className="text-[10px] text-slate-500">Mean R Lordo / Netto (n={shadowV2.nResolved})</div>
               <div className="font-bold text-white">{fmt(shadowV2.meanRGross)}R / {fmt(shadowV2.meanRNet)}R</div>
+            </div>
+            <div className="rounded bg-slate-900/70 p-2" data-testid="shadow-v2-net-ci">
+              <div className="text-[10px] text-slate-500">IC95 R Netto (cluster sessione) · n={shadowV2.nResolved}</div>
+              <div className="font-bold text-white">
+                {shadowV2.meanRNetCi95
+                  ? `[${shadowV2.meanRNetCi95[0].toFixed(2)}, ${shadowV2.meanRNetCi95[1].toFixed(2)}]R`
+                  : 'n/d'}
+              </div>
             </div>
             <div className="rounded bg-slate-900/70 p-2">
               <div className="text-[10px] text-slate-500">Friction Med. (€1k / €2.5k) · n={shadowV2.nResolved}</div>
