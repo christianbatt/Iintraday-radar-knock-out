@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildAiEvidencePack,
+  type AiEvidenceJournalSection,
   type AiEvidencePack,
   type AiEvidencePackInput,
 } from '../knowledge/aiEvidencePack';
@@ -192,6 +193,76 @@ export interface DeskEvidenceAnalysis {
   packGeneratedAt: string;
   /** Citazioni della prosa verificate contro il fascicolo (PR-B). */
   citationAudit: DeskCitationAudit;
+}
+
+/** Totali del diario gia' calcolati dal server (fallback senza modello). */
+export interface DeskPostMortemTotals {
+  total: number;
+  wins: number;
+  losses: number;
+  breakevens: number;
+  expired: number;
+  winRatePct: number;
+  netPnlEur: number;
+  avgR: number;
+}
+
+export interface DeterministicDeskPostMortem {
+  summary: string;
+  executiveSummary: string;
+  summaryRefs: string[];
+  claims: unknown[];
+  dataGaps: string[];
+  strengths: unknown[];
+  failurePatterns: unknown[];
+  tacticalAdvice: string;
+  newDirectives: unknown[];
+  llmUnavailable: true;
+}
+
+/**
+ * Riepilogo deterministico usato quando nessun modello risponde.
+ *
+ * Esiste come funzione per una ragione precisa: e' una risposta generata dal
+ * server, quindi l'avviso sulle citazioni non deve accendersi. I numeri vengono
+ * dal fascicolo (sezione `journal`) o dai totali gia' calcolati, e restano
+ * arrotondati alla precisione con cui il fascicolo li espone.
+ */
+export function buildDeterministicDeskPostMortem(args: {
+  market: string;
+  journal: AiEvidenceJournalSection | null;
+  totals: DeskPostMortemTotals;
+}): DeterministicDeskPostMortem {
+  const { journal, totals } = args;
+  const n = journal ? journal.n : totals.total;
+  const wins = journal ? journal.wins : totals.wins;
+  const losses = journal ? journal.losses : totals.losses;
+  const breakevens = journal ? journal.breakevens : totals.breakevens;
+  const expired = journal ? journal.expired : totals.expired;
+  const winRateAllPct =
+    journal && journal.winRateAllPct !== null ? journal.winRateAllPct : totals.winRatePct;
+  const netPnlEur = journal && journal.netPnlEur !== null ? journal.netPnlEur : totals.netPnlEur;
+  const avgR = journal && journal.avgR !== null ? Number(journal.avgR.toFixed(2)) : totals.avgR;
+  const summary =
+    `LLM non disponibile: riepilogo deterministico delle sessioni ${args.market}. ` +
+    `${n} trade chiusi analizzati (${wins} win, ${losses} loss, ${breakevens} BE, ${expired} scaduti), ` +
+    `win rate ${winRateAllPct}% sui trade chiusi, P&L netto ${netPnlEur} €, R medio ${avgR}R. ` +
+    `Nessuna interpretazione qualitativa: da soli questi aggregati non identificano le cause.`;
+  return {
+    summary,
+    executiveSummary: summary,
+    summaryRefs: journal
+      ? ['journal.n', 'journal.winRateAllPct', 'journal.netPnlEur', 'journal.avgR']
+      : [],
+    claims: [],
+    dataGaps: ['Modello LLM temporaneamente non disponibile o in cooldown di quota API.'],
+    strengths: [],
+    failurePatterns: [],
+    tacticalAdvice:
+      'Rilanciare il post-mortem quando il modello AI e\' disponibile; nel frattempo attenersi esclusivamente alle metriche verificate dal diario e dai gate deterministici.',
+    newDirectives: [],
+    llmUnavailable: true,
+  };
 }
 
 /** Esito del validatore delle citazioni, nella forma che viaggia col post-mortem. */

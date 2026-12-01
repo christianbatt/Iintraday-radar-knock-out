@@ -5,8 +5,10 @@ import { validateAiReplyCitations } from '../../knowledge/aiCitationValidator';
 import {
   analyzeDeskEvidencePack,
   auditDeskPostMortemCitations,
+  buildDeterministicDeskPostMortem,
   deskPostMortemProse,
 } from '../../server/aiDesk';
+import type { TradeJournalEntry } from '../../types/radar';
 
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0);
 
@@ -191,6 +193,73 @@ describe('aiCitationValidator — percorso del post-mortem', () => {
     assert.ok(
       result.citationAudit.violations.some((violation) => violation.kind === 'unsupported-number')
     );
+  });
+});
+
+describe('aiCitationValidator — riepilogo deterministico del server', () => {
+  function closedTrade(partial: Partial<TradeJournalEntry>): TradeJournalEntry {
+    return {
+      id: 't',
+      timestamp: '2026-11-25T09:00:00.000Z',
+      date: '2026-11-25',
+      session: 'EU',
+      market: 'EU',
+      ticker: 'ENI.MI',
+      direction: 'LONG',
+      strategy: 'ORB',
+      entryPrice: 100,
+      exitPrice: 101,
+      stopLoss: 99,
+      target1: 102,
+      pnlEur: 0,
+      rMultiple: 0,
+      outcome: 'WIN',
+      notes: '',
+      isPaper: false,
+      ...partial,
+    } as TradeJournalEntry;
+  }
+
+  it('il fallback con llmUnavailable passa il validatore contro il pack', () => {
+    const pack = buildAiEvidencePack({
+      generatedAtMs: T0,
+      journal: {
+        trades: [
+          closedTrade({ id: 'a', outcome: 'WIN', rMultiple: 2, pnlEur: 100 }),
+          closedTrade({ id: 'b', outcome: 'LOSS', rMultiple: -1, pnlEur: -50 }),
+          closedTrade({ id: 'c', outcome: 'WIN', rMultiple: 1.5, pnlEur: 75 }),
+          closedTrade({ id: 'd', outcome: 'BREAKEVEN', rMultiple: 0, pnlEur: 0 }),
+          closedTrade({ id: 'e', outcome: 'EXPIRED', rMultiple: 0, pnlEur: 0 }),
+        ],
+      },
+    });
+    const journal = pack.sections.journal;
+    assert.ok(journal, 'il pack ha la sezione journal');
+
+    const report = buildDeterministicDeskPostMortem({
+      market: 'EU',
+      journal,
+      totals: {
+        total: journal.n,
+        wins: journal.wins,
+        losses: journal.losses,
+        breakevens: journal.breakevens,
+        expired: journal.expired,
+        winRatePct: journal.winRatePct ?? 0,
+        netPnlEur: journal.netPnlEur ?? 0,
+        avgR: journal.avgR ?? 0,
+      },
+    });
+
+    assert.equal(report.llmUnavailable, true);
+    assert.ok(report.summary.includes(`${journal.n} trade chiusi analizzati`));
+    const audit = validateAiReplyCitations(deskPostMortemProse(report), pack);
+    assert.equal(
+      audit.ok,
+      true,
+      `citazioni non ancorate: ${JSON.stringify(audit.violations)}`
+    );
+    assert.equal(audit.violations.length, 0);
   });
 });
 

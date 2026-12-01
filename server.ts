@@ -187,6 +187,7 @@ import {
 import {
   analyzeDeskEvidencePack,
   buildDeskEvidencePack,
+  buildDeterministicDeskPostMortem,
   type DeskEvidenceSources,
 } from './src/server/aiDesk';
 import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
@@ -4041,38 +4042,22 @@ ${buildDeskInstructions(market)}`;
     // riporta solo le metriche gia' calcolate e ancorate esattamente alle chiavi
     // del fascicolo probatorio (`journal.*`) cosi' `summaryVerified` resta true.
     if (!generated) {
-      const packJournal = deskEvidencePack?.sections.journal;
-      const fbN = packJournal ? packJournal.n : total;
-      const fbWins = packJournal ? packJournal.wins : wins.length;
-      const fbLosses = packJournal ? packJournal.losses : losses.length;
-      const fbBe = packJournal ? packJournal.breakevens : breakevens.length;
-      const fbExp = packJournal ? packJournal.expired : expired.length;
-      const fbWrAll =
-        packJournal && packJournal.winRateAllPct !== null ? packJournal.winRateAllPct : Number(winRate);
-      const fbNetPnl =
-        packJournal && packJournal.netPnlEur !== null ? packJournal.netPnlEur : Number(netPnl);
-      const fbAvgR =
-        packJournal && packJournal.avgR !== null ? Number(packJournal.avgR.toFixed(2)) : Number(avgR);
-      const fallbackSummary =
-        `LLM non disponibile: riepilogo deterministico delle sessioni ${market}. ` +
-        `${fbN} trade chiusi analizzati (${fbWins} win, ${fbLosses} loss, ${fbBe} BE, ${fbExp} scaduti), ` +
-        `win rate ${fbWrAll}% sui trade chiusi, P&L netto ${fbNetPnl} €, R medio ${fbAvgR}R. ` +
-        `Nessuna interpretazione qualitativa: da soli questi aggregati non identificano le cause.`;
-      generated = {
-        summary: fallbackSummary,
-        executiveSummary: fallbackSummary,
-        summaryRefs: packJournal
-          ? ['journal.n', 'journal.winRateAllPct', 'journal.netPnlEur', 'journal.avgR']
-          : [],
-        claims: [],
-        dataGaps: ['Modello LLM temporaneamente non disponibile o in cooldown di quota API.'],
-        strengths: [],
-        failurePatterns: [],
-        tacticalAdvice:
-          'Rilanciare il post-mortem quando il modello AI e\' disponibile; nel frattempo attenersi esclusivamente alle metriche verificate dal diario e dai gate deterministici.',
-        newDirectives: [],
-        llmUnavailable: true,
-      };
+      // Stessa funzione usata dal test: la risposta e' del server, e il
+      // validatore delle citazioni non deve accendersi su di essa.
+      generated = buildDeterministicDeskPostMortem({
+        market,
+        journal: deskEvidencePack?.sections.journal ?? null,
+        totals: {
+          total,
+          wins: wins.length,
+          losses: losses.length,
+          breakevens: breakevens.length,
+          expired: expired.length,
+          winRatePct: Number(winRate),
+          netPnlEur: Number(netPnl),
+          avgR: Number(avgR),
+        },
+      });
     }
 
     // ADDITIVO (v9, Parte 4.2/4.3): stesso flusso dell'handler, stessi gate e stesso resolver.
