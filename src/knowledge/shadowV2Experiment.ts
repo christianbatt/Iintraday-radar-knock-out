@@ -132,6 +132,69 @@ export function dedupeShadowV2FirstSignal<T extends ShadowV2DedupeFields>(
 }
 
 /**
+ * REGOLA DI PORTAFOGLIO PRE-REGISTRATA — tetto ai trade aperti contemporaneamente.
+ *
+ * Perche' serve: il motore genera un segnale per ogni ticker che rispetta le
+ * condizioni, quindi lo stesso pomeriggio puo' avere fino a 11 posizioni aperte
+ * insieme. A rischio fisso per trade il rischio di sessione diventa 11 volte
+ * quello nominale, e un solo movimento di mercato le muove tutte.
+ *
+ * La regola scarta (non mette in coda) il segnale che entrerebbe con `cap`
+ * posizioni gia' aperte; lo scarto non occupa slot. Ingressi, stop, target e
+ * barriera restano quelli del controllo, e non e' attiva in produzione: la usa
+ * solo `audit:v2-dependence` sulle sessioni successive alla registrazione
+ * (`artifacts/audit/shadow-v2-concurrency-cap-preregistration.json`).
+ */
+export const SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID = 'cap-concurrent-3';
+export const SHADOW_V2_CONCURRENCY_CAP = 3;
+
+export type ShadowV2ConcurrencyCappable = {
+  signalBarTs: number;
+  entryBarTs?: number | null;
+  exitBarTs?: number | null;
+};
+
+/**
+ * Tiene i trade in ordine cronologico finche' le posizioni aperte restano sotto
+ * il tetto. Intervalli semiaperti `[entry, exit)`, coerenti con il diagnostico
+ * di concorrenza del riepilogo: chi chiude sulla barra k libera lo slot per chi
+ * entra sulla stessa barra.
+ */
+export function capShadowV2ConcurrentTrades<T extends ShadowV2ConcurrencyCappable>(
+  records: readonly T[],
+  cap: number = SHADOW_V2_CONCURRENCY_CAP
+): { kept: T[]; dropped: T[] } {
+  if (!Number.isInteger(cap) || cap < 1) {
+    throw new RangeError('capShadowV2ConcurrentTrades: il cap deve essere un intero >= 1');
+  }
+  const ordered = records
+    .map((record, index) => ({ record, index }))
+    .sort((a, b) => {
+      const startA = a.record.entryBarTs ?? a.record.signalBarTs;
+      const startB = b.record.entryBarTs ?? b.record.signalBarTs;
+      return startA - startB || a.index - b.index;
+    });
+
+  const kept: T[] = [];
+  const dropped: T[] = [];
+  const openEnds: number[] = [];
+  for (const { record } of ordered) {
+    const start = record.entryBarTs ?? record.signalBarTs;
+    const end = Math.max(start + 1, record.exitBarTs ?? start);
+    for (let i = openEnds.length - 1; i >= 0; i -= 1) {
+      if (openEnds[i] <= start) openEnds.splice(i, 1);
+    }
+    if (openEnds.length >= cap) {
+      dropped.push(record);
+      continue;
+    }
+    kept.push(record);
+    openEnds.push(end);
+  }
+  return { kept, dropped };
+}
+
+/**
  * SOTTO-ANALISI PRE-REGISTRATA — solo US SHORT.
  *
  * Il sottoinsieme e' stato guardato in-sample (37 righe, +0,263 R lordo medio)

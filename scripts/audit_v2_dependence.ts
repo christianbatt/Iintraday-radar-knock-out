@@ -35,8 +35,11 @@ import {
   type ShadowV2Record,
 } from '../src/knowledge/shadowV2';
 import {
+  SHADOW_V2_CONCURRENCY_CAP,
+  SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID,
   SHADOW_V2_DEDUPE_VARIANT_ID,
   SHADOW_V2_US_SHORT_SUBSET,
+  capShadowV2ConcurrentTrades,
   dedupeShadowV2FirstSignal,
   isInShadowV2UsShortSubset,
 } from '../src/knowledge/shadowV2Experiment';
@@ -45,11 +48,13 @@ const ROOT = process.cwd();
 const AUDIT_DIR = path.join(ROOT, 'artifacts', 'audit');
 const DEDUPE_PREREG_PATH = path.join(AUDIT_DIR, 'shadow-v2-dedupe-preregistration.json');
 const US_SHORT_PREREG_PATH = path.join(AUDIT_DIR, 'shadow-v2-us-short-preregistration.json');
+const CAP_PREREG_PATH = path.join(AUDIT_DIR, 'shadow-v2-concurrency-cap-preregistration.json');
 const FEE_ROUNDTRIP_EUR = 2;
 const RISK_EUR = 50;
 const BOOTSTRAP_REPS = 2000;
 const MIN_GROUP_N = 10;
 const MIN_GROUP_SESSIONS = 10;
+const MIN_CAP_DROPPED = 5;
 
 interface SampleStats {
   n: number;
@@ -343,7 +348,111 @@ function main(): number {
   });
 
   // -------------------------------------------------------------------------
-  // 3. Dipendenza: concorrenza, correlazione tra ticker, cluster giorno × gruppo
+  // 3. Cap sulla concorrenza: massimo N trade aperti insieme
+  // -------------------------------------------------------------------------
+  const capPrereg = readOrWritePreregistration(CAP_PREREG_PATH, (registeredAt) => {
+    const capped = capShadowV2ConcurrentTrades(control, SHADOW_V2_CONCURRENCY_CAP);
+    const before = computeShadowV2ConcurrencyRisk(control);
+    const after = computeShadowV2ConcurrencyRisk(capped.kept);
+    return {
+      version: 1,
+      registeredAt,
+      kind: 'portfolio-rule',
+      variantId: SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID,
+      engineUnchanged: true,
+      liveActive: false,
+      rule:
+        `al massimo ${SHADOW_V2_CONCURRENCY_CAP} trade aperti contemporaneamente: il segnale che entrerebbe con il tetto raggiunto viene scartato (non messo in coda) e non occupa uno slot. Ingressi, stop, target e barriera restano quelli del controllo.`,
+      origin:
+        'follow-up della lista Shadow V2 del 2026-12-01: la concorrenza misurata rende il rischio di sessione molto maggiore della somma dei rischi per trade',
+      threshold: {
+        cap: SHADOW_V2_CONCURRENCY_CAP,
+        chosenAfterObservingConcurrency: true,
+        note:
+          'la soglia 3 e scelta dopo aver visto il massimo di 11 trade contemporanei: per questo conta solo l out-of-sample, e il criterio sull esposizione verifica che il ramo cappato rispetti davvero il tetto',
+      },
+      primaryMetric: `R netto medio per trade a rischio ${RISK_EUR} EUR (fee ${FEE_ROUNDTRIP_EUR} EUR = ${(FEE_ROUNDTRIP_EUR / RISK_EUR).toFixed(2)} R)`,
+      decisionRule: [
+        'R netto medio per trade superiore al controllo senza cap',
+        'R netto totale non inferiore al 70% del controllo: il cap riduce il numero di trade, una media migliore da sola non basta',
+        'IC95 a cluster per sessione della differenza appaiata (cap meno controllo) tutto sopra 0',
+        `l esposizione contemporanea massima del ramo cappato resta <= ${SHADOW_V2_CONCURRENCY_CAP}`,
+      ],
+      minimumSample: `almeno ${MIN_CAP_DROPPED} trade scartati dal cap sulle sessioni out-of-sample: sotto questa soglia il verdetto e campione insufficiente`,
+      evaluationWindow:
+        'solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono',
+      leakageNote:
+        'la concorrenza e stata osservata prima di registrare la regola: i numeri inSampleObservation sono descrittivi e non decidono',
+      inSampleObservation: {
+        resolvedBefore: control.length,
+        resolvedAfterCap: capped.kept.length,
+        dropped: capped.dropped.length,
+        maxConcurrentBefore: before.maxConcurrent,
+        maxConcurrentAfter: after.maxConcurrent,
+        meanNet50Before: statsOf(control, SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED).meanNet50,
+        meanNet50After: statsOf(capped.kept, SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED).meanNet50,
+        note: 'osservazione descrittiva scritta alla registrazione, non un risultato',
+      },
+      seed: SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+    };
+  });
+
+  const capWindowStart = capPrereg.registeredAt.slice(0, 10);
+  const capInSample = control.filter((r) => r.sessionDate <= capWindowStart);
+  const capOutSample = control.filter((r) => r.sessionDate > capWindowStart);
+  const capInSampleSelection = capShadowV2ConcurrentTrades(capInSample, SHADOW_V2_CONCURRENCY_CAP);
+  const capOutSelection = capShadowV2ConcurrentTrades(capOutSample, SHADOW_V2_CONCURRENCY_CAP);
+  const capInSampleControlStats = statsOf(capInSample, seed + 10);
+  const capInSampleCappedStats = statsOf(capInSampleSelection.kept, seed + 11);
+  const capInSampleExposureBefore = computeShadowV2ConcurrencyRisk(capInSample);
+  const capInSampleExposureAfter = computeShadowV2ConcurrencyRisk(capInSampleSelection.kept);
+  const capInSamplePaired = computeShadowV2PairedSessionDifference(
+    capInSample,
+    capInSampleSelection.kept,
+    { pick: net50, seed }
+  );
+  const capControlStats = statsOf(capOutSample, seed + 7);
+  const capStats = statsOf(capOutSelection.kept, seed + 8);
+  const capPaired = computeShadowV2PairedSessionDifference(capOutSample, capOutSelection.kept, {
+    pick: net50,
+    seed: seed + 9,
+  });
+  const capExposureBefore = computeShadowV2ConcurrencyRisk(capOutSample);
+  const capExposureAfter = computeShadowV2ConcurrencyRisk(capOutSelection.kept);
+  const capCriteria = {
+    meanPerTradeBetter:
+      capStats.meanNet50 != null &&
+      capControlStats.meanNet50 != null &&
+      capStats.meanNet50 > capControlStats.meanNet50,
+    totalNetAtLeast70Pct:
+      capStats.sumNet50 != null &&
+      capControlStats.sumNet50 != null &&
+      capStats.sumNet50 >= 0.7 * capControlStats.sumNet50,
+    ci95DifferenceAboveZero: capPaired.ci95 == null ? null : capPaired.ci95[0] > 0,
+    exposureWithinCap: capExposureAfter.maxConcurrent <= SHADOW_V2_CONCURRENCY_CAP,
+  };
+  // Il cap e' una regola di rischio: senza abbastanza trade scartati non si sta
+  // misurando nulla di diverso dal controllo.
+  const capSampleSufficient = capOutSelection.dropped.length >= MIN_CAP_DROPPED;
+  const capDecisionPossible =
+    capOutSample.length > 0 &&
+    capOutSelection.kept.length > 0 &&
+    capCriteria.ci95DifferenceAboveZero != null;
+  const capAllCriteriaMet =
+    capDecisionPossible &&
+    capSampleSufficient &&
+    capCriteria.meanPerTradeBetter &&
+    capCriteria.totalNetAtLeast70Pct &&
+    capCriteria.ci95DifferenceAboveZero === true &&
+    capCriteria.exposureWithinCap;
+  const capVerdict = shadowV2Verdict({
+    evaluable: capDecisionPossible,
+    sampleSufficient: capSampleSufficient,
+    allCriteriaMet: capAllCriteriaMet,
+  });
+
+  // -------------------------------------------------------------------------
+  // 4. Dipendenza: concorrenza, correlazione tra ticker, cluster giorno × gruppo
   // -------------------------------------------------------------------------
   const concurrency = computeShadowV2ConcurrencyRisk(control);
   const tickerDependence = computeShadowV2TickerDependence(control);
@@ -407,6 +516,32 @@ function main(): number {
         verdict: usShortVerdict,
       },
     },
+    concurrencyCap: {
+      preregistration: path.relative(ROOT, CAP_PREREG_PATH),
+      registeredAt: capPrereg.registeredAt,
+      windowStartDate: capWindowStart,
+      cap: SHADOW_V2_CONCURRENCY_CAP,
+      inSample: {
+        control: capInSampleControlStats,
+        capped: capInSampleCappedStats,
+        dropped: capInSampleSelection.dropped.length,
+        exposure: { before: capInSampleExposureBefore, after: capInSampleExposureAfter },
+        pairedDifference: capInSamplePaired,
+        note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
+      },
+      outOfSample: {
+        control: capControlStats,
+        capped: capStats,
+        dropped: capOutSelection.dropped.length,
+        exposure: { before: capExposureBefore, after: capExposureAfter },
+        pairedDifference: capPaired,
+        criteria: capCriteria,
+        sampleSufficient: capSampleSufficient,
+        decisionPossible: capDecisionPossible,
+        allCriteriaMet: capAllCriteriaMet,
+        verdict: capVerdict,
+      },
+    },
     dependence: {
       concurrency,
       tickerDependence,
@@ -455,6 +590,23 @@ function main(): number {
       `IC95=${usShortStats.ci95Net50 ? `[${usShortStats.ci95Net50.join(', ')}]` : 'n/d'} ` +
       `LOO=${fmt(usShortLoo.allSessionsRemovedPositive)} (peggiore senza ${fmt(usShortLoo.worstSessionDate)}: ${fmt(usShortLoo.meanWithoutWorstCase)}) ` +
       `→ ${usShortVerdict}`
+  );
+
+  console.log(
+    `\ncap concorrenza ${SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID}: max ${SHADOW_V2_CONCURRENCY_CAP} trade insieme, ` +
+      `${capInSampleSelection.kept.length} tenuti / ${capInSampleSelection.dropped.length} scartati in-sample ` +
+      `(pre-registrazione ${capPrereg.created ? 'creata' : 'esistente'} ${capWindowStart})`
+  );
+  console.log(
+    `  in-sample   controllo n=${fmt(capInSampleControlStats.n)} netto50=${fmt(capInSampleControlStats.meanNet50)} somma=${fmt(capInSampleControlStats.sumNet50)} ` +
+      `| capped n=${fmt(capInSampleCappedStats.n)} netto50=${fmt(capInSampleCappedStats.meanNet50)} somma=${fmt(capInSampleCappedStats.sumNet50)} ` +
+      `| concorrenza ${capInSampleExposureBefore.maxConcurrent} → ${capInSampleExposureAfter.maxConcurrent} ` +
+      `| IC diff ${capInSamplePaired.ci95 ? `[${capInSamplePaired.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
+  );
+  console.log(
+    `  out-sample  controllo n=${fmt(capControlStats.n)} | capped n=${fmt(capStats.n)} scartati=${capOutSelection.dropped.length} ` +
+      `| concorrenza ${capExposureBefore.maxConcurrent} → ${capExposureAfter.maxConcurrent} ` +
+      `| IC diff ${capPaired.ci95 ? `[${capPaired.ci95.join(', ')}]` : 'n/d'} → ${capVerdict}`
   );
 
   console.log('\ndipendenza');

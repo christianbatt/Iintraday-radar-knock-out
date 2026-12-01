@@ -17,6 +17,8 @@ import {
   shadowV2VariantIdOf,
 } from '../../knowledge/shadowV2';
 import {
+  SHADOW_V2_CONCURRENCY_CAP,
+  SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID,
   SHADOW_V2_CONTROL_TARGET_R,
   SHADOW_V2_CONTROL_VARIANT,
   SHADOW_V2_CONTROL_VERTICAL_BARS,
@@ -24,6 +26,7 @@ import {
   SHADOW_V2_REGISTERED_VARIANTS,
   SHADOW_V2_US_SHORT_SUBSET,
   activeShadowV2Variant,
+  capShadowV2ConcurrentTrades,
   dedupeShadowV2FirstSignal,
   isInShadowV2UsShortSubset,
   normalizeShadowV2Variant,
@@ -136,6 +139,49 @@ test('dedupe pre-registrato: un solo ingresso per ticker/sessione/direzione', ()
 
   const empty = dedupeShadowV2FirstSignal([] as Array<{ ticker: string; sessionDate: string; direction: string; signalBarTs: number }>);
   assert.deepEqual(empty, { kept: [], dropped: [] });
+});
+
+test('cap sulla concorrenza: scarta i segnali che entrerebbero sopra il tetto', () => {
+  const mk = (id: string, start: number, end: number) => ({
+    id,
+    signalBarTs: start,
+    entryBarTs: start,
+    exitBarTs: end,
+  });
+
+  // A [0,10) e B [1,11) occupano due slot: C e D entrerebbero con due aperti.
+  const records = [mk('a', 0, 10), mk('b', 1, 11), mk('c', 2, 12), mk('d', 3, 13)];
+  const capped = capShadowV2ConcurrentTrades(records, 2);
+  assert.deepEqual(capped.kept.map((r) => r.id), ['a', 'b']);
+  assert.deepEqual(capped.dropped.map((r) => r.id), ['c', 'd']);
+  assert.equal(records.length, 4, 'il cap non riscrive l\'input');
+
+  // Chi chiude sulla barra in cui un altro entra libera lo slot: E entra a 10 con
+  // B ancora aperto (chiude a 11), quindi non supera il tetto.
+  const afterClose = capShadowV2ConcurrentTrades([...records, mk('e', 10, 12)], 2);
+  assert.deepEqual(afterClose.kept.map((r) => r.id), ['a', 'b', 'e']);
+
+  // Lo scarto non occupa uno slot: chi entra dopo trova ancora due aperti.
+  const afterDrop = capShadowV2ConcurrentTrades([mk('a', 0, 10), mk('b', 1, 11), mk('c', 2, 12)], 2);
+  assert.deepEqual(afterDrop.kept.map((r) => r.id), ['a', 'b']);
+
+  // Trade sequenziali con cap 1: nessuno scarto.
+  const sequential = capShadowV2ConcurrentTrades([mk('a', 0, 5), mk('b', 5, 9)], 1);
+  assert.deepEqual(sequential.kept.map((r) => r.id), ['a', 'b']);
+  assert.equal(sequential.dropped.length, 0);
+
+  // A parita' di inizio vince l'ordine di input: la scelta non e' casuale.
+  const tie = capShadowV2ConcurrentTrades([mk('x', 4, 8), mk('y', 4, 8)], 1);
+  assert.deepEqual(tie.kept.map((r) => r.id), ['x']);
+  assert.deepEqual(tie.dropped.map((r) => r.id), ['y']);
+
+  assert.deepEqual(capShadowV2ConcurrentTrades([], 3), { kept: [], dropped: [] });
+  assert.equal(SHADOW_V2_CONCURRENCY_CAP, 3);
+  assert.equal(SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID, 'cap-concurrent-3');
+  // Non e' una variante del motore: non puo' entrare nel percorso live.
+  assert.equal(shadowV2VariantById(SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID), null);
+  assert.throws(() => capShadowV2ConcurrentTrades(records, 0), /intero >= 1/);
+  assert.throws(() => capShadowV2ConcurrentTrades(records, 1.5), /intero >= 1/);
 });
 
 test('sotto-analisi US SHORT: sottoinsieme dichiarato, non un default del motore', () => {

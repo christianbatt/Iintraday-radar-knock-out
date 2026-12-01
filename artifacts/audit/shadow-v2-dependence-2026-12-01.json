@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-01T22:08:47.523Z",
+  "generatedAt": "2026-12-01T22:13:38.440Z",
   "source": "artifacts/shadow_v2/signals.jsonl",
   "population": {
     "recordsInFile": 177,
@@ -282,6 +282,226 @@
         "enoughSessions": false,
         "ci95AboveZero": null,
         "leaveOneSessionOutPositive": null
+      },
+      "sampleSufficient": false,
+      "decisionPossible": false,
+      "allCriteriaMet": false,
+      "verdict": "non valutabile"
+    }
+  },
+  "concurrencyCap": {
+    "preregistration": "artifacts/audit/shadow-v2-concurrency-cap-preregistration.json",
+    "registeredAt": "2026-12-01T22:13:38.355Z",
+    "windowStartDate": "2026-12-01",
+    "cap": 3,
+    "inSample": {
+      "control": {
+        "n": 131,
+        "sessions": 14,
+        "winRatePct": 55,
+        "meanGross": 0.1165,
+        "sumNet50": 4.81,
+        "meanNet50": 0.0367,
+        "ci95Net50": [
+          -0.1737,
+          0.228
+        ],
+        "groups": {
+          "EU|LONG": {
+            "n": 35,
+            "meanNet50": -0.096,
+            "positive": false
+          },
+          "EU|SHORT": {
+            "n": 34,
+            "meanNet50": 0.0043,
+            "positive": true
+          },
+          "US|LONG": {
+            "n": 25,
+            "meanNet50": 0.0304,
+            "positive": true
+          },
+          "US|SHORT": {
+            "n": 37,
+            "meanNet50": 0.1962,
+            "positive": true
+          }
+        }
+      },
+      "capped": {
+        "n": 92,
+        "sessions": 14,
+        "winRatePct": 59.8,
+        "meanGross": 0.1664,
+        "sumNet50": 8.14,
+        "meanNet50": 0.0885,
+        "ci95Net50": [
+          -0.1112,
+          0.2595
+        ],
+        "groups": {
+          "EU|LONG": {
+            "n": 30,
+            "meanNet50": -0.0378,
+            "positive": false
+          },
+          "EU|SHORT": {
+            "n": 14,
+            "meanNet50": 0.294,
+            "positive": true
+          },
+          "US|LONG": {
+            "n": 20,
+            "meanNet50": 0.0309,
+            "positive": true
+          },
+          "US|SHORT": {
+            "n": 28,
+            "meanNet50": 0.1623,
+            "positive": true
+          }
+        }
+      },
+      "dropped": 39,
+      "exposure": {
+        "before": {
+          "nTrades": 131,
+          "nSessions": 14,
+          "maxConcurrent": 11,
+          "meanConcurrent": 5.916,
+          "tradesWithOverlap": 119,
+          "tradesWithOverlapPct": 90.8,
+          "sameEntryBarPairs": 29,
+          "note": "Fino a 11 trade contemporanei (90.8% dei trade condivide almeno una barra con un altro): il rischio per sessione non e la somma dei rischi per trade."
+        },
+        "after": {
+          "nTrades": 92,
+          "nSessions": 14,
+          "maxConcurrent": 3,
+          "meanConcurrent": 2.804,
+          "tradesWithOverlap": 80,
+          "tradesWithOverlapPct": 87,
+          "sameEntryBarPairs": 12,
+          "note": "Fino a 3 trade contemporanei (87% dei trade condivide almeno una barra con un altro): il rischio per sessione non e la somma dei rischi per trade."
+        }
+      },
+      "pairedDifference": {
+        "nSessions": 14,
+        "nControlTrades": 131,
+        "nVariantTrades": 92,
+        "meanDifference": 0.0233,
+        "ci95": [
+          -0.0102,
+          0.0585
+        ],
+        "sessionsBetter": 7,
+        "sessionsWorse": 3,
+        "note": "Differenza appaiata su 14 sessioni comuni (7 migliori, 3 peggiori)."
+      },
+      "note": "verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide"
+    },
+    "outOfSample": {
+      "control": {
+        "n": 0,
+        "sessions": 0,
+        "winRatePct": null,
+        "meanGross": null,
+        "sumNet50": 0,
+        "meanNet50": null,
+        "ci95Net50": null,
+        "groups": {
+          "EU|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "EU|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          }
+        }
+      },
+      "capped": {
+        "n": 0,
+        "sessions": 0,
+        "winRatePct": null,
+        "meanGross": null,
+        "sumNet50": 0,
+        "meanNet50": null,
+        "ci95Net50": null,
+        "groups": {
+          "EU|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "EU|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          }
+        }
+      },
+      "dropped": 0,
+      "exposure": {
+        "before": {
+          "nTrades": 0,
+          "nSessions": 0,
+          "maxConcurrent": 0,
+          "meanConcurrent": null,
+          "tradesWithOverlap": 0,
+          "tradesWithOverlapPct": null,
+          "sameEntryBarPairs": 0,
+          "note": "Nessun trade risolto: concorrenza non misurabile."
+        },
+        "after": {
+          "nTrades": 0,
+          "nSessions": 0,
+          "maxConcurrent": 0,
+          "meanConcurrent": null,
+          "tradesWithOverlap": 0,
+          "tradesWithOverlapPct": null,
+          "sameEntryBarPairs": 0,
+          "note": "Nessun trade risolto: concorrenza non misurabile."
+        }
+      },
+      "pairedDifference": {
+        "nSessions": 0,
+        "nControlTrades": 0,
+        "nVariantTrades": 0,
+        "meanDifference": null,
+        "ci95": null,
+        "sessionsBetter": 0,
+        "sessionsWorse": 0,
+        "note": "Nessuna sessione in comune tra i due rami: differenza appaiata non calcolabile."
+      },
+      "criteria": {
+        "meanPerTradeBetter": false,
+        "totalNetAtLeast70Pct": true,
+        "ci95DifferenceAboveZero": null,
+        "exposureWithinCap": true
       },
       "sampleSufficient": false,
       "decisionPossible": false,

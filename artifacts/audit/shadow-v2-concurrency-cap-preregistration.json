@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "registeredAt": "2026-12-01T22:13:38.355Z",
+  "kind": "portfolio-rule",
+  "variantId": "cap-concurrent-3",
+  "engineUnchanged": true,
+  "liveActive": false,
+  "rule": "al massimo 3 trade aperti contemporaneamente: il segnale che entrerebbe con il tetto raggiunto viene scartato (non messo in coda) e non occupa uno slot. Ingressi, stop, target e barriera restano quelli del controllo.",
+  "origin": "follow-up della lista Shadow V2 del 2026-12-01: la concorrenza misurata rende il rischio di sessione molto maggiore della somma dei rischi per trade",
+  "threshold": {
+    "cap": 3,
+    "chosenAfterObservingConcurrency": true,
+    "note": "la soglia 3 e scelta dopo aver visto il massimo di 11 trade contemporanei: per questo conta solo l out-of-sample, e il criterio sull esposizione verifica che il ramo cappato rispetti davvero il tetto"
+  },
+  "primaryMetric": "R netto medio per trade a rischio 50 EUR (fee 2 EUR = 0.04 R)",
+  "decisionRule": [
+    "R netto medio per trade superiore al controllo senza cap",
+    "R netto totale non inferiore al 70% del controllo: il cap riduce il numero di trade, una media migliore da sola non basta",
+    "IC95 a cluster per sessione della differenza appaiata (cap meno controllo) tutto sopra 0",
+    "l esposizione contemporanea massima del ramo cappato resta <= 3"
+  ],
+  "minimumSample": "almeno 5 trade scartati dal cap sulle sessioni out-of-sample: sotto questa soglia il verdetto e campione insufficiente",
+  "evaluationWindow": "solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono",
+  "leakageNote": "la concorrenza e stata osservata prima di registrare la regola: i numeri inSampleObservation sono descrittivi e non decidono",
+  "inSampleObservation": {
+    "resolvedBefore": 131,
+    "resolvedAfterCap": 92,
+    "dropped": 39,
+    "maxConcurrentBefore": 11,
+    "maxConcurrentAfter": 3,
+    "meanNet50Before": 0.0367,
+    "meanNet50After": 0.0885,
+    "note": "osservazione descrittiva scritta alla registrazione, non un risultato"
+  },
+  "seed": 20261116
+}
