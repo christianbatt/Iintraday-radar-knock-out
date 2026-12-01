@@ -40,7 +40,7 @@
     "test:specialization": "tsx src/utils/__tests__/specialization_reasons.test.ts",
     "test:strategy-fixes": "tsx src/utils/__tests__/strategy_fixes.test.ts",
     "test:veto-outcomes": "tsx src/utils/__tests__/veto_outcome_log.test.ts",
-    "test:ai-desk": "tsx src/utils/__tests__/ai_evidence_pack.test.ts && tsx src/utils/__tests__/ai_desk_contract.test.ts && tsx src/components/__tests__/deskPostMortemCard.test.tsx && tsx src/utils/__tests__/catalyst_veto_reason.test.ts && tsx src/utils/__tests__/ai_memory_scope.test.ts && tsx src/utils/__tests__/ai_memory_security.test.ts && tsx src/utils/__tests__/ai_memory_lifecycle.test.ts && tsx src/utils/__tests__/specialization_failure.test.ts && tsx src/utils/__tests__/ai_memory_retest.test.ts && tsx src/utils/__tests__/ai_memory_archive.test.ts",
+    "test:ai-desk": "tsx src/utils/__tests__/ai_evidence_pack.test.ts && tsx src/utils/__tests__/ai_citation_validator.test.ts && tsx src/utils/__tests__/ai_desk_contract.test.ts && tsx src/components/__tests__/deskPostMortemCard.test.tsx && tsx src/utils/__tests__/catalyst_veto_reason.test.ts && tsx src/utils/__tests__/ai_memory_scope.test.ts && tsx src/utils/__tests__/ai_memory_security.test.ts && tsx src/utils/__tests__/ai_memory_lifecycle.test.ts && tsx src/utils/__tests__/specialization_failure.test.ts && tsx src/utils/__tests__/ai_memory_retest.test.ts && tsx src/utils/__tests__/ai_memory_archive.test.ts",
     "test:ai-baseline": "tsx src/utils/__tests__/ai_baseline.test.ts",
     "test:ai-predicate": "tsx src/utils/__tests__/ai_predicate_lift.test.ts && tsx src/utils/__tests__/ai_predicate_weight.test.ts",
     "test:ai-dataset": "tsx src/utils/__tests__/ai_event_dataset.test.ts && tsx src/utils/__tests__/ai_day_replay.test.ts",
