@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-01T21:57:03.707Z",
+  "source": "artifacts/shadow_v2/signals.jsonl",
+  "population": {
+    "recordsInFile": 177,
+    "controlResolved": 131,
+    "sessions": 14,
+    "note": "Solo record della variante control con status RESOLVED e rGross/varSpreadR finiti."
+  },
+  "dedupe": {
+    "preregistration": "artifacts/audit/shadow-v2-dedupe-preregistration.json",
+    "registeredAt": "2026-12-01T21:56:26.619Z",
+    "windowStartDate": "2026-12-01",
+    "inSample": {
+      "control": {
+        "n": 131,
+        "sessions": 14,
+        "winRatePct": 55,
+        "meanGross": 0.1165,
+        "sumNet50": 4.81,
+        "meanNet50": 0.0367,
+        "ci95Net50": [
+          -0.1792,
+          0.2244
+        ],
+        "groups": {
+          "EU|LONG": {
+            "n": 35,
+            "meanNet50": -0.096,
+            "positive": false
+          },
+          "EU|SHORT": {
+            "n": 34,
+            "meanNet50": 0.0043,
+            "positive": true
+          },
+          "US|LONG": {
+            "n": 25,
+            "meanNet50": 0.0304,
+            "positive": true
+          },
+          "US|SHORT": {
+            "n": 37,
+            "meanNet50": 0.1962,
+            "positive": true
+          }
+        }
+      },
+      "dedupe": {
+        "n": 115,
+        "sessions": 14,
+        "winRatePct": 58.3,
+        "meanGross": 0.1463,
+        "sumNet50": 7.54,
+        "meanNet50": 0.0656,
+        "ci95Net50": [
+          -0.1336,
+          0.2327
+        ],
+        "groups": {
+          "EU|LONG": {
+            "n": 31,
+            "meanNet50": -0.0397,
+            "positive": false
+          },
+          "EU|SHORT": {
+            "n": 29,
+            "meanNet50": 0.0209,
+            "positive": true
+          },
+          "US|LONG": {
+            "n": 21,
+            "meanNet50": 0.0744,
+            "positive": true
+          },
+          "US|SHORT": {
+            "n": 34,
+            "meanNet50": 0.1943,
+            "positive": true
+          }
+        }
+      },
+      "dropped": 16
+    },
+    "outOfSample": {
+      "decisionPossible": false,
+      "control": {
+        "n": 0,
+        "sessions": 0,
+        "winRatePct": null,
+        "meanGross": null,
+        "sumNet50": 0,
+        "meanNet50": null,
+        "ci95Net50": null,
+        "groups": {
+          "EU|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "EU|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          }
+        }
+      },
+      "dedupe": {
+        "n": 0,
+        "sessions": 0,
+        "winRatePct": null,
+        "meanGross": null,
+        "sumNet50": 0,
+        "meanNet50": null,
+        "ci95Net50": null,
+        "groups": {
+          "EU|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "EU|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          }
+        }
+      },
+      "dropped": 0
+    }
+  },
+  "usShort": {
+    "preregistration": "artifacts/audit/shadow-v2-us-short-preregistration.json",
+    "registeredAt": "2026-12-01T21:56:26.619Z",
+    "windowStartDate": "2026-12-01",
+    "subset": {
+      "id": "us-short",
+      "market": "US",
+      "direction": "SHORT"
+    },
+    "inSample": {
+      "n": 37,
+      "sessions": 10,
+      "winRatePct": 62.2,
+      "meanGross": 0.2629,
+      "sumNet50": 7.26,
+      "meanNet50": 0.1962,
+      "ci95Net50": [
+        -0.1415,
+        0.5106
+      ],
+      "groups": {
+        "EU|LONG": {
+          "n": 0,
+          "meanNet50": null,
+          "positive": null
+        },
+        "EU|SHORT": {
+          "n": 0,
+          "meanNet50": null,
+          "positive": null
+        },
+        "US|LONG": {
+          "n": 0,
+          "meanNet50": null,
+          "positive": null
+        },
+        "US|SHORT": {
+          "n": 37,
+          "meanNet50": 0.1962,
+          "positive": true
+        }
+      }
+    },
+    "outOfSample": {
+      "decisionPossible": false,
+      "stats": {
+        "n": 0,
+        "sessions": 0,
+        "winRatePct": null,
+        "meanGross": null,
+        "sumNet50": 0,
+        "meanNet50": null,
+        "ci95Net50": null,
+        "groups": {
+          "EU|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "EU|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|LONG": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          },
+          "US|SHORT": {
+            "n": 0,
+            "meanNet50": null,
+            "positive": null
+          }
+        }
+      }
+    }
+  },
+  "dependence": {
+    "concurrency": {
+      "nTrades": 131,
+      "nSessions": 14,
+      "maxConcurrent": 11,
+      "meanConcurrent": 5.916,
+      "tradesWithOverlap": 119,
+      "tradesWithOverlapPct": 90.8,
+      "sameEntryBarPairs": 29,
+      "note": "Fino a 11 trade contemporanei (90.8% dei trade condivide almeno una barra con un altro): il rischio per sessione non e la somma dei rischi per trade."
+    },
+    "tickerDependence": {
+      "nTickers": 39,
+      "nTrades": 131,
+      "topTicker": "COIN",
+      "topTickerSharePct": 6.1,
+      "hhi": 0.0322,
+      "nPairs": 0,
+      "minCommonSessions": 5,
+      "maxCommonSessions": 4,
+      "meanPairCorrelation": null,
+      "maxPairCorrelation": null,
+      "maxPairTickers": null,
+      "effectiveIndependentTickers": null,
+      "note": "Nessuna coppia di ticker con 5+ sessioni in comune (massimo osservato 4): correlazione non stimabile con questo campione."
+    },
+    "clusterBootstrap": {
+      "bySession": {
+        "pValue": 0.8116,
+        "nDayClusters": 14
+      },
+      "byDayGroup": {
+        "pValue": 0.8226,
+        "nDayClusters": 34
+      },
+      "note": "Stesso campione: se il p-value peggiora passando ai cluster giorno × gruppo, i gruppi non sono indipendenti tra loro."
+    },
+    "groups": {
+      "EU|LONG": {
+        "n": 35,
+        "meanNet50": -0.096,
+        "positive": false
+      },
+      "EU|SHORT": {
+        "n": 34,
+        "meanNet50": 0.0043,
+        "positive": true
+      },
+      "US|LONG": {
+        "n": 25,
+        "meanNet50": 0.0304,
+        "positive": true
+      },
+      "US|SHORT": {
+        "n": 37,
+        "meanNet50": 0.1962,
+        "positive": true
+      }
+    }
+  }
+}

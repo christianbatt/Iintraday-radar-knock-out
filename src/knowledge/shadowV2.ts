@@ -203,6 +203,52 @@ export interface ShadowV2TrailPairingDiagnostic {
   trailMaxVerticalBars: number;
 }
 
+/** Trade aperti contemporaneamente: quante scommesse sono davvero indipendenti. */
+export interface ShadowV2ConcurrencyRisk {
+  nTrades: number;
+  nSessions: number;
+  /** Massimo numero di trade aperti nello stesso istante. */
+  maxConcurrent: number;
+  /** Media, per trade, dei trade aperti insieme a lui (se stesso compreso). */
+  meanConcurrent: number | null;
+  tradesWithOverlap: number;
+  tradesWithOverlapPct: number | null;
+  /** Coppie entrate sulla stessa identica barra (stesso movimento, due ticker). */
+  sameEntryBarPairs: number;
+  note: string;
+}
+
+/** Quanto i ticker si muovono insieme: ticker diversi non sono prove indipendenti. */
+export interface ShadowV2TickerDependence {
+  nTickers: number;
+  nTrades: number;
+  topTicker: string | null;
+  topTickerSharePct: number | null;
+  /** Indice di concentrazione Herfindahl sull'esposizione per ticker (0..1). */
+  hhi: number | null;
+  /** Coppie di ticker con abbastanza sessioni in comune per una correlazione. */
+  nPairs: number;
+  minCommonSessions: number;
+  /** Massime sessioni in comune osservate tra due ticker qualsiasi (perche' nPairs puo' essere 0). */
+  maxCommonSessions: number;
+  meanPairCorrelation: number | null;
+  maxPairCorrelation: number | null;
+  maxPairTickers: { a: string; b: string } | null;
+  /** nTicker / (1 + (nTicker-1) * rho medio): scommesse indipendenti equivalenti. */
+  effectiveIndependentTickers: number | null;
+  note: string;
+}
+
+/** Rischi di dipendenza dichiarati accanto alle metriche, non al posto loro. */
+export interface ShadowV2RiskConcentration {
+  /** Sign-flip bootstrap a cluster `sessione|mercato|direzione` invece che per solo giorno. */
+  clusterBootstrapPValueByGroup: number | null;
+  nDayGroupClusters: number;
+  concurrency: ShadowV2ConcurrencyRisk;
+  tickerDependence: ShadowV2TickerDependence;
+  note: string;
+}
+
 export interface ShadowV2Summary {
   strategyName: string;
   generatedAt: string;
@@ -233,6 +279,8 @@ export interface ShadowV2Summary {
   dsrNote: string;
   clusterBootstrapPValue: number | null;
   nDayClusters: number;
+  /** Concorrenza intraday, correlazione tra ticker e IC su cluster giorno × gruppo. */
+  riskConcentration: ShadowV2RiskConcentration;
   experiments?: ShadowV2ExperimentSummary[];
   /** Appaiamento BASE/TRAIL di `trailBe120m`: campione confrontabile e non. */
   trailBe120mPairing?: ShadowV2TrailPairingDiagnostic;
@@ -1299,18 +1347,35 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** Seeded sign-flip bootstrap aggregato per cluster giornalieri (`sessionDate`). */
+/** Chiave di cluster "giorno × gruppo": sessione, mercato e direzione. */
+export function shadowV2DayGroupKey(
+  record: Pick<ShadowV2Record, 'sessionDate' | 'market' | 'direction'>
+): string {
+  return `${record.sessionDate}|${record.market}|${record.direction}`;
+}
+
+/**
+ * Seeded sign-flip bootstrap aggregato per cluster.
+ *
+ * Di default i cluster sono le sessioni (`sessionDate`): una giornata di segnali
+ * e' una sola scommessa. Passando `shadowV2DayGroupKey` i cluster diventano
+ * giorno × mercato × direzione, cioe' un test piu' severo: se lo stesso giorno
+ * contiene LONG e SHORT che si compensano, il p-value per solo giorno lo nasconde;
+ * il cluster di gruppo lo espone separandoli.
+ */
 export function clusterBootstrapSignFlipPValue(
   resolved: readonly ShadowV2Record[],
   iterations: number = SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
-  seed: number = SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED
+  seed: number = SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+  clusterOf: (record: ShadowV2Record) => string = (record) => record.sessionDate
 ): { pValue: number | null; nDayClusters: number } {
   const byDay = new Map<string, number[]>();
   for (const r of resolved) {
     if (r.rNet == null || !Number.isFinite(r.rNet)) continue;
-    const arr = byDay.get(r.sessionDate) ?? [];
+    const key = clusterOf(r);
+    const arr = byDay.get(key) ?? [];
     arr.push(r.rNet);
-    byDay.set(r.sessionDate, arr);
+    byDay.set(key, arr);
   }
   const clusterMeans = Array.from(byDay.values()).map((arr) => arr.reduce((a, b) => a + b, 0) / arr.length);
   const nClusters = clusterMeans.length;
@@ -1331,6 +1396,232 @@ export function clusterBootstrapSignFlipPValue(
   return {
     pValue: +((geCount + 1) / (iterations + 1)).toFixed(4),
     nDayClusters: nClusters,
+  };
+}
+
+/** Sessioni in comune minime per stimare una correlazione tra due ticker. */
+export const SHADOW_V2_DEPENDENCE_MIN_COMMON_SESSIONS = 5;
+
+/**
+ * Concorrenza intraday: quanti trade sono aperti insieme.
+ *
+ * Un campione di 131 segnali non sono 131 scommesse indipendenti: se due ingressi
+ * dello stesso pomeriggio si sovrappongono, un solo movimento di mercato li muove
+ * insieme e il rischio per sessione e' maggiore della somma dei rischi per trade.
+ * Intervalli semiaperti `[entry, exit)`: un trade chiuso sulla barra k e uno
+ * aperto sulla stessa barra non contano come sovrapposti.
+ */
+export function computeShadowV2ConcurrencyRisk(
+  resolved: readonly ShadowV2Record[]
+): ShadowV2ConcurrencyRisk {
+  const nSessions = new Set(resolved.map((r) => r.sessionDate)).size;
+  const spans = resolved
+    .map((r) => {
+      const start = r.entryBarTs ?? r.signalBarTs;
+      const end = r.exitBarTs ?? start;
+      return { start, end: Math.max(start + 1, end) };
+    })
+    .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end));
+  const nTrades = spans.length;
+  if (nTrades === 0) {
+    return {
+      nTrades: 0,
+      nSessions,
+      maxConcurrent: 0,
+      meanConcurrent: null,
+      tradesWithOverlap: 0,
+      tradesWithOverlapPct: null,
+      sameEntryBarPairs: 0,
+      note: 'Nessun trade risolto: concorrenza non misurabile.',
+    };
+  }
+
+  // Sweep line: a parita' di istante prima le chiusure, cosi' un trade che chiude
+  // sulla barra k non risulta contemporaneo a uno che apre sulla stessa barra.
+  const events: Array<{ ts: number; delta: 1 | -1 }> = [];
+  for (const span of spans) {
+    events.push({ ts: span.start, delta: 1 });
+    events.push({ ts: span.end, delta: -1 });
+  }
+  events.sort((a, b) => (a.ts === b.ts ? a.delta - b.delta : a.ts - b.ts));
+  let current = 0;
+  let maxConcurrent = 0;
+  for (const event of events) {
+    current += event.delta;
+    if (current > maxConcurrent) maxConcurrent = current;
+  }
+
+  let tradesWithOverlap = 0;
+  let overlapSum = 0;
+  for (let i = 0; i < spans.length; i++) {
+    let overlaps = 0;
+    for (let j = 0; j < spans.length; j++) {
+      if (i === j) continue;
+      if (spans[i].start < spans[j].end && spans[j].start < spans[i].end) overlaps += 1;
+    }
+    if (overlaps > 0) tradesWithOverlap += 1;
+    overlapSum += 1 + overlaps;
+  }
+
+  let sameEntryBarPairs = 0;
+  for (let i = 0; i < spans.length; i++) {
+    for (let j = i + 1; j < spans.length; j++) {
+      if (spans[i].start === spans[j].start) sameEntryBarPairs += 1;
+    }
+  }
+
+  const meanConcurrent = +(overlapSum / nTrades).toFixed(3);
+  const sharePct = +((100 * tradesWithOverlap) / nTrades).toFixed(1);
+  return {
+    nTrades,
+    nSessions,
+    maxConcurrent,
+    meanConcurrent,
+    tradesWithOverlap,
+    tradesWithOverlapPct: sharePct,
+    sameEntryBarPairs,
+    note:
+      maxConcurrent <= 1
+        ? 'Nessuna sovrapposizione: i trade risultano sequenziali.'
+        : `Fino a ${maxConcurrent} trade contemporanei (${sharePct}% dei trade condivide almeno una barra con un altro): il rischio per sessione non e la somma dei rischi per trade.`,
+  };
+}
+
+/** Pearson su coppie appaiate; null se il campione e' troppo corto o una serie e' piatta. */
+function pearsonCorrelation(xs: readonly number[], ys: readonly number[]): number | null {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) return null;
+  const mx = xs.slice(0, n).reduce((a, b) => a + b, 0) / n;
+  const my = ys.slice(0, n).reduce((a, b) => a + b, 0) / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < n; i++) {
+    const ax = xs[i] - mx;
+    const ay = ys[i] - my;
+    num += ax * ay;
+    dx += ax * ax;
+    dy += ay * ay;
+  }
+  if (dx <= 1e-12 || dy <= 1e-12) return null;
+  const r = num / Math.sqrt(dx * dy);
+  return Number.isFinite(r) ? +r.toFixed(4) : null;
+}
+
+/**
+ * Dipendenza tra ticker e concentrazione dell'esposizione.
+ *
+ * Ogni ticker diventa una serie di R netto medio per sessione; si correlano le
+ * coppie con almeno `minCommonSessions` sessioni in comune. Con ticker molto
+ * correlati, `effectiveIndependentTickers` scende sotto il numero di ticker
+ * scambiati: e' la differenza tra "quanti titoli" e "quante prove distinte".
+ */
+export function computeShadowV2TickerDependence(
+  resolved: readonly ShadowV2Record[],
+  options: { minCommonSessions?: number } = {}
+): ShadowV2TickerDependence {
+  const minCommonSessions = options.minCommonSessions ?? SHADOW_V2_DEPENDENCE_MIN_COMMON_SESSIONS;
+  const byTicker = new Map<string, Map<string, number[]>>();
+  const counts = new Map<string, number>();
+  for (const record of resolved) {
+    if (record.rNet == null || !Number.isFinite(record.rNet)) continue;
+    const days = byTicker.get(record.ticker) ?? new Map<string, number[]>();
+    const values = days.get(record.sessionDate) ?? [];
+    values.push(record.rNet);
+    days.set(record.sessionDate, values);
+    byTicker.set(record.ticker, days);
+    counts.set(record.ticker, (counts.get(record.ticker) ?? 0) + 1);
+  }
+
+  const nTrades = Array.from(counts.values()).reduce((a, b) => a + b, 0);
+  const nTickers = byTicker.size;
+  if (nTickers === 0 || nTrades === 0) {
+    return {
+      nTickers: 0,
+      nTrades: 0,
+      topTicker: null,
+      topTickerSharePct: null,
+      hhi: null,
+      nPairs: 0,
+      minCommonSessions,
+      maxCommonSessions: 0,
+      meanPairCorrelation: null,
+      maxPairCorrelation: null,
+      maxPairTickers: null,
+      effectiveIndependentTickers: null,
+      note: 'Nessun trade risolto: dipendenza tra ticker non misurabile.',
+    };
+  }
+
+  const sortedCounts = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  const topTicker = sortedCounts[0]?.[0] ?? null;
+  const hhi = +Array.from(counts.values())
+    .reduce((acc, count) => acc + (count / nTrades) ** 2, 0)
+    .toFixed(4);
+
+  const dailyMean = new Map<string, Map<string, number>>();
+  for (const [ticker, days] of byTicker) {
+    const means = new Map<string, number>();
+    for (const [date, values] of days) {
+      means.set(date, values.reduce((a, b) => a + b, 0) / values.length);
+    }
+    dailyMean.set(ticker, means);
+  }
+
+  const tickers = Array.from(dailyMean.keys()).sort();
+  const pairCorrelations: number[] = [];
+  let maxCommonSessions = 0;
+  let maxPairCorrelation: number | null = null;
+  let maxPairTickers: { a: string; b: string } | null = null;
+  for (let i = 0; i < tickers.length; i++) {
+    for (let j = i + 1; j < tickers.length; j++) {
+      const a = dailyMean.get(tickers[i])!;
+      const b = dailyMean.get(tickers[j])!;
+      const commonDates = Array.from(a.keys()).filter((date) => b.has(date)).sort();
+      if (commonDates.length > maxCommonSessions) maxCommonSessions = commonDates.length;
+      if (commonDates.length < minCommonSessions) continue;
+      const rho = pearsonCorrelation(
+        commonDates.map((date) => a.get(date)!),
+        commonDates.map((date) => b.get(date)!)
+      );
+      if (rho == null) continue;
+      pairCorrelations.push(rho);
+      if (maxPairCorrelation == null || rho > maxPairCorrelation) {
+        maxPairCorrelation = rho;
+        maxPairTickers = { a: tickers[i], b: tickers[j] };
+      }
+    }
+  }
+
+  const meanPairCorrelation =
+    pairCorrelations.length > 0
+      ? +(pairCorrelations.reduce((a, b) => a + b, 0) / pairCorrelations.length).toFixed(4)
+      : null;
+  // RHO negativo non aumenta il numero di prove indipendenti: si azzera a 0.
+  const effectiveIndependentTickers =
+    meanPairCorrelation == null || nTickers < 2
+      ? nTickers === 1
+        ? 1
+        : null
+      : +(nTickers / (1 + (nTickers - 1) * Math.max(0, meanPairCorrelation))).toFixed(2);
+
+  return {
+    nTickers,
+    nTrades,
+    topTicker,
+    topTickerSharePct: topTicker == null ? null : +((100 * (counts.get(topTicker) ?? 0)) / nTrades).toFixed(1),
+    hhi,
+    nPairs: pairCorrelations.length,
+    minCommonSessions,
+    maxCommonSessions,
+    meanPairCorrelation,
+    maxPairCorrelation,
+    maxPairTickers,
+    effectiveIndependentTickers,
+    note:
+      meanPairCorrelation == null
+        ? `Nessuna coppia di ticker con ${minCommonSessions}+ sessioni in comune (massimo osservato ${maxCommonSessions}): correlazione non stimabile con questo campione.`
+        : `Correlazione media ${meanPairCorrelation} su ${pairCorrelations.length} coppie: ${effectiveIndependentTickers ?? 'n/d'} scommesse indipendenti equivalenti su ${nTickers} ticker (top ${topTicker} al ${((100 * (counts.get(topTicker ?? '') ?? 0)) / nTrades).toFixed(1)}%).`,
   };
 }
 
@@ -1391,6 +1682,12 @@ export function summarizeShadowV2(
 
   const dsrRes = computeDeflatedSharpe(rNetList);
   const boot = clusterBootstrapSignFlipPValue(resolved);
+  const bootByGroup = clusterBootstrapSignFlipPValue(
+    resolved,
+    SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
+    SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+    shadowV2DayGroupKey
+  );
 
   const distinctSessions = new Set(scoped.map((r) => r.sessionDate)).size;
 
@@ -1412,6 +1709,36 @@ export function summarizeShadowV2(
       note: ready
         ? `Soglia raggiunta: ${resolved.length} segnali risolti su ${distinctSessions} sessioni. Non e' una promozione automatica.`
         : `Soglia non raggiunta: ${resolved.length}/${SHADOW_V2_PROMOTION_GATE.minResolvedSignals} segnali risolti e ${distinctSessions}/${SHADOW_V2_PROMOTION_GATE.minDistinctSessions} sessioni distinte (mancano ${missingResolvedSignals} segnali e ${missingSessions} sessioni).`,
+    };
+  })();
+
+  const riskConcentration: ShadowV2RiskConcentration = (() => {
+    const concurrency = computeShadowV2ConcurrencyRisk(resolved);
+    const tickerDependence = computeShadowV2TickerDependence(resolved);
+    const notes: string[] = [];
+    if (concurrency.maxConcurrent > 1) {
+      notes.push(
+        `Fino a ${concurrency.maxConcurrent} trade aperti insieme; ${concurrency.tradesWithOverlapPct}% dei trade condivide almeno una barra con un altro.`
+      );
+    }
+    if (boot.pValue != null && bootByGroup.pValue != null) {
+      notes.push(
+        `IC su ${boot.nDayClusters} cluster giorno contro ${bootByGroup.nDayClusters} cluster giorno × gruppo: p ${boot.pValue} → ${bootByGroup.pValue}.`
+      );
+    }
+    if (tickerDependence.meanPairCorrelation != null) {
+      notes.push(
+        `Correlazione media tra ticker ${tickerDependence.meanPairCorrelation} su ${tickerDependence.nPairs} coppie: ${tickerDependence.effectiveIndependentTickers} scommesse indipendenti equivalenti su ${tickerDependence.nTickers} ticker.`
+      );
+    } else {
+      notes.push(tickerDependence.note);
+    }
+    return {
+      clusterBootstrapPValueByGroup: bootByGroup.pValue,
+      nDayGroupClusters: bootByGroup.nDayClusters,
+      concurrency,
+      tickerDependence,
+      note: notes.length > 0 ? notes.join(' ') : 'Nessuna concentrazione misurabile con il campione attuale.',
     };
   })();
 
@@ -1546,6 +1873,7 @@ export function summarizeShadowV2(
     dsrNote: dsrRes.note,
     clusterBootstrapPValue: boot.pValue,
     nDayClusters: boot.nDayClusters,
+    riskConcentration,
     trailBe120mPairing,
     experiments,
     hypotheses: SHADOW_V2_HYPOTHESES,

@@ -20,9 +20,14 @@ import {
   SHADOW_V2_CONTROL_TARGET_R,
   SHADOW_V2_CONTROL_VARIANT,
   SHADOW_V2_CONTROL_VERTICAL_BARS,
+  SHADOW_V2_DEDUPE_VARIANT_ID,
   SHADOW_V2_REGISTERED_VARIANTS,
+  SHADOW_V2_US_SHORT_SUBSET,
   activeShadowV2Variant,
+  dedupeShadowV2FirstSignal,
+  isInShadowV2UsShortSubset,
   normalizeShadowV2Variant,
+  shadowV2DedupeKey,
   shadowV2VariantById,
 } from '../../knowledge/shadowV2Experiment';
 import { applyKoLeverageCap, koLeverageCapFor } from '../../config/koLeverageCap';
@@ -89,6 +94,58 @@ test('tetto leva: mappa per ticker e nessun effetto sui titoli normali', () => {
   assert.deepEqual(applyKoLeverageCap('SAP.DE', 25), { leverage: 25, cap: null, capped: false });
   assert.deepEqual(applyKoLeverageCap('MSTR', 7), { leverage: 7, cap: 10, capped: false });
   assert.deepEqual(applyKoLeverageCap('MSTR', null), { leverage: null, cap: 10, capped: false });
+});
+
+test('dedupe pre-registrato: un solo ingresso per ticker/sessione/direzione', () => {
+  const mk = (ticker: string, sessionDate: string, direction: string, signalBarTs: number) => ({
+    ticker,
+    sessionDate,
+    direction,
+    signalBarTs,
+  });
+  const records = [
+    mk('NVDA', '2026-11-05', 'LONG', 100),
+    mk('NVDA', '2026-11-05', 'LONG', 300),
+    mk('NVDA', '2026-11-05', 'LONG', 200),
+    mk('NVDA', '2026-11-05', 'SHORT', 150),
+    mk('NVDA', '2026-11-06', 'LONG', 50),
+    mk('AMD', '2026-11-05', 'LONG', 120),
+  ];
+
+  assert.equal(shadowV2DedupeKey(records[0]), 'NVDA|2026-11-05|LONG');
+
+  const { kept, dropped } = dedupeShadowV2FirstSignal(records);
+  // Tiene il primo per signalBarTs dentro la chiave; direzione, ticker e sessione
+  // diversi restano scommesse distinte.
+  assert.deepEqual(
+    kept.map((r) => `${r.ticker}|${r.sessionDate}|${r.direction}|${r.signalBarTs}`),
+    [
+      'NVDA|2026-11-06|LONG|50',
+      'NVDA|2026-11-05|LONG|100',
+      'AMD|2026-11-05|LONG|120',
+      'NVDA|2026-11-05|SHORT|150',
+    ]
+  );
+  assert.deepEqual(
+    dropped.map((r) => r.signalBarTs),
+    [200, 300]
+  );
+  assert.equal(records.length, 6, 'il dedupe non riscrive l\'input');
+  assert.equal(kept.length + dropped.length, records.length, 'nessun record sparisce in silenzio');
+  assert.equal(SHADOW_V2_DEDUPE_VARIANT_ID, 'dedupe-first-signal');
+
+  const empty = dedupeShadowV2FirstSignal([] as Array<{ ticker: string; sessionDate: string; direction: string; signalBarTs: number }>);
+  assert.deepEqual(empty, { kept: [], dropped: [] });
+});
+
+test('sotto-analisi US SHORT: sottoinsieme dichiarato, non un default del motore', () => {
+  assert.equal(SHADOW_V2_US_SHORT_SUBSET.id, 'us-short');
+  assert.equal(isInShadowV2UsShortSubset({ market: 'US', direction: 'SHORT' }), true);
+  assert.equal(isInShadowV2UsShortSubset({ market: 'EU', direction: 'SHORT' }), false);
+  assert.equal(isInShadowV2UsShortSubset({ market: 'US', direction: 'LONG' }), false);
+  // Il sottoinsieme non e' una variante registrata: non puo' finire nel percorso live.
+  assert.equal(shadowV2VariantById(SHADOW_V2_US_SHORT_SUBSET.id), null);
+  assert.equal(SHADOW_V2_REGISTERED_VARIANTS.some((v) => v.id === SHADOW_V2_US_SHORT_SUBSET.id), false);
 });
 
 test('selezione KO: il tetto sceglie la leva massima ammessa, senza tetto resta 25x', () => {

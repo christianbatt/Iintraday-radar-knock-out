@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "registeredAt": "2026-12-01T21:56:26.619Z",
+  "kind": "portfolio-rule",
+  "variantId": "dedupe-first-signal",
+  "engineUnchanged": true,
+  "liveActive": false,
+  "rule": "stesso ticker + sessione + direzione: si tiene solo il primo segnale per signalBarTs, i successivi sono scartati. Ingressi, stop, target e barriera restano quelli del controllo.",
+  "origin": "follow-up n.4 della lista Shadow V2 del 2026-12-01: i duplicati non sono scommesse indipendenti",
+  "primaryMetric": "R netto medio per trade a rischio 50 EUR (fee 2 EUR = 0,04 R) sul motore del controllo",
+  "decisionRule": [
+    "la regola si adotta solo se sulle sessioni successive alla registrazione il netto medio a 50 EUR per trade e superiore a quello del controllo senza dedupe",
+    "e la somma R netta non e inferiore: il dedupe riduce il numero di trade, quindi una media migliore non basta",
+    "e l IC95 a cluster per sessione della differenza (dedupe - controllo) sta tutto sopra 0"
+  ],
+  "evaluationWindow": "solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono",
+  "leakageNote": "i duplicati sono stati contati prima di questa registrazione: quel conteggio e inSample e non entra nel verdetto",
+  "inSampleObservation": {
+    "resolvedBeforeRegistration": 131,
+    "resolvedAfterDedupe": 115,
+    "dropped": 16,
+    "note": "osservazione descrittiva scritta alla registrazione, non un risultato"
+  },
+  "seed": 20261116
+}

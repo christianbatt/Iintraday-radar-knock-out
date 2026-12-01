@@ -79,6 +79,77 @@ export function shadowV2VariantById(id: string | null | undefined): ShadowV2Vari
 }
 
 /**
+ * REGOLA DI PORTAFOGLIO PRE-REGISTRATA — un solo ingresso per ticker/sessione/direzione.
+ *
+ * Perche' non e' una variante del motore: il motore genera un segnale per ogni
+ * reclaim utile, quindi lo stesso ticker puo' entrare piu' volte nella stessa
+ * sessione e nella stessa direzione. Sono ingressi veri, ma non sono scommesse
+ * indipendenti: il secondo pagherebbe due volte lo stesso movimento. La regola
+ * tiene il primo segnale della chiave `ticker|sessione|direzione` e scarta i
+ * successivi, senza toccare ingressi, stop, target o barriera (che restano quelli
+ * del controllo).
+ *
+ * Non e' applicata in produzione: la usa solo il runner `audit:v2-dependence`,
+ * sulle sessioni successive alla registrazione (`artifacts/audit/shadow-v2-dedupe-preregistration.json`).
+ */
+export const SHADOW_V2_DEDUPE_VARIANT_ID = 'dedupe-first-signal';
+
+export type ShadowV2DedupeFields = {
+  ticker: string;
+  sessionDate: string;
+  direction: string;
+  signalBarTs: number;
+};
+
+/** Chiave della regola: stesso ticker, stessa sessione, stessa direzione. */
+export function shadowV2DedupeKey(record: Pick<ShadowV2DedupeFields, 'ticker' | 'sessionDate' | 'direction'>): string {
+  return `${record.ticker}|${record.sessionDate}|${record.direction}`;
+}
+
+/**
+ * Tiene il primo segnale di ogni chiave (per `signalBarTs`, a parita' l'ordine
+ * di input) e restituisce anche gli scarti, cosi' il report puo' dichiararli.
+ */
+export function dedupeShadowV2FirstSignal<T extends ShadowV2DedupeFields>(
+  records: readonly T[]
+): { kept: T[]; dropped: T[] } {
+  const ordered = records
+    .map((record, index) => ({ record, index }))
+    .sort((a, b) => a.record.signalBarTs - b.record.signalBarTs || a.index - b.index);
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  const dropped: T[] = [];
+  for (const entry of ordered) {
+    const key = shadowV2DedupeKey(entry.record);
+    if (seen.has(key)) {
+      dropped.push(entry.record);
+      continue;
+    }
+    seen.add(key);
+    kept.push(entry.record);
+  }
+  return { kept, dropped };
+}
+
+/**
+ * SOTTO-ANALISI PRE-REGISTRATA — solo US SHORT.
+ *
+ * Il sottoinsieme e' stato guardato in-sample (37 righe, +0,263 R lordo medio)
+ * prima di scrivere questa regola: per questo conta solo sulle sessioni
+ * successive alla registrazione (`artifacts/audit/shadow-v2-us-short-preregistration.json`).
+ * Il criterio di conferma e' fissato qui, non dopo aver visto l'esito.
+ */
+export const SHADOW_V2_US_SHORT_SUBSET = {
+  id: 'us-short',
+  market: 'US',
+  direction: 'SHORT',
+} as const;
+
+export function isInShadowV2UsShortSubset(record: { market: string; direction: string }): boolean {
+  return record.market === SHADOW_V2_US_SHORT_SUBSET.market && record.direction === SHADOW_V2_US_SHORT_SUBSET.direction;
+}
+
+/**
  * Variante attiva nel percorso live. Doppia chiave: il flag generale
  * (`SHADOW_V2_EXPERIMENT=1`) e l'id esplicito. Senza, e' il controllo.
  */

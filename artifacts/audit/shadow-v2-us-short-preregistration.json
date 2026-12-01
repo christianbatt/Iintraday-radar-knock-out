@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "registeredAt": "2026-12-01T21:56:26.619Z",
+  "kind": "subgroup",
+  "subset": {
+    "id": "us-short",
+    "market": "US",
+    "direction": "SHORT"
+  },
+  "origin": "follow-up n.5 della lista Shadow V2 del 2026-12-01: il sottoinsieme US SHORT e stato guardato in-sample prima di scrivere questa regola",
+  "hypothesis": "sui titoli USA i segnali SHORT di Shadow V2 hanno un R lordo medio migliore dei LONG; se e vero out-of-sample il gruppo merita una lettura separata, non un peso maggiore",
+  "primaryMetric": "R netto medio per trade a rischio 50 EUR sul sottoinsieme US SHORT",
+  "confirmationCriteria": [
+    "almeno 10 trade risolti e almeno 10 sessioni distinte nel sottoinsieme out-of-sample",
+    "IC95 a cluster per sessione del netto a 50 EUR tutto sopra 0",
+    "il segno resta positivo anche togliendo il giorno migliore (leave-one-session-out)"
+  ],
+  "decisionRule": [
+    "se i criteri si avverano, il gruppo resta una sotto-analisi dichiarata e non una variante attiva",
+    "se non si avverano, la differenza in-sample era rumore e il gruppo non si rilegge piu"
+  ],
+  "evaluationWindow": "solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono",
+  "leakageNote": "la differenza in-sample e gia stata osservata: per questo il verdetto si legge solo sulle sessioni successive",
+  "inSampleObservation": {
+    "n": 37,
+    "sessions": 10,
+    "meanGross": 0.2629,
+    "meanNet50": 0.1962,
+    "ci95Net50": [
+      -0.1249,
+      0.512
+    ],
+    "note": "osservazione descrittiva scritta alla registrazione, non un risultato"
+  },
+  "seed": 20261116
+}

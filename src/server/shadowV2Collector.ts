@@ -230,6 +230,10 @@ function isSummaryOutOfSync(
       raw.nSessions !== expected.nSessions ||
       (raw.freshness?.stale ?? false) !== (expected.freshness?.stale ?? false) ||
       raw.promotion?.nSessions !== expected.promotion?.nSessions ||
+      // Ricalcola anche quando cambia la concentrazione del rischio (concorrenza,
+      // cluster giorno × gruppo): un summary scritto prima di quei campi va rigenerato.
+      raw.riskConcentration?.nDayGroupClusters !== expected.riskConcentration?.nDayGroupClusters ||
+      raw.riskConcentration?.concurrency?.nTrades !== expected.riskConcentration?.concurrency?.nTrades ||
       rawExpCount !== expCount
     );
   } catch {

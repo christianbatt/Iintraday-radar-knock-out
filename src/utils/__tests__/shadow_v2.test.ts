@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   clusterBootstrapSignFlipPValue,
+  computeShadowV2ConcurrencyRisk,
   computeShadowV2Freshness,
+  computeShadowV2TickerDependence,
   evaluateShadowV2OnBars,
   filterClosedBarsV2,
   mulberry32,
@@ -12,6 +14,7 @@ import {
   SHADOW_V2_BAR_MS,
   SHADOW_V2_HYPOTHESES,
   SHADOW_V2_PROMOTION_GATE,
+  shadowV2DayGroupKey,
   summarizeShadowV2,
   type ShadowV2Record,
 } from '../../knowledge/shadowV2';
@@ -286,6 +289,102 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
       Math.max(0, SHADOW_V2_PROMOTION_GATE.minDistinctSessions - summary.nSessions)
     );
     assert.equal(summarizeShadowV2(recs).freshness, null);
+  });
+
+  it('T2-quinquies: concorrenza, dipendenza tra ticker e IC su cluster giorno × gruppo', () => {
+    const sessionStart = Date.UTC(2026, 10, 5, 14, 30);
+    const bar = SHADOW_V2_BAR_MS;
+    const timed = (id: string, ticker: string, startBar: number, barsHeld: number, rNet: number, sessionDate = '2026-11-05') => ({
+      ...mkRecord(id, sessionDate, rNet),
+      ticker,
+      signalBarTs: sessionStart + startBar * bar,
+      entryBarTs: sessionStart + startBar * bar,
+      exitBarTs: sessionStart + (startBar + barsHeld) * bar,
+    });
+
+    // A e B si sovrappongono per 4 barre, C e' sequenziale: max 2 aperti insieme.
+    const overlapping = [
+      timed('a', 'NVDA', 0, 6, 0.5),
+      timed('b', 'AMD', 2, 6, -0.2),
+      timed('c', 'MSTR', 10, 2, 0.3),
+    ];
+    const concurrency = computeShadowV2ConcurrencyRisk(overlapping);
+    assert.equal(concurrency.nTrades, 3);
+    assert.equal(concurrency.maxConcurrent, 2);
+    assert.equal(concurrency.tradesWithOverlap, 2);
+    assert.equal(concurrency.meanConcurrent, +(5 / 3).toFixed(3));
+    assert.equal(concurrency.sameEntryBarPairs, 0);
+
+    // Intervalli semiaperti: chi chiude sulla barra k non e' contemporaneo a chi apre su k.
+    const touching = computeShadowV2ConcurrencyRisk([
+      timed('x', 'NVDA', 0, 4, 0.1),
+      timed('y', 'AMD', 4, 4, 0.1),
+    ]);
+    assert.equal(touching.maxConcurrent, 1);
+    assert.equal(touching.tradesWithOverlap, 0);
+
+    // Stessa barra di ingresso: due ticker mossi dallo stesso movimento.
+    const sameBar = computeShadowV2ConcurrencyRisk([
+      timed('p', 'NVDA', 0, 4, 0.1),
+      timed('q', 'AMD', 0, 4, 0.1),
+    ]);
+    assert.equal(sameBar.sameEntryBarPairs, 1);
+
+    // Correlazione perfetta su 6 sessioni comuni: 2 ticker, 1 scommessa indipendente.
+    const dates = ['2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'];
+    const correlated = dates.flatMap((date, i) => [
+      { ...mkRecord(`x-${i}`, date, 1 + i), ticker: 'AAA' },
+      { ...mkRecord(`y-${i}`, date, 2 + 2 * i), ticker: 'BBB' },
+    ]);
+    const dependence = computeShadowV2TickerDependence(correlated);
+    assert.equal(dependence.nTickers, 2);
+    assert.equal(dependence.nPairs, 1);
+    assert.equal(dependence.maxCommonSessions, 6);
+    assert.equal(dependence.meanPairCorrelation, 1);
+    assert.deepEqual(dependence.maxPairTickers, { a: 'AAA', b: 'BBB' });
+    assert.equal(dependence.effectiveIndependentTickers, 1);
+    assert.equal(dependence.topTickerSharePct, 50);
+    assert.equal(dependence.hhi, 0.5);
+
+    // Con meno di 5 sessioni in comune non si inventa una correlazione.
+    const tooShort = computeShadowV2TickerDependence([
+      { ...mkRecord('s1', '2026-11-05', 1), ticker: 'AAA' },
+      { ...mkRecord('s2', '2026-11-05', 2), ticker: 'BBB' },
+    ]);
+    assert.equal(tooShort.nPairs, 0);
+    assert.equal(tooShort.maxCommonSessions, 1);
+    assert.match(tooShort.note, /massimo osservato 1/);
+    assert.equal(tooShort.meanPairCorrelation, null);
+    assert.equal(tooShort.effectiveIndependentTickers, null);
+
+    // Cluster giorno × gruppo: lo stesso giorno con LONG e SHORT sono due cluster, non uno.
+    const mixed = [
+      { ...mkRecord('long', '2026-11-05', 1.0), market: 'US' as const, direction: 'LONG' as const },
+      { ...mkRecord('short', '2026-11-05', -1.0), market: 'EU' as const, direction: 'SHORT' as const },
+      { ...mkRecord('next', '2026-11-06', 0.4), market: 'US' as const, direction: 'LONG' as const },
+    ];
+    const bySession = clusterBootstrapSignFlipPValue(mixed, 500, 7);
+    assert.equal(bySession.nDayClusters, 2);
+    assert.ok(bySession.pValue != null, 'con 2 cluster giornalieri il bootstrap resta calcolabile');
+    const byGroup = clusterBootstrapSignFlipPValue(mixed, 500, 7, shadowV2DayGroupKey);
+    // Se la chiave di cluster venisse ignorata questo resterebbe 2: e\' l\'asserzione che
+    // distingue il raggruppamento giorno × gruppo da un alias di quello per giorno.
+    assert.equal(byGroup.nDayClusters, 3);
+    assert.ok(byGroup.pValue != null && byGroup.pValue > 0 && byGroup.pValue <= 1);
+
+    const byGroupDefault = clusterBootstrapSignFlipPValue(
+      mixed,
+      SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
+      SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+      shadowV2DayGroupKey
+    );
+    const summary = summarizeShadowV2(mixed, '2026-11-06T22:00:00.000Z');
+    assert.equal(summary.riskConcentration.nDayGroupClusters, byGroupDefault.nDayClusters);
+    assert.equal(summary.riskConcentration.nDayGroupClusters, 3);
+    assert.equal(summary.riskConcentration.clusterBootstrapPValueByGroup, byGroupDefault.pValue);
+    assert.equal(summary.riskConcentration.concurrency.nTrades, 3);
+    assert.equal(summary.riskConcentration.tickerDependence.nTickers, 1);
+    assert.ok(summary.riskConcentration.note.length > 0);
   });
 
   it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {
