@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-01T22:21:26.541Z",
+  "generatedAt": "2026-12-01T22:28:59.677Z",
   "source": "artifacts/shadow_v2/signals.jsonl",
   "population": {
     "recordsInFile": 177,
@@ -184,6 +184,12 @@
         "allCriteriaMet": false,
         "verdict": "non valutabile"
       },
+      "sample": {
+        "nControl": 0,
+        "nRule": 0,
+        "sessions": 0,
+        "dropped": 0
+      },
       "criteria": {
         "meanPerTradeBetter": false,
         "sumNetNotLower": false,
@@ -291,6 +297,10 @@
         "bestSessionDate": null,
         "meanWithoutBestSession": null,
         "note": "Nessuna sessione: leave-one-session-out non calcolabile."
+      },
+      "sample": {
+        "n": 0,
+        "sessions": 0
       },
       "criteria": {
         "enoughTrades": false,
@@ -479,6 +489,13 @@
             "positive": null
           }
         }
+      },
+      "sample": {
+        "nControl": 0,
+        "nRule": 0,
+        "sessions": 0,
+        "dropped": 0,
+        "maxConcurrentAfter": 0
       },
       "dropped": 0,
       "exposure": {

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   clusterBootstrapSignFlipPValue,
   computeShadowV2ArmTotals,
+  computeShadowV2ClusterMeanCi95,
   computeShadowV2ConcurrencyRisk,
   computeShadowV2Freshness,
   computeShadowV2LeaveOneSessionOut,
@@ -436,6 +437,18 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     });
     assert.equal(few.meanDifference, 0.4);
     assert.equal(few.ci95, null);
+
+    // IC a cluster di un singolo ramo: stessa funzione di bootstrap del modulo.
+    const singleArm = computeShadowV2ClusterMeanCi95(control, (r) => r.rNet, {
+      iterations: 500,
+      seed: 11,
+    });
+    assert.deepEqual(singleArm, [0.1, 0.1]);
+    assert.equal(
+      computeShadowV2ClusterMeanCi95(control.slice(0, 2), (r) => r.rNet),
+      null,
+      'sotto 3 sessioni l\'intervallo non esiste, non vale zero'
+    );
 
     // Leave-one-session-out: un vantaggio che sparisce togliendo la sessione migliore.
     const fragile = [1.0, -0.1, -0.1].map((value, i) => mkRecord(`l-${i}`, dates[i], value));

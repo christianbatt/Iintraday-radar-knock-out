@@ -1659,6 +1659,64 @@ export interface ShadowV2PairedSessionDifference {
 }
 
 /**
+ * Bootstrap percentile a cluster: ricampiona le sessioni (le unita' indipendenti)
+ * e ricalcola la media pooled dei valori delle sessioni estratte. E' l'unica
+ * funzione di bootstrap dei diagnostici di questo modulo: differenza appaiata e
+ * intervallo di un singolo ramo non possono divergere.
+ */
+function clusterMeanCi95(
+  sessions: readonly (readonly number[])[],
+  iterations: number,
+  seed: number
+): [number, number] | null {
+  if (sessions.length < 3 || iterations <= 0) return null;
+  const rand = mulberry32(seed);
+  const means: number[] = [];
+  for (let rep = 0; rep < iterations; rep += 1) {
+    let sum = 0;
+    let count = 0;
+    for (let k = 0; k < sessions.length; k += 1) {
+      const session = sessions[Math.floor(rand() * sessions.length)];
+      for (const value of session) {
+        sum += value;
+        count += 1;
+      }
+    }
+    if (count > 0) means.push(sum / count);
+  }
+  if (means.length === 0) return null;
+  means.sort((a, b) => a - b);
+  return [
+    +means[Math.floor(0.025 * means.length)].toFixed(4),
+    +means[Math.min(means.length - 1, Math.ceil(0.975 * means.length) - 1)].toFixed(4),
+  ];
+}
+
+/**
+ * Intervallo a cluster per sessione della media di `pick` su un singolo ramo
+ * (per esempio il R netto per trade), con lo stesso bootstrap del modulo.
+ */
+export function computeShadowV2ClusterMeanCi95(
+  rows: readonly ShadowV2Record[],
+  pick: (record: ShadowV2Record) => number | null,
+  options: { iterations?: number; seed?: number } = {}
+): [number, number] | null {
+  const bySession = new Map<string, number[]>();
+  for (const row of rows) {
+    const value = pick(row);
+    if (value == null || !Number.isFinite(value)) continue;
+    const bucket = bySession.get(row.sessionDate);
+    if (bucket) bucket.push(value);
+    else bySession.set(row.sessionDate, [value]);
+  }
+  return clusterMeanCi95(
+    Array.from(bySession.values()),
+    options.iterations ?? SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
+    options.seed ?? SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED
+  );
+}
+
+/**
  * Differenza appaiata per sessione tra due rami misurati sulle STESSE sessioni
  * (per esempio dedupe meno controllo).
  *
@@ -1700,23 +1758,13 @@ export function computeShadowV2PairedSessionDifference(
   }
 
   const meanDifference = +(diffs.reduce((a, b) => a + b, 0) / nSessions).toFixed(4);
-  let ci95: [number, number] | null = null;
-  if (nSessions >= 3 && iterations > 0) {
-    const rand = mulberry32(seed);
-    const means: number[] = [];
-    for (let rep = 0; rep < iterations; rep += 1) {
-      let sum = 0;
-      for (let k = 0; k < nSessions; k += 1) {
-        sum += diffs[Math.floor(rand() * nSessions)];
-      }
-      means.push(sum / nSessions);
-    }
-    means.sort((a, b) => a - b);
-    ci95 = [
-      +means[Math.floor(0.025 * means.length)].toFixed(4),
-      +means[Math.min(means.length - 1, Math.ceil(0.975 * means.length) - 1)].toFixed(4),
-    ];
-  }
+  // Stessa funzione di bootstrap del resto del modulo: una sessione e' un vettore
+  // di una sola differenza, quindi la media pooled e' la media delle differenze.
+  const ci95 = clusterMeanCi95(
+    diffs.map((diff) => [diff]),
+    iterations,
+    seed
+  );
 
   const sessionsBetter = diffs.filter((d) => d > 0).length;
   const sessionsWorse = diffs.filter((d) => d < 0).length;

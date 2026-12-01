@@ -30,6 +30,7 @@ import {
   SHADOW_V2_HYPOTHESES,
   clusterBootstrapSignFlipPValue,
   computeShadowV2ArmTotals,
+  computeShadowV2ClusterMeanCi95,
   computeShadowV2ConcurrencyRisk,
   computeShadowV2LeaveOneSessionOut,
   computeShadowV2PairedSessionDifference,
@@ -62,7 +63,6 @@ const US_SHORT_PREREG_PATH = path.join(AUDIT_DIR, 'shadow-v2-us-short-preregistr
 const CAP_PREREG_PATH = path.join(AUDIT_DIR, 'shadow-v2-concurrency-cap-preregistration.json');
 const FEE_ROUNDTRIP_EUR = 2;
 const RISK_EUR = 50;
-const BOOTSTRAP_REPS = 2000;
 const MIN_GROUP_N = 10;
 const MIN_GROUP_SESSIONS = 10;
 const MIN_CAP_DROPPED = 5;
@@ -161,26 +161,6 @@ interface RulesEvaluation {
   };
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function mean(values: readonly number[]): number | null {
-  if (values.length === 0) return null;
-  return values.reduce((a, b) => a + b, 0) / values.length;
-}
-
-function round(value: number | null, digits = 4): number | null {
-  return value == null ? null : +value.toFixed(digits);
-}
-
 /** R netto a rischio 50 EUR, ricostruito da lordo e spread del motore (fee 2 EUR = 0,04 R). */
 function net50(record: ShadowV2Record): number | null {
   if (record.rGross == null || record.varSpreadR == null) return null;
@@ -192,48 +172,23 @@ function resolvedRows(records: readonly ShadowV2Record[]): ShadowV2Record[] {
   return records.filter((r) => r.status === 'RESOLVED' && net50(r) != null);
 }
 
-function clusterCiNet50(rows: readonly ShadowV2Record[], seed: number): [number, number] | null {
-  const bySession = new Map<string, number[]>();
-  for (const row of rows) {
-    const value = net50(row);
-    if (value == null) continue;
-    const bucket = bySession.get(row.sessionDate);
-    if (bucket) bucket.push(value);
-    else bySession.set(row.sessionDate, [value]);
-  }
-  const sessions = [...bySession.values()];
-  if (sessions.length < 3) return null;
-  const rand = mulberry32(seed);
-  const means: number[] = [];
-  for (let rep = 0; rep < BOOTSTRAP_REPS; rep += 1) {
-    const sample: number[] = [];
-    for (let k = 0; k < sessions.length; k += 1) {
-      const session = sessions[Math.floor(rand() * sessions.length)];
-      for (const value of session) sample.push(value);
-    }
-    const m = mean(sample);
-    if (m != null) means.push(m);
-  }
-  means.sort((a, b) => a - b);
-  return [
-    +means[Math.floor(0.025 * means.length)].toFixed(4),
-    +means[Math.min(means.length - 1, Math.ceil(0.975 * means.length) - 1)].toFixed(4),
-  ];
-}
-
-/** Totali e intervallo di un ramo: `mean`/`sum` vengono da computeShadowV2ArmTotals. */
+/**
+ * Totali e intervallo di un ramo. Media/somma vengono da computeShadowV2ArmTotals
+ * e l'IC da computeShadowV2ClusterMeanCi95: la stessa funzione di bootstrap del
+ * modulo, non una copia locale.
+ */
 function statsOf(rows: readonly ShadowV2Record[], seed: number): SampleStats {
   const totals = computeShadowV2ArmTotals(rows, net50);
-  const gross = rows.map((r) => r.rGross).filter((v): v is number => v != null && Number.isFinite(v));
+  const grossTotals = computeShadowV2ArmTotals(rows, (r) => r.rGross);
   const groups: SampleStats['groups'] = {};
   for (const key of ['EU|LONG', 'EU|SHORT', 'US|LONG', 'US|SHORT']) {
     const [market, direction] = key.split('|');
     const subset = rows.filter((r) => r.market === market && r.direction === direction);
-    const subsetMean = mean(subset.map(net50).filter((v): v is number => v != null));
+    const subsetTotals = computeShadowV2ArmTotals(subset, net50);
     groups[key] = {
-      n: subset.length,
-      meanNet50: round(subsetMean),
-      positive: subsetMean == null ? null : subsetMean > 0,
+      n: subsetTotals.n,
+      meanNet50: subsetTotals.mean,
+      positive: subsetTotals.mean == null ? null : subsetTotals.mean > 0,
     };
   }
   return {
@@ -241,12 +196,12 @@ function statsOf(rows: readonly ShadowV2Record[], seed: number): SampleStats {
     sessions: totals.sessions,
     winRatePct:
       rows.length > 0
-        ? round((100 * rows.filter((r) => (r.rGross ?? 0) > 0).length) / rows.length, 1)
+        ? +((100 * rows.filter((r) => (r.rGross ?? 0) > 0).length) / rows.length).toFixed(1)
         : null,
-    meanGross: round(mean(gross)),
+    meanGross: grossTotals.mean,
     sumNet50: totals.sum,
     meanNet50: totals.mean,
-    ci95Net50: clusterCiNet50(rows, seed),
+    ci95Net50: computeShadowV2ClusterMeanCi95(rows, net50, { seed }),
     groups,
   };
 }
@@ -572,6 +527,28 @@ function main(): number {
   };
   const evaluation = evaluateRules(control, windows, seed);
 
+  // Campione su cui e' calcolato ogni verdetto: senza, un "confermata" su tre
+  // sessioni si legge come se fosse solido.
+  const samples = {
+    dedupe: {
+      nControl: evaluation.dedupe.outOfSample.control.n,
+      nRule: evaluation.dedupe.outOfSample.variant.n,
+      sessions: evaluation.dedupe.outOfSample.control.sessions,
+      dropped: evaluation.dedupe.outOfSample.dropped,
+    },
+    usShort: {
+      n: evaluation.usShort.outOfSample.stats.n,
+      sessions: evaluation.usShort.outOfSample.stats.sessions,
+    },
+    cap: {
+      nControl: evaluation.cap.outOfSample.control.n,
+      nRule: evaluation.cap.outOfSample.capped.n,
+      sessions: evaluation.cap.outOfSample.control.sessions,
+      dropped: evaluation.cap.outOfSample.dropped,
+      maxConcurrentAfter: evaluation.cap.outOfSample.exposure.after.maxConcurrent,
+    },
+  };
+
   const report = {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -594,6 +571,7 @@ function main(): number {
       },
       outOfSample: {
         ...evaluation.dedupe.outOfSample,
+        sample: samples.dedupe,
         criteria: evaluation.dedupe.outOfSample.evaluation.criteria,
         sampleSufficient: evaluation.dedupe.outOfSample.evaluation.sampleSufficient,
         comparable: evaluation.dedupe.outOfSample.evaluation.comparable,
@@ -614,6 +592,7 @@ function main(): number {
       outOfSample: {
         stats: evaluation.usShort.outOfSample.stats,
         leaveOneSessionOut: evaluation.usShort.outOfSample.leaveOneSessionOut,
+        sample: samples.usShort,
         criteria: evaluation.usShort.outOfSample.evaluation.criteria,
         sampleSufficient: evaluation.usShort.outOfSample.evaluation.sampleSufficient,
         comparable: evaluation.usShort.outOfSample.evaluation.comparable,
@@ -634,6 +613,7 @@ function main(): number {
       outOfSample: {
         control: evaluation.cap.outOfSample.control,
         capped: evaluation.cap.outOfSample.capped,
+        sample: samples.cap,
         dropped: evaluation.cap.outOfSample.dropped,
         exposure: evaluation.cap.outOfSample.exposure,
         pairedDifference: evaluation.cap.outOfSample.pairedDifference,
@@ -686,6 +666,9 @@ function main(): number {
       `| IC diff ${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
       `(${dedupeOut.pairedDifference.nSessions} sessioni comuni) → ${dedupeOut.evaluation.verdict}`
   );
+  console.log(
+    `  campione    ${samples.dedupe.nControl} trade / ${samples.dedupe.sessions} sessioni · ${samples.dedupe.dropped} scartati`
+  );
 
   const usShortIn = evaluation.usShort.inSample;
   const usShortOut = evaluation.usShort.outOfSample;
@@ -702,6 +685,7 @@ function main(): number {
       `(peggiore senza ${fmt(usShortOut.leaveOneSessionOut.worstSessionDate)}: ${fmt(usShortOut.leaveOneSessionOut.meanWithoutWorstCase)}) ` +
       `→ ${usShortOut.evaluation.verdict}`
   );
+  console.log(`  campione    ${samples.usShort.n} trade / ${samples.usShort.sessions} sessioni`);
 
   const capIn = evaluation.cap.inSample;
   const capOut = evaluation.cap.outOfSample;
@@ -719,6 +703,10 @@ function main(): number {
     `  out-sample  controllo n=${fmt(capOut.control.n)} | capped n=${fmt(capOut.capped.n)} scartati=${capOut.dropped} ` +
       `| concorrenza ${capOut.exposure.before.maxConcurrent} → ${capOut.exposure.after.maxConcurrent} ` +
       `| IC diff ${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} → ${capOut.evaluation.verdict}`
+  );
+  console.log(
+    `  campione    ${samples.cap.nControl} trade / ${samples.cap.sessions} sessioni · ${samples.cap.dropped} scartati ` +
+      `· max ${samples.cap.maxConcurrentAfter} insieme`
   );
 
   const { concurrency, tickerDependence, clusterBootstrap } = evaluation.dependence;
@@ -912,13 +900,27 @@ function runFixtures(selection: string): number {
       cap: evaluation.cap.outOfSample.evaluation.verdict,
     };
 
+    const fixtureSample: Record<RuleKey, string> = {
+      dedupe:
+        `${evaluation.dedupe.outOfSample.control.n} trade / ` +
+        `${evaluation.dedupe.outOfSample.control.sessions} sessioni`,
+      usShort:
+        `${evaluation.usShort.outOfSample.stats.n} trade / ` +
+        `${evaluation.usShort.outOfSample.stats.sessions} sessioni`,
+      cap:
+        `${evaluation.cap.outOfSample.control.n} trade / ` +
+        `${evaluation.cap.outOfSample.control.sessions} sessioni · ` +
+        `${evaluation.cap.outOfSample.dropped} scartati`,
+    };
+
     console.log(`\nfixture ${fixtureCase.profile}: ${records.length} record sintetici out-of-sample`);
     for (const rule of ['dedupe', 'usShort', 'cap'] as const) {
       const expected = fixtureCase.expect[rule];
       const ok = observed[rule] === expected;
       if (!ok) failures += 1;
       console.log(
-        `  ${rule.padEnd(7)} ${observed[rule].padEnd(22)} atteso ${expected.padEnd(22)} ${ok ? 'ok' : 'DIVERSO'}`
+        `  ${rule.padEnd(7)} ${observed[rule].padEnd(22)} campione ${fixtureSample[rule].padEnd(36)} ` +
+          `atteso ${expected.padEnd(22)} ${ok ? 'ok' : 'DIVERSO'}`
       );
     }
     const dedupeOut = evaluation.dedupe.outOfSample;
