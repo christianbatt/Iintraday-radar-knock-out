@@ -3244,6 +3244,16 @@ function buildDeskEvidenceAnalysis(pack: AiEvidencePack | null, response: unknow
         `[AI Desk Evidence] sintesi non ancorata al fascicolo: ${result.analysis.summaryUnsupportedNumbers.join(', ')}`
       );
     }
+    // PR-B: chiavi inventate o numeri non ancorati nella prosa. Non blocca la
+    // risposta, ma non passa liscia: la riga di log e il payload lo dichiarano.
+    if (!result.citationAudit.ok) {
+      console.warn(
+        `[AI Desk Evidence] ${result.citationAudit.violationsTotal} citazioni non ancorate: ` +
+          result.citationAudit.violations
+            .map((violation) => `${violation.kind}:${violation.citation}`)
+            .join(', ')
+      );
+    }
     return {
       available: true,
       contractVersion: result.analysis.contractVersion,
@@ -3253,6 +3263,7 @@ function buildDeskEvidenceAnalysis(pack: AiEvidencePack | null, response: unknow
       summaryVerified: result.analysis.summaryVerified,
       evidenceKeys: result.evidenceKeys,
       missingSections: result.missingSections,
+      citationAudit: result.citationAudit,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

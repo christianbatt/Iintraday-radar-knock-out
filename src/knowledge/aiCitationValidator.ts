@@ -16,7 +16,9 @@
  *    fascicolo: un `value`, un `n`, oppure un numero scritto nelle `notes` (che
  *    fanno parte del fascicolo). Altrimenti `unsupported-number`. Sono trattati
  *    come identificatori, non come numeri: date e orari, identificatori con
- *    cifre (`IC95`, `V2`, `T1`), quantita' con unita' attaccata (`50EUR`, `5m`).
+ *    cifre (`IC95`, `V2`, `T1`), timeframe e moltiplicatori attaccati (`5m`,
+ *    `3x`). Un importo come `50EUR` resta un numero citato e va ancorato: la
+ *    dimensione del rischio e' un dato, non un'unita'.
  *    L'arrotondamento e' ammesso solo se il numero citato e' il valore
  *    arrotondato alle sue cifre decimali (e con zero decimali solo per valori
  *    interi, perche' "0" al posto di -0,12 non e' un arrotondamento onesto).
@@ -80,8 +82,8 @@ const KEY_TOKEN = /\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\b/g;
 const DATE_TOKEN = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?\b/g;
 /** Identificatori con cifre: IC95, V2, T1, R50 — non sono numeri citati. */
 const IDENTIFIER_TOKEN = /\b[A-Za-z][A-Za-z0-9]*[-_]?\d+[A-Za-z0-9]*\b/g;
-/** Quantita' con unita' attaccata: 50EUR, 5m, 131trade. */
-const UNIT_NUMBER_TOKEN = /\b\d+[A-Za-z]{1,4}\b/g;
+/** Timeframe e moltiplicatori attaccati: 5m, 15min, 2h, 3x — non sono valori. */
+const TIMEFRAME_NUMBER_TOKEN = /\b\d+(?:ms|min|m|h|s|d|x)\b/g;
 const NUMBER_TOKEN = /(?<![\d.,])-?\d+(?:[.,]\d+)?/g;
 
 const CONCLUSION_MARKER =
@@ -118,7 +120,7 @@ function extractNumbers(text: string): { value: number; decimals: number; percen
     .replace(KEY_TOKEN, ' ')
     .replace(DATE_TOKEN, ' ')
     .replace(IDENTIFIER_TOKEN, ' ')
-    .replace(UNIT_NUMBER_TOKEN, ' ');
+    .replace(TIMEFRAME_NUMBER_TOKEN, ' ');
   const out: { value: number; decimals: number; percent: boolean }[] = [];
   NUMBER_TOKEN.lastIndex = 0;
   let match: RegExpExecArray | null;

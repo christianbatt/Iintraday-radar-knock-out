@@ -48,12 +48,20 @@ export const DeskPostMortemCard: React.FC<DeskPostMortemCardProps> = ({
     ? anchored.analysis.rejected.filter((item) => typeof item?.code === 'string')
     : [];
   const anchoredMissing = Array.isArray(anchored?.missingSections) ? anchored.missingSections : [];
+  // PR-B: chiavi inventate o numeri non ancorati nella prosa. Il server manda
+  // l'esito; qui diventa visibile, altrimenti la risposta "passa liscia".
+  const citationAudit = anchored?.citationAudit ?? null;
+  const citationViolations = Array.isArray(citationAudit?.violations)
+    ? citationAudit.violations.filter((item) => typeof item?.kind === 'string')
+    : [];
+  const hasCitationViolations = citationAudit !== null && citationAudit.ok === false;
   const hasAnchoredContent =
     anchored !== null &&
     (anchoredClaims.length > 0 ||
       anchoredGaps.length > 0 ||
       anchoredRejected.length > 0 ||
-      anchored.summaryVerified === true);
+      anchored.summaryVerified === true ||
+      hasCitationViolations);
 
   return (
     <div className="space-y-3 pt-2 text-xs animate-in fade-in">
@@ -140,6 +148,24 @@ export const DeskPostMortemCard: React.FC<DeskPostMortemCardProps> = ({
             <p className="text-[10px] text-slate-400" data-testid="desk-anchored-gaps">
               dati mancanti o insufficienti: {anchoredGaps.join(' · ')}
             </p>
+          )}
+          {hasCitationViolations && (
+            <div
+              data-testid="desk-citation-warning"
+              className="p-2 rounded-lg bg-amber-950/40 border border-amber-800/60 space-y-1"
+            >
+              <p className="text-[10px] text-amber-200 font-sans leading-relaxed">
+                citazioni non ancorate al fascicolo: {citationAudit?.violationsTotal ?? 0} — chiavi o
+                numeri che il fascicolo non contiene
+              </p>
+              <ul className="space-y-0.5">
+                {citationViolations.slice(0, 3).map((violation, index) => (
+                  <li key={index} className="text-[9px] text-amber-300/90 font-mono">
+                    {violation.kind}: {violation.citation}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
       )}

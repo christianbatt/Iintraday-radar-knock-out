@@ -293,6 +293,24 @@ export interface DeskEvidenceRejection {
   detail: string;
 }
 
+/** Citazione rifiutata dal validatore della prosa (PR-B). */
+export interface DeskCitationViolation {
+  kind: 'unknown-key' | 'unsupported-number' | 'insufficient-key-as-evidence' | string;
+  citation: string;
+  sentence: string;
+  detail: string;
+}
+
+/** Esito del validatore delle citazioni sulla prosa del post-mortem. */
+export interface DeskCitationAudit {
+  ok: boolean;
+  checkedChars: number;
+  citedKeys: string[];
+  citedNumbers: number[];
+  violationsTotal: number;
+  violations: DeskCitationViolation[];
+}
+
 /** Risposta del contratto `ai-desk@1` gia' validata dal server. */
 export interface DeskEvidenceAnalysisPayload {
   available: true;
@@ -311,6 +329,8 @@ export interface DeskEvidenceAnalysisPayload {
   summaryVerified: boolean;
   evidenceKeys: number;
   missingSections: string[];
+  /** ADDITIVO: chiavi e numeri citati nella prosa, verificati contro il fascicolo. */
+  citationAudit?: DeskCitationAudit;
 }
 
 /** `null` quando il flag e' spento; forma `available: false` in errore interno. */

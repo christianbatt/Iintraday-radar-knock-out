@@ -23,6 +23,10 @@ import {
   type AiEvidencePackInput,
 } from '../knowledge/aiEvidencePack';
 import { validateDeskAnalysis, type AiDeskAnalysis } from '../knowledge/aiDeskContract';
+import {
+  validateAiReplyCitations,
+  type AiCitationViolation,
+} from '../knowledge/aiCitationValidator';
 import type { ExcludedSetupRecord, TradeJournalEntry } from '../types/radar';
 import { getLastScanCandidates, getLastScanRunId } from './aiScanEvaluation';
 import {
@@ -186,6 +190,80 @@ export interface DeskEvidenceAnalysis {
   missingSections: readonly string[];
   insufficientKeys: number;
   packGeneratedAt: string;
+  /** Citazioni della prosa verificate contro il fascicolo (PR-B). */
+  citationAudit: DeskCitationAudit;
+}
+
+/** Esito del validatore delle citazioni, nella forma che viaggia col post-mortem. */
+export interface DeskCitationAudit {
+  ok: boolean;
+  /** Caratteri di prosa effettivamente verificati (0 = nulla da verificare). */
+  checkedChars: number;
+  citedKeys: readonly string[];
+  citedNumbers: readonly number[];
+  violationsTotal: number;
+  /** Tetto difensivo: il payload non deve crescere con la lunghezza della risposta. */
+  violations: readonly AiCitationViolation[];
+}
+
+const MAX_CITATION_VIOLATIONS = 20;
+
+function plainRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
+}
+
+/**
+ * Prosa della risposta del post-mortem: solo i campi narrativi. I numeri
+ * strutturati (metrics) li calcola il server e non passano dal modello.
+ */
+export function deskPostMortemProse(response: unknown): string {
+  const record = plainRecord(response);
+  if (record === null) return '';
+  const parts: string[] = [];
+  for (const field of ['executiveSummary', 'summary', 'tacticalAdvice']) {
+    const value = record[field];
+    if (typeof value === 'string' && value.trim().length > 0) parts.push(value);
+  }
+  for (const field of ['strengths', 'failurePatterns', 'dataGaps']) {
+    parts.push(...stringList(record[field]));
+  }
+  if (Array.isArray(record.claims)) {
+    for (const claim of record.claims) {
+      const statement = plainRecord(claim)?.statement;
+      if (typeof statement === 'string' && statement.trim().length > 0) parts.push(statement);
+    }
+  }
+  return parts.join('\n');
+}
+
+/**
+ * Verifica che la prosa del post-mortem citi solo chiavi e numeri del fascicolo.
+ *
+ * Non lancia, non riscrive la risposta: se qualcosa non e' ancorato lo dice, e
+ * la risposta arriva all'utente con il segnale accanto invece che liscia.
+ */
+export function auditDeskPostMortemCitations(
+  pack: AiEvidencePack,
+  response: unknown
+): DeskCitationAudit {
+  const text = deskPostMortemProse(response);
+  const report = validateAiReplyCitations(text, pack);
+  return {
+    ok: report.ok,
+    checkedChars: text.length,
+    citedKeys: report.citedKeys,
+    citedNumbers: report.citedNumbers,
+    violationsTotal: report.violations.length,
+    violations: report.violations.slice(0, MAX_CITATION_VIOLATIONS),
+  };
 }
 
 /**
@@ -226,5 +304,8 @@ export function analyzeDeskEvidencePack(args: {
     missingSections: [...args.pack.missing],
     insufficientKeys: args.pack.insufficient.length,
     packGeneratedAt: args.pack.generatedAt,
+    // Le citazioni si controllano sulla PROSA: il contratto copre claims e
+    // direttive, non la sintesi che l'utente legge per prima.
+    citationAudit: auditDeskPostMortemCitations(args.pack, args.response),
   };
 }

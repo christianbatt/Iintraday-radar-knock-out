@@ -2,6 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildAiEvidencePack, type AiEvidencePack } from '../../knowledge/aiEvidencePack';
 import { validateAiReplyCitations } from '../../knowledge/aiCitationValidator';
+import {
+  analyzeDeskEvidencePack,
+  auditDeskPostMortemCitations,
+  deskPostMortemProse,
+} from '../../server/aiDesk';
 
 const T0 = Date.UTC(2026, 10, 25, 12, 0, 0);
 
@@ -104,14 +109,21 @@ describe('aiCitationValidator — numeri', () => {
     assert.ok(report.violations.some((violation) => violation.kind === 'unsupported-number'));
   });
 
-  it('tratta date, identificatori e quantita con unita come non-numeri', () => {
+  it('tratta date, identificatori e timeframe come non-numeri', () => {
     const pack = packWith();
     const report = validateAiReplyCitations(
-      'Il report del 2026-12-01 con IC95, V2, 5m di barre e 50EUR di rischio non cita altri numeri.',
+      'Il report del 2026-12-01 con IC95, V2 e 5m di barre non cita altri numeri.',
       pack
     );
     assert.equal(report.ok, true);
     assert.deepEqual(report.citedNumbers, []);
+  });
+
+  it('un importo con unita resta un numero da ancorare', () => {
+    const pack = packWith();
+    const report = validateAiReplyCitations('Rischio fisso di 50EUR a trade.', pack);
+    assert.equal(report.ok, false);
+    assert.ok(report.violations.some((violation) => violation.kind === 'unsupported-number'));
   });
 
   it('accetta i numeri scritti nelle note del fascicolo', () => {
@@ -125,6 +137,60 @@ describe('aiCitationValidator — numeri', () => {
     const report = validateAiReplyCitations('', pack);
     assert.equal(report.ok, true);
     assert.deepEqual(report.violations, []);
+  });
+});
+
+describe('aiCitationValidator — percorso del post-mortem', () => {
+  const response = {
+    executiveSummary: 'Il R netto medio e shadowV2.meanRNet = 0.11 su 70 risolti.',
+    strengths: ['Il win rate e shadowV2.winRatePct = 54,3%'],
+    failurePatterns: [],
+    tacticalAdvice: 'Nessuna azione: campione da allargare.',
+    claims: [{ statement: 'Profit factor 1.24', evidenceRefs: ['shadowV2.profitFactor'] }],
+    dataGaps: [],
+  };
+
+  it('assembla solo la prosa, non i campi strutturati', () => {
+    const prose = deskPostMortemProse(response);
+    assert.ok(prose.includes('shadowV2.meanRNet = 0.11'));
+    assert.ok(prose.includes('Profit factor 1.24'));
+    assert.equal(prose.includes('evidenceRefs'), false);
+  });
+
+  it('accetta una prosa ancorata al fascicolo', () => {
+    const pack = packWith();
+    const audit = auditDeskPostMortemCitations(pack, response);
+    assert.equal(audit.ok, true);
+    assert.ok(audit.checkedChars > 0);
+    assert.equal(audit.violationsTotal, 0);
+  });
+
+  it('segnala chiavi e numeri non ancorati nella prosa', () => {
+    const pack = packWith();
+    const audit = auditDeskPostMortemCitations(pack, {
+      executiveSummary: 'Il desk ha shadowV2.meanRNetCi95 = 0.42 e un edge solido.',
+      strengths: [],
+      failurePatterns: ['Drawdown 99R'],
+      tacticalAdvice: '',
+    });
+    assert.equal(audit.ok, false);
+    assert.ok(audit.violationsTotal >= 2);
+    const kinds = audit.violations.map((violation) => violation.kind);
+    assert.ok(kinds.includes('unknown-key'));
+    assert.ok(kinds.includes('unsupported-number'));
+  });
+
+  it('arriva nella risposta del post-mortem, non solo nel log', () => {
+    const pack = packWith();
+    const result = analyzeDeskEvidencePack({
+      pack,
+      predicateIds: [],
+      response: { executiveSummary: 'R medio shadowV2.meanRNet = 0.99 su 70 risolti.' },
+    });
+    assert.equal(result.citationAudit.ok, false);
+    assert.ok(
+      result.citationAudit.violations.some((violation) => violation.kind === 'unsupported-number')
+    );
   });
 });
 

@@ -162,6 +162,65 @@ describe('DeskPostMortemCard — analisi ancorata al fascicolo', () => {
     assert.equal(html.includes('scartate dal validatore'), false);
   });
 
+  it('segnala le citazioni non ancorate al fascicolo', () => {
+    const html = renderToStaticMarkup(
+      <DeskPostMortemCard
+        report={report({
+          deskAnalysis: {
+            ...ANCHORED,
+            analysis: { ...ANCHORED.analysis, claims: [], verified: false },
+            citationAudit: {
+              ok: false,
+              checkedChars: 320,
+              citedKeys: ['shadowV2.meanRNetCi95'],
+              citedNumbers: [0.42],
+              violationsTotal: 2,
+              violations: [
+                {
+                  kind: 'unknown-key',
+                  citation: 'shadowV2.meanRNetCi95',
+                  sentence: 'IC95 0.42',
+                  detail: 'chiave assente',
+                },
+                {
+                  kind: 'unsupported-number',
+                  citation: '0.42',
+                  sentence: 'IC95 0.42',
+                  detail: 'numero non presente',
+                },
+              ],
+            },
+          },
+        })}
+      />
+    );
+    assert.ok(html.includes('data-testid="desk-citation-warning"'));
+    assert.ok(html.includes('citazioni non ancorate al fascicolo: 2'));
+    assert.ok(html.includes('unknown-key: shadowV2.meanRNetCi95'));
+    assert.ok(html.includes('unsupported-number: 0.42'));
+  });
+
+  it('con citazioni tutte ancorate non mostra l avviso', () => {
+    const html = renderToStaticMarkup(
+      <DeskPostMortemCard
+        report={report({
+          deskAnalysis: {
+            ...ANCHORED,
+            citationAudit: {
+              ok: true,
+              checkedChars: 320,
+              citedKeys: ['shadowV2.meanRNet'],
+              citedNumbers: [0.11],
+              violationsTotal: 0,
+              violations: [],
+            },
+          },
+        })}
+      />
+    );
+    assert.equal(html.includes('desk-citation-warning'), false);
+  });
+
   it('senza analisi ancorata non inventa sezioni', () => {
     const html = renderToStaticMarkup(<DeskPostMortemCard report={report()} />);
     assert.equal(html.includes('desk-anchored-analysis'), false);
