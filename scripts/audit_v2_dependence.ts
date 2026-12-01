@@ -31,6 +31,7 @@ import {
   computeShadowV2TickerDependence,
   shadowV2DayGroupKey,
   shadowV2VariantIdOf,
+  shadowV2Verdict,
   type ShadowV2Record,
 } from '../src/knowledge/shadowV2';
 import {
@@ -302,11 +303,14 @@ function main(): number {
     dedupeCriteria.meanPerTradeBetter &&
     dedupeCriteria.sumNetNotLower &&
     dedupeCriteria.ci95DifferenceAboveZero === true;
-  const dedupeVerdict = !dedupeDecisionPossible
-    ? 'non valutabile'
-    : dedupeAllCriteriaMet
-      ? 'regola confermata'
-      : 'regola respinta';
+  // La registrazione del dedupe non fissa minimi di campione oltre alle 3 sessioni
+  // comuni che servono all'IC (gia' dentro decisionPossible): con l'IC calcolabile
+  // il verdetto e' confermata o respinta, non "campione insufficiente".
+  const dedupeVerdict = shadowV2Verdict({
+    evaluable: dedupeDecisionPossible,
+    sampleSufficient: true,
+    allCriteriaMet: dedupeAllCriteriaMet,
+  });
 
   // Criterio 2 (US SHORT): campione minimo, IC tutto sopra 0 e tenuta al
   // leave-one-session-out. Anche qui `decisionPossible` pretende i criteri
@@ -323,17 +327,20 @@ function main(): number {
     usShortStats.n > 0 &&
     usShortCriteria.ci95AboveZero != null &&
     usShortCriteria.leaveOneSessionOutPositive != null;
+  const usShortSampleSufficient =
+    usShortCriteria.enoughTrades && usShortCriteria.enoughSessions;
   const usShortAllCriteriaMet =
     usShortDecisionPossible &&
-    usShortCriteria.enoughTrades &&
-    usShortCriteria.enoughSessions &&
+    usShortSampleSufficient &&
     usShortCriteria.ci95AboveZero === true &&
     usShortCriteria.leaveOneSessionOutPositive === true;
-  const usShortVerdict = !usShortDecisionPossible
-    ? 'non valutabile'
-    : usShortAllCriteriaMet
-      ? 'sotto-analisi confermata'
-      : 'sotto-analisi respinta';
+  // IC calcolabile ma sotto i 10 trade / 10 sessioni non e' una confutazione:
+  // e' assenza di prova, e il verdetto lo dice.
+  const usShortVerdict = shadowV2Verdict({
+    evaluable: usShortDecisionPossible,
+    sampleSufficient: usShortSampleSufficient,
+    allCriteriaMet: usShortAllCriteriaMet,
+  });
 
   // -------------------------------------------------------------------------
   // 3. Dipendenza: concorrenza, correlazione tra ticker, cluster giorno × gruppo
@@ -394,6 +401,7 @@ function main(): number {
         stats: usShortStats,
         leaveOneSessionOut: usShortLoo,
         criteria: usShortCriteria,
+        sampleSufficient: usShortSampleSufficient,
         decisionPossible: usShortDecisionPossible,
         allCriteriaMet: usShortAllCriteriaMet,
         verdict: usShortVerdict,

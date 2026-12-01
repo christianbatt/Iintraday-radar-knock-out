@@ -17,6 +17,7 @@ import {
   SHADOW_V2_HYPOTHESES,
   SHADOW_V2_PROMOTION_GATE,
   shadowV2DayGroupKey,
+  shadowV2Verdict,
   summarizeShadowV2,
   type ShadowV2Record,
 } from '../../knowledge/shadowV2';
@@ -456,6 +457,35 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     const empty = computeShadowV2LeaveOneSessionOut([], (r) => r.rNet);
     assert.equal(empty.nSessions, 0);
     assert.equal(empty.allSessionsRemovedPositive, null);
+  });
+
+  it('T2-septies: verdetto — campione insufficiente non e una confutazione', () => {
+    // Criteri non stimabili: nessun verdetto, qualunque sia il resto.
+    assert.equal(
+      shadowV2Verdict({ evaluable: false, sampleSufficient: false, allCriteriaMet: false }),
+      'non valutabile'
+    );
+    assert.equal(
+      shadowV2Verdict({ evaluable: false, sampleSufficient: true, allCriteriaMet: true }),
+      'non valutabile'
+    );
+    // IC calcolabile ma campione sotto i minimi: assenza di prova, non respinta.
+    assert.equal(
+      shadowV2Verdict({ evaluable: true, sampleSufficient: false, allCriteriaMet: false }),
+      'campione insufficiente'
+    );
+    assert.equal(
+      shadowV2Verdict({ evaluable: true, sampleSufficient: false, allCriteriaMet: true }),
+      'campione insufficiente'
+    );
+    assert.equal(
+      shadowV2Verdict({ evaluable: true, sampleSufficient: true, allCriteriaMet: false }),
+      'respinta'
+    );
+    assert.equal(
+      shadowV2Verdict({ evaluable: true, sampleSufficient: true, allCriteriaMet: true }),
+      'confermata'
+    );
   });
 
   it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {

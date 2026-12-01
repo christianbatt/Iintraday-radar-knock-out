@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-01T22:03:10.369Z",
+  "generatedAt": "2026-12-01T22:08:47.523Z",
   "source": "artifacts/shadow_v2/signals.jsonl",
   "population": {
     "recordsInFile": 177,
@@ -283,6 +283,7 @@
         "ci95AboveZero": null,
         "leaveOneSessionOutPositive": null
       },
+      "sampleSufficient": false,
       "decisionPossible": false,
       "allCriteriaMet": false,
       "verdict": "non valutabile"

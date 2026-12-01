@@ -1821,6 +1821,35 @@ export function computeShadowV2LeaveOneSessionOut(
   };
 }
 
+export type ShadowV2Verdict =
+  | 'non valutabile'
+  | 'campione insufficiente'
+  | 'confermata'
+  | 'respinta';
+
+/**
+ * Verdetto di una pre-registrazione, nell'ordine in cui va letto.
+ *
+ * - Se i criteri statistici non sono stimabili (IC o leave-one-session-out
+ *   calcolabili), non c'e' verdetto: `non valutabile`.
+ * - Se sono stimabili ma il campione non rispetta i minimi scritti nella
+ *   registrazione, il verdetto e' `campione insufficiente`: non e' una
+ *   confutazione, e' assenza di prova.
+ * - Solo con campione sufficiente si puo' parlare di `confermata` o `respinta`.
+ */
+export function shadowV2Verdict(params: {
+  /** IC e criteri statistici calcolabili sul campione out-of-sample. */
+  evaluable: boolean;
+  /** Minimi di campione della pre-registrazione soddisfatti. */
+  sampleSufficient: boolean;
+  /** Tutti i criteri soddisfatti (minimi di campione compresi). */
+  allCriteriaMet: boolean;
+}): ShadowV2Verdict {
+  if (!params.evaluable) return 'non valutabile';
+  if (!params.sampleSufficient) return 'campione insufficiente';
+  return params.allCriteriaMet ? 'confermata' : 'respinta';
+}
+
 /**
  * Riepilogo metriche Shadow V2 di UNA variante (100% dati reali raccolti).
  *
