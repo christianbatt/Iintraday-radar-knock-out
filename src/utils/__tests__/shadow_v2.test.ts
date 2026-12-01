@@ -210,7 +210,20 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
       assert.ok(hit.totalFrictionR != null && hit.totalFrictionR > 0.15 && hit.totalFrictionR <= 0.35);
       assert.ok((hit.rNet ?? 0) < (hit.rGross ?? 0), 'rNet deve scontare commissioni e spread');
       assert.ok((hit.rNet ?? 0) > 0.9, `rNet atteso positivo dopo costi, ottenuto ${hit.rNet}`);
+      assert.equal(hit.variantId, 'control', 'senza variante il record dichiara il controllo');
     }
+  });
+
+  it('T2-bis: la variante scelta e scritta su ogni record, controllo compreso', () => {
+    const { bars, lastClosedBarEndMs } = buildDirectionalSeries('LONG');
+    const variantRecs = evaluateShadowV2OnBars('NVDA', 'US', bars, {
+      nowMs: lastClosedBarEndMs,
+      variant: { id: 'target-1.0', targetR: 1.0, verticalBars: 18, capLeverage: false },
+    });
+    assert.ok(variantRecs.length > 0);
+    assert.ok(variantRecs.every((rec) => rec.variantId === 'target-1.0'));
+    const controlRecs = evaluateShadowV2OnBars('NVDA', 'US', bars, { nowMs: lastClosedBarEndMs });
+    assert.ok(controlRecs.every((rec) => rec.variantId === 'control'));
   });
 
   it('T3: barriera tripla pessimistica — Stop vince su Target nella stessa barra, gap su apertura blocca o fa KO_HIT', () => {

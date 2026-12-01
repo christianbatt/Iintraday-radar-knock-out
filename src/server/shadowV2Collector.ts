@@ -13,6 +13,7 @@ import type { IndicatorBarInput, RawQuoteData } from '../types/radar';
 import { activeShadowV2Variant } from '../knowledge/shadowV2Experiment';
 import {
   evaluateShadowV2OnBars,
+  shadowV2VariantIdOf,
   SHADOW_V2_BAR_MS,
   summarizeShadowV2,
   type ShadowV2Record,
@@ -169,7 +170,9 @@ export function loadShadowV2RecordsWithStats(signalsPath: string): ShadowV2LoadR
       try {
         const parsed = JSON.parse(trimmed) as ShadowV2Record;
         if (parsed && typeof parsed.id === 'string') {
-          records.push(parsed);
+          // Le righe precedenti al campo `variantId` restano leggibili e valgono
+          // come controllo: non si riscrive il file per aggiungerlo.
+          records.push({ ...parsed, variantId: shadowV2VariantIdOf(parsed) });
         } else {
           skipped += 1;
         }

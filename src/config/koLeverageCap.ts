@@ -8,9 +8,12 @@
  * proprio quando il titolo corre.
  *
  * Questo modulo NON cambia nulla da solo: fornisce il tetto per ticker e la
- * funzione di taglio. Lo applica solo chi lo chiede esplicitamente (variante
- * `leverage-cap` dell'esperimento Shadow V2, oppure `KO_LEVERAGE_CAP=1` nel
- * collector). Default: nessun tetto, comportamento identico a prima.
+ * funzione di taglio. Lo applica solo chi lo chiede esplicitamente, cioe' la
+ * variante pre-registrata `leverage-cap` dell'esperimento Shadow V2
+ * (`src/knowledge/shadowV2Experiment.ts`), che a sua volta si attiva con
+ * `SHADOW_V2_EXPERIMENT=1` e `SHADOW_V2_VARIANT=leverage-cap`. Non esiste un
+ * interruttore separato per il solo tetto. Default: nessun tetto, comportamento
+ * identico a prima.
  *
  * Nessun accesso a `process`: il modulo e' importabile anche dal client.
  */

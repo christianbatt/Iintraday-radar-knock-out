@@ -11,7 +11,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SHADOW_V2_HYPOTHESES, selectShadowV2KoLeverage } from '../../knowledge/shadowV2';
+import {
+  SHADOW_V2_HYPOTHESES,
+  selectShadowV2KoLeverage,
+  shadowV2VariantIdOf,
+} from '../../knowledge/shadowV2';
 import {
   SHADOW_V2_CONTROL_TARGET_R,
   SHADOW_V2_CONTROL_VARIANT,
@@ -66,6 +70,14 @@ test('percorso live: spento di default, serve il doppio interruttore', () => {
     activeShadowV2Variant({ SHADOW_V2_EXPERIMENT: '1', SHADOW_V2_VARIANT: 'boh' }).id,
     'control'
   );
+});
+
+test('record storici senza variantId letti come controllo', () => {
+  assert.equal(shadowV2VariantIdOf({}), 'control');
+  assert.equal(shadowV2VariantIdOf({ variantId: '' }), 'control');
+  assert.equal(shadowV2VariantIdOf({ variantId: 42 }), 'control');
+  assert.equal(shadowV2VariantIdOf({ variantId: 'target-1.6' }), 'target-1.6');
+  assert.equal(SHADOW_V2_CONTROL_VARIANT.id, 'control');
 });
 
 test('tetto leva: mappa per ticker e nessun effetto sui titoli normali', () => {

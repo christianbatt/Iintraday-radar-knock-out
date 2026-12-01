@@ -23,9 +23,17 @@ import { atrSeries, computeSupertrend, exchangeDate, exchangeMinutes, filterRegu
 import { getExchangeDateStr } from '../utils/timezone';
 import { koLeverageCapFor } from '../config/koLeverageCap';
 import {
+  SHADOW_V2_CONTROL_VARIANT,
   normalizeShadowV2Variant,
   type ShadowV2Variant,
 } from './shadowV2Experiment';
+
+/** Id della variante di un record, con `control` per le righe storiche. */
+export function shadowV2VariantIdOf(record: { variantId?: unknown }): string {
+  return typeof record.variantId === 'string' && record.variantId.length > 0
+    ? record.variantId
+    : SHADOW_V2_CONTROL_VARIANT.id;
+}
 
 export const SHADOW_V2_BAR_MS = IND_BAR_MS; // 5 * 60_000
 
@@ -117,6 +125,13 @@ export interface ShadowV2ExperimentSummary {
 
 export interface ShadowV2Record {
   id: string;
+  /**
+   * Variante che ha prodotto il record (`control` compresa). Opzionale solo per
+   * compatibilita': le righe scritte prima del 2026-12-01 non hanno il campo e
+   * `shadowV2VariantIdOf` le legge come `control`, che era l'unica variante
+   * possibile. I record nuovi lo scrivono sempre. Non si riscrive il passato.
+   */
+  variantId?: string;
   ticker: string;
   market: 'EU' | 'US';
   sessionDate: string;
@@ -784,6 +799,7 @@ export function evaluateShadowV2OnBars(
     if (!nextBar || getExchangeDateStr(market, new Date(nextBar.t)) !== sess) {
       records.push({
         id: recordId,
+        variantId: variant?.id ?? SHADOW_V2_CONTROL_VARIANT.id,
         ticker,
         market,
         sessionDate: sess,
@@ -870,6 +886,7 @@ export function evaluateShadowV2OnBars(
     if (blockedReason != null || koSelection.leverage == null || koSelection.barrier == null) {
       records.push({
         id: recordId,
+        variantId: variant?.id ?? SHADOW_V2_CONTROL_VARIANT.id,
         ticker,
         market,
         sessionDate: sess,
@@ -1127,6 +1144,7 @@ export function evaluateShadowV2OnBars(
 
     records.push({
       id: recordId,
+      variantId: variant?.id ?? SHADOW_V2_CONTROL_VARIANT.id,
       ticker,
       market,
       sessionDate: sess,
