@@ -200,6 +200,39 @@ describe('DeskPostMortemCard — analisi ancorata al fascicolo', () => {
     assert.ok(html.includes('unsupported-number: 0.42'));
   });
 
+  it('non dice verificata se le citazioni non sono ancorate', () => {
+    const html = renderToStaticMarkup(
+      <DeskPostMortemCard
+        report={report({
+          deskAnalysis: {
+            ...ANCHORED,
+            // Il contratto direbbe "verificata": le citazioni lo smentiscono.
+            analysis: { ...ANCHORED.analysis, verified: true },
+            citationAudit: {
+              ok: false,
+              checkedChars: 320,
+              citedKeys: ['shadowV2.meanRNetCi95'],
+              citedNumbers: [],
+              violationsTotal: 1,
+              violations: [
+                {
+                  kind: 'unknown-key',
+                  citation: 'shadowV2.meanRNetCi95',
+                  sentence: 'IC95 della media',
+                  detail: 'chiave assente',
+                },
+              ],
+            },
+          },
+        })}
+      />
+    );
+    const badge = html.match(/data-testid="desk-anchored-verified"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(badge, 'il badge esiste');
+    assert.equal(badge[1].trim(), 'non verificata');
+    assert.ok(html.includes('data-testid="desk-citation-warning"'));
+  });
+
   it('con citazioni tutte ancorate non mostra l avviso', () => {
     const html = renderToStaticMarkup(
       <DeskPostMortemCard

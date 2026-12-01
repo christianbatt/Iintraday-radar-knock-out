@@ -55,6 +55,9 @@ export const DeskPostMortemCard: React.FC<DeskPostMortemCardProps> = ({
     ? citationAudit.violations.filter((item) => typeof item?.kind === 'string')
     : [];
   const hasCitationViolations = citationAudit !== null && citationAudit.ok === false;
+  // Il badge non puo' dire "verificata" mentre la riga sotto elenca citazioni
+  // che il fascicolo non contiene: vince il dato peggiore.
+  const verified = anchored !== null && anchored.analysis.verified && !hasCitationViolations;
   const hasAnchoredContent =
     anchored !== null &&
     (anchoredClaims.length > 0 ||
@@ -108,7 +111,7 @@ export const DeskPostMortemCard: React.FC<DeskPostMortemCardProps> = ({
                   : 'bg-amber-900/40 text-amber-300'
               }`}
             >
-              {anchored.analysis.verified ? 'verificata' : 'non verificata'}
+              {verified ? 'verificata' : 'non verificata'}
             </span>
           </div>
           <p className="text-[10px] text-slate-500 font-mono" data-testid="desk-anchored-meta">

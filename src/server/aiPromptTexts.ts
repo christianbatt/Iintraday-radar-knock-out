@@ -144,7 +144,11 @@ ${LEARNING_PREDICATE_PROMPT}
 Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "directive": string, "confidence": null, "sampleEvidence": string }).
 VINCOLO SUL R NETTO SHADOW V2 (obbligatorio):
 - L'edge netto del ramo V2 si giudica sull'intervallo a cluster del R netto medio, non sul solo p-value: se shadowV2.meanRNetCi95Low e shadowV2.meanRNetCi95High includono lo zero, scrivi esplicitamente che non c'e' evidenza di edge e non presentare il ramo V2 come promettente, qualunque sia shadowV2.clusterBootstrapPValue.
-- Se i due estremi mancano, sono null o figurano in INSUFFICIENT, dichiara nei dataGaps che l'intervallo non e' stimabile invece di dedurre un edge dal p-value o dalla media.`;
+- Se i due estremi mancano, sono null o figurano in INSUFFICIENT, dichiara nei dataGaps che l'intervallo non e' stimabile invece di dedurre un edge dal p-value o dalla media.
+VINCOLO SULLE CITAZIONI (obbligatorio):
+- Usa solo chiavi che esistono nel fascicolo, scritte come compaiono (per esempio shadowV2.meanRNet, journal.winRateAllPct): una chiave con un altro nome o inventata non e' citabile e viene segnalata come non ancorata.
+- Ogni numero che scrivi deve venire dal fascicolo: un valore, una numerosita' o una nota. Non introdurre soglie, percentuali, importi o arrotondamenti che il fascicolo non mostra; se il numero che servirebbe non c'e', scrivilo nei dataGaps invece di stimarlo.
+- Una voce elencata in INSUFFICIENT puo' essere citata per dire che il campione e' piccolo, ma non per sostenere una conclusione: in quel caso dichiara l'assenza di prova.`;
 }
 
 /**

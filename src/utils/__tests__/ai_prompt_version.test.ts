@@ -92,7 +92,7 @@ describe('versioni prompt derivate dall\'hash', () => {
     // calibrazione debba davvero separare le nuove righe dalle vecchie.
     assert.equal(AI_CATALYST_PROMPT_VERSION, 'ai-catalyst@c231c05b846b');
     assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@ab3deb929b9b');
-    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@8585eae35707');
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@cdd485604198');
     // Il vincolo sull'IC95 V2 fa parte del testo: senza, il desk tornerebbe a
     // leggere solo il p-value.
     assert.ok(
@@ -100,6 +100,22 @@ describe('versioni prompt derivate dall\'hash', () => {
         AI_DESK_POSTMORTEM_PROMPT_TEXT.includes('shadowV2.meanRNetCi95Low')
     );
     assert.equal(AI_SHADOW_SCAN_PROMPT_VERSION, 'ai-scan@33dd1f627d18');
+    // Il vincolo sulle citazioni: chiavi esistenti e numeri dal fascicolo.
+    assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes('VINCOLO SULLE CITAZIONI'));
+    assert.ok(
+      AI_DESK_POSTMORTEM_PROMPT_TEXT.includes("una chiave con un altro nome o inventata non e' citabile")
+    );
+    assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes('Ogni numero che scrivi deve venire dal fascicolo'));
+  });
+
+  it('la regola sulle citazioni entra nella firma della versione', () => {
+    const rule = 'VINCOLO SULLE CITAZIONI (obbligatorio):';
+    assert.ok(AI_DESK_POSTMORTEM_PROMPT_TEXT.includes(rule));
+    const withoutRule = AI_DESK_POSTMORTEM_PROMPT_TEXT.replace(rule, '');
+    assert.notEqual(
+      AI_DESK_POSTMORTEM_PROMPT_VERSION,
+      promptVersionFor('ai-desk-postmortem', withoutRule)
+    );
   });
 
   it('la regola di integrità delle notizie entra nella firma del catalizzatore', () => {
