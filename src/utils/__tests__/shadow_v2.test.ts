@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   clusterBootstrapSignFlipPValue,
+  computeShadowV2ArmTotals,
   computeShadowV2ConcurrencyRisk,
   computeShadowV2Freshness,
   computeShadowV2LeaveOneSessionOut,
   computeShadowV2PairedSessionDifference,
   computeShadowV2TickerDependence,
   evaluateShadowV2OnBars,
+  evaluateShadowV2Rule,
   filterClosedBarsV2,
   mulberry32,
   selectShadowV2KoLeverage,
@@ -457,6 +459,60 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     const empty = computeShadowV2LeaveOneSessionOut([], (r) => r.rNet);
     assert.equal(empty.nSessions, 0);
     assert.equal(empty.allSessionsRemovedPositive, null);
+  });
+
+  it('T2-octies: valutazione unica dei criteri condivisa da dedupe, US SHORT e cap', () => {
+    const totals = computeShadowV2ArmTotals(
+      [mkRecord('a', '2026-11-05', 0.4), mkRecord('b', '2026-11-06', -0.2)],
+      (r) => r.rNet
+    );
+    assert.deepEqual(totals, { n: 2, sessions: 2, mean: 0.1, sum: 0.2 });
+    assert.equal(computeShadowV2ArmTotals([], (r) => r.rNet).mean, null);
+
+    // Un criterio non calcolabile blocca il verdetto, qualunque sia il resto.
+    const notCalculable = evaluateShadowV2Rule({
+      criteria: { meanPerTradeBetter: true, ci95DifferenceAboveZero: null },
+      sampleSufficient: true,
+      comparable: true,
+    });
+    assert.equal(notCalculable.decisionPossible, false);
+    assert.equal(notCalculable.allCriteriaMet, false);
+    assert.equal(notCalculable.verdict, 'non valutabile');
+
+    // Ramo non comparabile (zero record su un lato): nemmeno la media esiste.
+    const notComparable = evaluateShadowV2Rule({
+      criteria: { meanPerTradeBetter: true, ci95DifferenceAboveZero: true },
+      sampleSufficient: true,
+      comparable: false,
+    });
+    assert.equal(notComparable.verdict, 'non valutabile');
+
+    // Campione sotto i minimi: i criteri possono essere tutti veri, la conferma no.
+    const insufficient = evaluateShadowV2Rule({
+      criteria: { enoughTrades: false, ci95AboveZero: true },
+      sampleSufficient: false,
+      comparable: true,
+    });
+    assert.equal(insufficient.decisionPossible, true);
+    assert.equal(insufficient.allCriteriaMet, false);
+    assert.equal(insufficient.verdict, 'campione insufficiente');
+
+    const rejected = evaluateShadowV2Rule({
+      criteria: { meanPerTradeBetter: true, sumNetNotLower: false },
+      sampleSufficient: true,
+      comparable: true,
+    });
+    assert.equal(rejected.decisionPossible, true);
+    assert.equal(rejected.allCriteriaMet, false);
+    assert.equal(rejected.verdict, 'respinta');
+
+    const confirmed = evaluateShadowV2Rule({
+      criteria: { meanPerTradeBetter: true, sumNetNotLower: true },
+      sampleSufficient: true,
+      comparable: true,
+    });
+    assert.equal(confirmed.allCriteriaMet, true);
+    assert.equal(confirmed.verdict, 'confermata');
   });
 
   it('T2-septies: verdetto — campione insufficiente non e una confutazione', () => {

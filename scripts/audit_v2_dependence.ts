@@ -1,22 +1,26 @@
 /**
  * Audit V2 — quante scommesse indipendenti ci sono davvero.
  *
- * Tre domande che cambiano la lettura dei 131 segnali:
+ * Quattro domande che cambiano la lettura dei 131 segnali:
  * 1. duplicati: lo stesso ticker che rientra nella stessa sessione e direzione
- *    paga due volte lo stesso movimento. La regola "primo segnale" e' registrata
- *    qui (`artifacts/audit/shadow-v2-dedupe-preregistration.json`) e confrontata
- *    con il controllo **sulle stesse sessioni**: non cambia il motore e non e'
- *    attiva in produzione.
+ *    paga due volte lo stesso movimento (`dedupe-first-signal`).
  * 2. US SHORT: il sottoinsieme con il lordo migliore e' stato guardato prima di
- *    registrarlo, quindi conta solo sulle sessioni successive
- *    (`artifacts/audit/shadow-v2-us-short-preregistration.json`).
- * 3. dipendenza: concorrenza intraday, correlazione tra ticker sui rendimenti
+ *    registrarlo, quindi conta solo sulle sessioni successive.
+ * 3. cap sulla concorrenza: al massimo N trade aperti insieme (`cap-concurrent-3`).
+ * 4. dipendenza: concorrenza intraday, correlazione tra ticker sui rendimenti
  *    giornalieri e intervallo di confidenza su cluster giorno × gruppo invece
  *    che per solo giorno.
  *
+ * Le tre regole (dedupe, US SHORT, cap) passano dalla STESSA valutazione dei
+ * criteri (`evaluateShadowV2Rule`): possono avere criteri diversi, non possono
+ * divergere su cosa significa verdetto possibile, campione insufficiente o
+ * criteri soddisfatti. Nessuna delle tre e' attiva in produzione.
+ *
  * Le pre-registrazioni vengono scritte alla prima esecuzione e non riscritte.
  *
- * Uso: npm run audit:v2-dependence
+ * Uso:
+ *   npm run audit:v2-dependence                    # dati reali
+ *   npm run audit:v2-dependence -- --fixture=all   # prova con fixture sintetiche
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,14 +29,21 @@ import { loadShadowV2Records } from '../src/server/shadowV2Collector';
 import {
   SHADOW_V2_HYPOTHESES,
   clusterBootstrapSignFlipPValue,
+  computeShadowV2ArmTotals,
   computeShadowV2ConcurrencyRisk,
   computeShadowV2LeaveOneSessionOut,
   computeShadowV2PairedSessionDifference,
   computeShadowV2TickerDependence,
+  evaluateShadowV2Rule,
   shadowV2DayGroupKey,
   shadowV2VariantIdOf,
-  shadowV2Verdict,
+  type ShadowV2ConcurrencyRisk,
+  type ShadowV2LeaveOneSessionOut,
+  type ShadowV2PairedSessionDifference,
   type ShadowV2Record,
+  type ShadowV2RuleEvaluation,
+  type ShadowV2TickerDependence,
+  type ShadowV2Verdict,
 } from '../src/knowledge/shadowV2';
 import {
   SHADOW_V2_CONCURRENCY_CAP,
@@ -65,6 +76,89 @@ interface SampleStats {
   meanNet50: number | null;
   ci95Net50: [number, number] | null;
   groups: Record<string, { n: number; meanNet50: number | null; positive: boolean | null }>;
+}
+
+type DedupeCriteria = 'meanPerTradeBetter' | 'sumNetNotLower' | 'ci95DifferenceAboveZero';
+type UsShortCriteria =
+  | 'enoughTrades'
+  | 'enoughSessions'
+  | 'ci95AboveZero'
+  | 'leaveOneSessionOutPositive';
+type CapCriteria =
+  | 'meanPerTradeBetter'
+  | 'totalNetAtLeast70Pct'
+  | 'ci95DifferenceAboveZero'
+  | 'exposureWithinCap';
+
+interface Selection<T> {
+  kept: T[];
+  dropped: T[];
+}
+
+interface WindowStarts {
+  dedupe: string;
+  usShort: string;
+  cap: string;
+}
+
+interface DedupeResult {
+  selection: { inSample: Selection<ShadowV2Record>; outOfSample: Selection<ShadowV2Record> };
+  inSample: {
+    control: SampleStats;
+    variant: SampleStats;
+    dropped: number;
+    pairedDifference: ShadowV2PairedSessionDifference;
+  };
+  outOfSample: {
+    control: SampleStats;
+    variant: SampleStats;
+    dropped: number;
+    pairedDifference: ShadowV2PairedSessionDifference;
+    evaluation: ShadowV2RuleEvaluation<DedupeCriteria>;
+  };
+}
+
+interface UsShortResult {
+  inSample: SampleStats & { leaveOneSessionOut: ShadowV2LeaveOneSessionOut };
+  outOfSample: {
+    stats: SampleStats;
+    leaveOneSessionOut: ShadowV2LeaveOneSessionOut;
+    evaluation: ShadowV2RuleEvaluation<UsShortCriteria>;
+  };
+}
+
+interface CapResult {
+  selection: { inSample: Selection<ShadowV2Record>; outOfSample: Selection<ShadowV2Record> };
+  inSample: {
+    control: SampleStats;
+    capped: SampleStats;
+    dropped: number;
+    exposure: { before: ShadowV2ConcurrencyRisk; after: ShadowV2ConcurrencyRisk };
+    pairedDifference: ShadowV2PairedSessionDifference;
+  };
+  outOfSample: {
+    control: SampleStats;
+    capped: SampleStats;
+    dropped: number;
+    exposure: { before: ShadowV2ConcurrencyRisk; after: ShadowV2ConcurrencyRisk };
+    pairedDifference: ShadowV2PairedSessionDifference;
+    evaluation: ShadowV2RuleEvaluation<CapCriteria>;
+  };
+}
+
+interface RulesEvaluation {
+  dedupe: DedupeResult;
+  usShort: UsShortResult;
+  cap: CapResult;
+  dependence: {
+    concurrency: ShadowV2ConcurrencyRisk;
+    tickerDependence: ShadowV2TickerDependence;
+    clusterBootstrap: {
+      bySession: { pValue: number | null; nDayClusters: number };
+      byDayGroup: { pValue: number | null; nDayClusters: number };
+    };
+    groups: SampleStats['groups'];
+  };
 }
 
 function mulberry32(seed: number): () => number {
@@ -127,9 +221,10 @@ function clusterCiNet50(rows: readonly ShadowV2Record[], seed: number): [number,
   ];
 }
 
+/** Totali e intervallo di un ramo: `mean`/`sum` vengono da computeShadowV2ArmTotals. */
 function statsOf(rows: readonly ShadowV2Record[], seed: number): SampleStats {
-  const nets = rows.map(net50).filter((v): v is number => v != null);
-  const gross = rows.map((r) => r.rGross).filter((v): v is number => v != null);
+  const totals = computeShadowV2ArmTotals(rows, net50);
+  const gross = rows.map((r) => r.rGross).filter((v): v is number => v != null && Number.isFinite(v));
   const groups: SampleStats['groups'] = {};
   for (const key of ['EU|LONG', 'EU|SHORT', 'US|LONG', 'US|SHORT']) {
     const [market, direction] = key.split('|');
@@ -142,12 +237,15 @@ function statsOf(rows: readonly ShadowV2Record[], seed: number): SampleStats {
     };
   }
   return {
-    n: rows.length,
-    sessions: new Set(rows.map((r) => r.sessionDate)).size,
-    winRatePct: rows.length > 0 ? round((100 * rows.filter((r) => (r.rGross ?? 0) > 0).length) / rows.length, 1) : null,
+    n: totals.n,
+    sessions: totals.sessions,
+    winRatePct:
+      rows.length > 0
+        ? round((100 * rows.filter((r) => (r.rGross ?? 0) > 0).length) / rows.length, 1)
+        : null,
     meanGross: round(mean(gross)),
-    sumNet50: round(nets.reduce((a, b) => a + b, 0), 2),
-    meanNet50: round(mean(nets)),
+    sumNet50: totals.sum,
+    meanNet50: totals.mean,
     ci95Net50: clusterCiNet50(rows, seed),
     groups,
   };
@@ -170,6 +268,174 @@ function readOrWritePreregistration(
   return { registeredAt: nowIso, created: true };
 }
 
+/**
+ * Valutazione delle tre regole sullo stesso campione, con la valutazione dei
+ * criteri condivisa. Nessun I/O: la usano sia il percorso su disco sia le fixture.
+ */
+function evaluateRules(
+  control: readonly ShadowV2Record[],
+  windows: WindowStarts,
+  seed: number
+): RulesEvaluation {
+  // --- dedupe: primo segnale per ticker/sessione/direzione -------------------
+  const dedupeInRows = control.filter((r) => r.sessionDate <= windows.dedupe);
+  const dedupeOutRows = control.filter((r) => r.sessionDate > windows.dedupe);
+  const dedupeInSelection = dedupeShadowV2FirstSignal(dedupeInRows);
+  const dedupeOutSelection = dedupeShadowV2FirstSignal(dedupeOutRows);
+  const dedupeInPaired = computeShadowV2PairedSessionDifference(
+    dedupeInRows,
+    dedupeInSelection.kept,
+    { pick: net50, seed }
+  );
+  const dedupeOutPaired = computeShadowV2PairedSessionDifference(
+    dedupeOutRows,
+    dedupeOutSelection.kept,
+    { pick: net50, seed: seed + 6 }
+  );
+  const dedupeControlOut = statsOf(dedupeOutRows, seed + 1);
+  const dedupeVariantOut = statsOf(dedupeOutSelection.kept, seed + 2);
+  const dedupeEvaluation = evaluateShadowV2Rule<DedupeCriteria>({
+    criteria: {
+      meanPerTradeBetter:
+        dedupeControlOut.meanNet50 != null &&
+        dedupeVariantOut.meanNet50 != null &&
+        dedupeVariantOut.meanNet50 > dedupeControlOut.meanNet50,
+      sumNetNotLower:
+        dedupeControlOut.sumNet50 != null &&
+        dedupeVariantOut.sumNet50 != null &&
+        dedupeVariantOut.sumNet50 >= dedupeControlOut.sumNet50,
+      ci95DifferenceAboveZero: dedupeOutPaired.ci95 == null ? null : dedupeOutPaired.ci95[0] > 0,
+    },
+    // La registrazione del dedupe non fissa minimi di campione oltre alle 3
+    // sessioni comuni che servono all'IC (gia' dentro `comparable` + CI).
+    sampleSufficient: true,
+    comparable: dedupeOutRows.length > 0 && dedupeOutSelection.kept.length > 0,
+  });
+
+  // --- US SHORT: campione minimo, IC e leave-one-session-out -----------------
+  const usShortInRows = control.filter(
+    (r) => r.sessionDate <= windows.usShort && isInShadowV2UsShortSubset(r)
+  );
+  const usShortOutRows = control.filter(
+    (r) => r.sessionDate > windows.usShort && isInShadowV2UsShortSubset(r)
+  );
+  const usShortOutStats = statsOf(usShortOutRows, seed + 4);
+  const usShortOutLoo = computeShadowV2LeaveOneSessionOut(usShortOutRows, net50);
+  const usShortSampleSufficient =
+    usShortOutStats.n >= MIN_GROUP_N && usShortOutStats.sessions >= MIN_GROUP_SESSIONS;
+  const usShortEvaluation = evaluateShadowV2Rule<UsShortCriteria>({
+    criteria: {
+      enoughTrades: usShortOutStats.n >= MIN_GROUP_N,
+      enoughSessions: usShortOutStats.sessions >= MIN_GROUP_SESSIONS,
+      ci95AboveZero: usShortOutStats.ci95Net50 == null ? null : usShortOutStats.ci95Net50[0] > 0,
+      leaveOneSessionOutPositive: usShortOutLoo.allSessionsRemovedPositive,
+    },
+    sampleSufficient: usShortSampleSufficient,
+    comparable: usShortOutStats.n > 0,
+  });
+
+  // --- cap sulla concorrenza -------------------------------------------------
+  const capInRows = control.filter((r) => r.sessionDate <= windows.cap);
+  const capOutRows = control.filter((r) => r.sessionDate > windows.cap);
+  const capInSelection = capShadowV2ConcurrentTrades(capInRows, SHADOW_V2_CONCURRENCY_CAP);
+  const capOutSelection = capShadowV2ConcurrentTrades(capOutRows, SHADOW_V2_CONCURRENCY_CAP);
+  const capControlOut = statsOf(capOutRows, seed + 7);
+  const capVariantOut = statsOf(capOutSelection.kept, seed + 8);
+  const capOutPaired = computeShadowV2PairedSessionDifference(
+    capOutRows,
+    capOutSelection.kept,
+    { pick: net50, seed: seed + 9 }
+  );
+  const capOutExposureAfter = computeShadowV2ConcurrencyRisk(capOutSelection.kept);
+  const capEvaluation = evaluateShadowV2Rule<CapCriteria>({
+    criteria: {
+      meanPerTradeBetter:
+        capControlOut.meanNet50 != null &&
+        capVariantOut.meanNet50 != null &&
+        capVariantOut.meanNet50 > capControlOut.meanNet50,
+      totalNetAtLeast70Pct:
+        capControlOut.sumNet50 != null &&
+        capVariantOut.sumNet50 != null &&
+        capVariantOut.sumNet50 >= 0.7 * capControlOut.sumNet50,
+      ci95DifferenceAboveZero: capOutPaired.ci95 == null ? null : capOutPaired.ci95[0] > 0,
+      exposureWithinCap: capOutExposureAfter.maxConcurrent <= SHADOW_V2_CONCURRENCY_CAP,
+    },
+    // Il cap e' una regola di rischio: senza abbastanza trade scartati non si sta
+    // misurando nulla di diverso dal controllo.
+    sampleSufficient: capOutSelection.dropped.length >= MIN_CAP_DROPPED,
+    comparable: capOutRows.length > 0 && capOutSelection.kept.length > 0,
+  });
+
+  return {
+    dedupe: {
+      selection: { inSample: dedupeInSelection, outOfSample: dedupeOutSelection },
+      inSample: {
+        control: statsOf(dedupeInRows, seed),
+        variant: statsOf(dedupeInSelection.kept, seed),
+        dropped: dedupeInSelection.dropped.length,
+        pairedDifference: dedupeInPaired,
+      },
+      outOfSample: {
+        control: dedupeControlOut,
+        variant: dedupeVariantOut,
+        dropped: dedupeOutSelection.dropped.length,
+        pairedDifference: dedupeOutPaired,
+        evaluation: dedupeEvaluation,
+      },
+    },
+    usShort: {
+      inSample: {
+        ...statsOf(usShortInRows, seed + 3),
+        leaveOneSessionOut: computeShadowV2LeaveOneSessionOut(usShortInRows, net50),
+      },
+      outOfSample: {
+        stats: usShortOutStats,
+        leaveOneSessionOut: usShortOutLoo,
+        evaluation: usShortEvaluation,
+      },
+    },
+    cap: {
+      selection: { inSample: capInSelection, outOfSample: capOutSelection },
+      inSample: {
+        control: statsOf(capInRows, seed + 10),
+        capped: statsOf(capInSelection.kept, seed + 11),
+        dropped: capInSelection.dropped.length,
+        exposure: {
+          before: computeShadowV2ConcurrencyRisk(capInRows),
+          after: computeShadowV2ConcurrencyRisk(capInSelection.kept),
+        },
+        pairedDifference: computeShadowV2PairedSessionDifference(
+          capInRows,
+          capInSelection.kept,
+          { pick: net50, seed }
+        ),
+      },
+      outOfSample: {
+        control: capControlOut,
+        capped: capVariantOut,
+        dropped: capOutSelection.dropped.length,
+        exposure: { before: computeShadowV2ConcurrencyRisk(capOutRows), after: capOutExposureAfter },
+        pairedDifference: capOutPaired,
+        evaluation: capEvaluation,
+      },
+    },
+    dependence: {
+      concurrency: computeShadowV2ConcurrencyRisk(control),
+      tickerDependence: computeShadowV2TickerDependence(control),
+      clusterBootstrap: {
+        bySession: clusterBootstrapSignFlipPValue(control),
+        byDayGroup: clusterBootstrapSignFlipPValue(
+          control,
+          SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
+          SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+          shadowV2DayGroupKey
+        ),
+      },
+      groups: statsOf(control, seed + 5).groups,
+    },
+  };
+}
+
 function main(): number {
   const signalsPath = path.join(ROOT, 'artifacts', 'shadow_v2', 'signals.jsonl');
   const all = loadShadowV2Records(signalsPath);
@@ -180,42 +446,40 @@ function main(): number {
   const control = resolvedRows(all.filter((r) => shadowV2VariantIdOf(r) === 'control'));
   const seed = SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED;
 
-  // -------------------------------------------------------------------------
-  // 1. Regola di portafoglio: primo segnale per ticker/sessione/direzione
-  // -------------------------------------------------------------------------
-  const dedupe = dedupeShadowV2FirstSignal(control);
-  const dedupePrereg = readOrWritePreregistration(DEDUPE_PREREG_PATH, (registeredAt) => ({
-    version: 1,
-    registeredAt,
-    kind: 'portfolio-rule',
-    variantId: SHADOW_V2_DEDUPE_VARIANT_ID,
-    engineUnchanged: true,
-    liveActive: false,
-    rule:
-      'stesso ticker + sessione + direzione: si tiene solo il primo segnale per signalBarTs, i successivi sono scartati. Ingressi, stop, target e barriera restano quelli del controllo.',
-    origin: 'follow-up n.4 della lista Shadow V2 del 2026-12-01: i duplicati non sono scommesse indipendenti',
-    primaryMetric: 'R netto medio per trade a rischio 50 EUR (fee 2 EUR = 0,04 R) sul motore del controllo',
-    decisionRule: [
-      'la regola si adotta solo se sulle sessioni successive alla registrazione il netto medio a 50 EUR per trade e superiore a quello del controllo senza dedupe',
-      'e la somma R netta non e inferiore: il dedupe riduce il numero di trade, quindi una media migliore non basta',
-      "e l IC95 a cluster per sessione della differenza (dedupe - controllo) sta tutto sopra 0",
-    ],
-    evaluationWindow:
-      'solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono',
-    leakageNote:
-      'i duplicati sono stati contati prima di questa registrazione: quel conteggio e inSample e non entra nel verdetto',
-    inSampleObservation: {
-      resolvedBeforeRegistration: control.length,
-      resolvedAfterDedupe: dedupe.kept.length,
-      dropped: dedupe.dropped.length,
-      note: 'osservazione descrittiva scritta alla registrazione, non un risultato',
-    },
-    seed: SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
-  }));
+  const dedupePrereg = readOrWritePreregistration(DEDUPE_PREREG_PATH, (registeredAt) => {
+    const selection = dedupeShadowV2FirstSignal(control);
+    return {
+      version: 1,
+      registeredAt,
+      kind: 'portfolio-rule',
+      variantId: SHADOW_V2_DEDUPE_VARIANT_ID,
+      engineUnchanged: true,
+      liveActive: false,
+      rule:
+        'stesso ticker + sessione + direzione: si tiene solo il primo segnale per signalBarTs, i successivi sono scartati. Ingressi, stop, target e barriera restano quelli del controllo.',
+      origin:
+        'follow-up n.4 della lista Shadow V2 del 2026-12-01: i duplicati non sono scommesse indipendenti',
+      primaryMetric:
+        'R netto medio per trade a rischio 50 EUR (fee 2 EUR = 0,04 R) sul motore del controllo',
+      decisionRule: [
+        'la regola si adotta solo se sulle sessioni successive alla registrazione il netto medio a 50 EUR per trade e superiore a quello del controllo senza dedupe',
+        'e la somma R netta non e inferiore: il dedupe riduce il numero di trade, quindi una media migliore non basta',
+        'e l IC95 a cluster per sessione della differenza (dedupe - controllo) sta tutto sopra 0',
+      ],
+      evaluationWindow:
+        'solo sessioni con sessionDate successiva al giorno di registeredAt; le sessioni precedenti sono inSample e non decidono',
+      leakageNote:
+        'i duplicati sono stati contati prima di questa registrazione: quel conteggio e inSample e non entra nel verdetto',
+      inSampleObservation: {
+        resolvedBeforeRegistration: control.length,
+        resolvedAfterDedupe: selection.kept.length,
+        dropped: selection.dropped.length,
+        note: 'osservazione descrittiva scritta alla registrazione, non un risultato',
+      },
+      seed: SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
+    };
+  });
 
-  // -------------------------------------------------------------------------
-  // 2. Sotto-analisi pre-registrata US SHORT
-  // -------------------------------------------------------------------------
   const usShortPrereg = readOrWritePreregistration(US_SHORT_PREREG_PATH, (registeredAt) => {
     const subset = control.filter(isInShadowV2UsShortSubset);
     const observed = statsOf(subset, SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED);
@@ -230,8 +494,8 @@ function main(): number {
         'sui titoli USA i segnali SHORT di Shadow V2 hanno un R lordo medio migliore dei LONG; se e vero out-of-sample il gruppo merita una lettura separata, non un peso maggiore',
       primaryMetric: 'R netto medio per trade a rischio 50 EUR sul sottoinsieme US SHORT',
       confirmationCriteria: [
-        `almeno ${MIN_GROUP_N} trade risolti e almeno 10 sessioni distinte nel sottoinsieme out-of-sample`,
-        "IC95 a cluster per sessione del netto a 50 EUR tutto sopra 0",
+        `almeno ${MIN_GROUP_N} trade risolti e almeno ${MIN_GROUP_SESSIONS} sessioni distinte nel sottoinsieme out-of-sample`,
+        'IC95 a cluster per sessione del netto a 50 EUR tutto sopra 0',
         'il segno resta positivo anche togliendo il giorno migliore (leave-one-session-out)',
       ],
       decisionRule: [
@@ -254,102 +518,6 @@ function main(): number {
     };
   });
 
-  const dedupeWindowStart = dedupePrereg.registeredAt.slice(0, 10);
-  const usShortWindowStart = usShortPrereg.registeredAt.slice(0, 10);
-
-  const dedupeInSample = control.filter((r) => r.sessionDate <= dedupeWindowStart);
-  const dedupeInSampleKept = dedupeShadowV2FirstSignal(dedupeInSample).kept;
-  const dedupeOutSample = control.filter((r) => r.sessionDate > dedupeWindowStart);
-  const dedupeOutSampleKept = dedupeShadowV2FirstSignal(dedupeOutSample).kept;
-
-  const usShortInSample = control.filter(
-    (r) => r.sessionDate <= usShortWindowStart && isInShadowV2UsShortSubset(r)
-  );
-  const usShortOutSample = control.filter(
-    (r) => r.sessionDate > usShortWindowStart && isInShadowV2UsShortSubset(r)
-  );
-
-  // Criterio 1 (dedupe): media per trade migliore, somma non inferiore, IC della
-  // differenza appaiata tutto sopra 0. `decisionPossible` e' vero solo quando i
-  // criteri statistici sono calcolabili: prima non bastava avere una riga.
-  // Verifica che i criteri si calcolino davvero anche con il campione attuale
-  // (out-of-sample vuoto): la stessa formula applicata in-sample, dichiarata
-  // descrittiva. Serve a non avere criteri"scritti ma mai eseguibili".
-  const dedupeInSamplePaired = computeShadowV2PairedSessionDifference(
-    dedupeInSample,
-    dedupeInSampleKept,
-    { pick: net50, seed }
-  );
-
-  const dedupeControlStats = statsOf(dedupeOutSample, seed + 1);
-  const dedupeVariantStats = statsOf(dedupeOutSampleKept, seed + 2);
-  const dedupePaired = computeShadowV2PairedSessionDifference(dedupeOutSample, dedupeOutSampleKept, {
-    pick: net50,
-    seed: seed + 6,
-  });
-  const dedupeCriteria = {
-    meanPerTradeBetter:
-      dedupeVariantStats.meanNet50 != null &&
-      dedupeControlStats.meanNet50 != null &&
-      dedupeVariantStats.meanNet50 > dedupeControlStats.meanNet50,
-    sumNetNotLower:
-      dedupeVariantStats.sumNet50 != null &&
-      dedupeControlStats.sumNet50 != null &&
-      dedupeVariantStats.sumNet50 >= dedupeControlStats.sumNet50,
-    ci95DifferenceAboveZero:
-      dedupePaired.ci95 == null ? null : dedupePaired.ci95[0] > 0,
-  };
-  const dedupeDecisionPossible =
-    dedupeOutSample.length > 0 &&
-    dedupeOutSampleKept.length > 0 &&
-    dedupeCriteria.ci95DifferenceAboveZero != null;
-  const dedupeAllCriteriaMet =
-    dedupeDecisionPossible &&
-    dedupeCriteria.meanPerTradeBetter &&
-    dedupeCriteria.sumNetNotLower &&
-    dedupeCriteria.ci95DifferenceAboveZero === true;
-  // La registrazione del dedupe non fissa minimi di campione oltre alle 3 sessioni
-  // comuni che servono all'IC (gia' dentro decisionPossible): con l'IC calcolabile
-  // il verdetto e' confermata o respinta, non "campione insufficiente".
-  const dedupeVerdict = shadowV2Verdict({
-    evaluable: dedupeDecisionPossible,
-    sampleSufficient: true,
-    allCriteriaMet: dedupeAllCriteriaMet,
-  });
-
-  // Criterio 2 (US SHORT): campione minimo, IC tutto sopra 0 e tenuta al
-  // leave-one-session-out. Anche qui `decisionPossible` pretende i criteri
-  // statistici calcolabili, non solo righe presenti.
-  const usShortStats = statsOf(usShortOutSample, seed + 4);
-  const usShortLoo = computeShadowV2LeaveOneSessionOut(usShortOutSample, net50);
-  const usShortCriteria = {
-    enoughTrades: usShortStats.n >= MIN_GROUP_N,
-    enoughSessions: usShortStats.sessions >= MIN_GROUP_SESSIONS,
-    ci95AboveZero: usShortStats.ci95Net50 == null ? null : usShortStats.ci95Net50[0] > 0,
-    leaveOneSessionOutPositive: usShortLoo.allSessionsRemovedPositive,
-  };
-  const usShortDecisionPossible =
-    usShortStats.n > 0 &&
-    usShortCriteria.ci95AboveZero != null &&
-    usShortCriteria.leaveOneSessionOutPositive != null;
-  const usShortSampleSufficient =
-    usShortCriteria.enoughTrades && usShortCriteria.enoughSessions;
-  const usShortAllCriteriaMet =
-    usShortDecisionPossible &&
-    usShortSampleSufficient &&
-    usShortCriteria.ci95AboveZero === true &&
-    usShortCriteria.leaveOneSessionOutPositive === true;
-  // IC calcolabile ma sotto i 10 trade / 10 sessioni non e' una confutazione:
-  // e' assenza di prova, e il verdetto lo dice.
-  const usShortVerdict = shadowV2Verdict({
-    evaluable: usShortDecisionPossible,
-    sampleSufficient: usShortSampleSufficient,
-    allCriteriaMet: usShortAllCriteriaMet,
-  });
-
-  // -------------------------------------------------------------------------
-  // 3. Cap sulla concorrenza: massimo N trade aperti insieme
-  // -------------------------------------------------------------------------
   const capPrereg = readOrWritePreregistration(CAP_PREREG_PATH, (registeredAt) => {
     const capped = capShadowV2ConcurrentTrades(control, SHADOW_V2_CONCURRENCY_CAP);
     const before = computeShadowV2ConcurrencyRisk(control);
@@ -389,80 +557,20 @@ function main(): number {
         dropped: capped.dropped.length,
         maxConcurrentBefore: before.maxConcurrent,
         maxConcurrentAfter: after.maxConcurrent,
-        meanNet50Before: statsOf(control, SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED).meanNet50,
-        meanNet50After: statsOf(capped.kept, SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED).meanNet50,
+        meanNet50Before: computeShadowV2ArmTotals(control, net50).mean,
+        meanNet50After: computeShadowV2ArmTotals(capped.kept, net50).mean,
         note: 'osservazione descrittiva scritta alla registrazione, non un risultato',
       },
       seed: SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
     };
   });
 
-  const capWindowStart = capPrereg.registeredAt.slice(0, 10);
-  const capInSample = control.filter((r) => r.sessionDate <= capWindowStart);
-  const capOutSample = control.filter((r) => r.sessionDate > capWindowStart);
-  const capInSampleSelection = capShadowV2ConcurrentTrades(capInSample, SHADOW_V2_CONCURRENCY_CAP);
-  const capOutSelection = capShadowV2ConcurrentTrades(capOutSample, SHADOW_V2_CONCURRENCY_CAP);
-  const capInSampleControlStats = statsOf(capInSample, seed + 10);
-  const capInSampleCappedStats = statsOf(capInSampleSelection.kept, seed + 11);
-  const capInSampleExposureBefore = computeShadowV2ConcurrencyRisk(capInSample);
-  const capInSampleExposureAfter = computeShadowV2ConcurrencyRisk(capInSampleSelection.kept);
-  const capInSamplePaired = computeShadowV2PairedSessionDifference(
-    capInSample,
-    capInSampleSelection.kept,
-    { pick: net50, seed }
-  );
-  const capControlStats = statsOf(capOutSample, seed + 7);
-  const capStats = statsOf(capOutSelection.kept, seed + 8);
-  const capPaired = computeShadowV2PairedSessionDifference(capOutSample, capOutSelection.kept, {
-    pick: net50,
-    seed: seed + 9,
-  });
-  const capExposureBefore = computeShadowV2ConcurrencyRisk(capOutSample);
-  const capExposureAfter = computeShadowV2ConcurrencyRisk(capOutSelection.kept);
-  const capCriteria = {
-    meanPerTradeBetter:
-      capStats.meanNet50 != null &&
-      capControlStats.meanNet50 != null &&
-      capStats.meanNet50 > capControlStats.meanNet50,
-    totalNetAtLeast70Pct:
-      capStats.sumNet50 != null &&
-      capControlStats.sumNet50 != null &&
-      capStats.sumNet50 >= 0.7 * capControlStats.sumNet50,
-    ci95DifferenceAboveZero: capPaired.ci95 == null ? null : capPaired.ci95[0] > 0,
-    exposureWithinCap: capExposureAfter.maxConcurrent <= SHADOW_V2_CONCURRENCY_CAP,
+  const windows: WindowStarts = {
+    dedupe: dedupePrereg.registeredAt.slice(0, 10),
+    usShort: usShortPrereg.registeredAt.slice(0, 10),
+    cap: capPrereg.registeredAt.slice(0, 10),
   };
-  // Il cap e' una regola di rischio: senza abbastanza trade scartati non si sta
-  // misurando nulla di diverso dal controllo.
-  const capSampleSufficient = capOutSelection.dropped.length >= MIN_CAP_DROPPED;
-  const capDecisionPossible =
-    capOutSample.length > 0 &&
-    capOutSelection.kept.length > 0 &&
-    capCriteria.ci95DifferenceAboveZero != null;
-  const capAllCriteriaMet =
-    capDecisionPossible &&
-    capSampleSufficient &&
-    capCriteria.meanPerTradeBetter &&
-    capCriteria.totalNetAtLeast70Pct &&
-    capCriteria.ci95DifferenceAboveZero === true &&
-    capCriteria.exposureWithinCap;
-  const capVerdict = shadowV2Verdict({
-    evaluable: capDecisionPossible,
-    sampleSufficient: capSampleSufficient,
-    allCriteriaMet: capAllCriteriaMet,
-  });
-
-  // -------------------------------------------------------------------------
-  // 4. Dipendenza: concorrenza, correlazione tra ticker, cluster giorno × gruppo
-  // -------------------------------------------------------------------------
-  const concurrency = computeShadowV2ConcurrencyRisk(control);
-  const tickerDependence = computeShadowV2TickerDependence(control);
-  const bootBySession = clusterBootstrapSignFlipPValue(control);
-  const bootByGroup = clusterBootstrapSignFlipPValue(
-    control,
-    SHADOW_V2_HYPOTHESES.BOOTSTRAP_ITERATIONS,
-    SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED,
-    shadowV2DayGroupKey
-  );
+  const evaluation = evaluateRules(control, windows, seed);
 
   const report = {
     version: 1,
@@ -474,153 +582,362 @@ function main(): number {
       sessions: new Set(control.map((r) => r.sessionDate)).size,
       note: 'Solo record della variante control con status RESOLVED e rGross/varSpreadR finiti.',
     },
+    criteriaEvaluation:
+      'dedupe, US SHORT e cap passano da evaluateShadowV2Rule: stessa definizione di verdetto possibile, campione insufficiente e criteri soddisfatti',
     dedupe: {
       preregistration: path.relative(ROOT, DEDUPE_PREREG_PATH),
       registeredAt: dedupePrereg.registeredAt,
-      windowStartDate: dedupeWindowStart,
+      windowStartDate: windows.dedupe,
       inSample: {
-        control: statsOf(dedupeInSample, seed),
-        dedupe: statsOf(dedupeInSampleKept, seed),
-        dropped: dedupeInSample.length - dedupeInSampleKept.length,
-        pairedDifference: dedupeInSamplePaired,
+        ...evaluation.dedupe.inSample,
         note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
       },
       outOfSample: {
-        control: dedupeControlStats,
-        dedupe: dedupeVariantStats,
-        dropped: dedupeOutSample.length - dedupeOutSampleKept.length,
-        pairedDifference: dedupePaired,
-        criteria: dedupeCriteria,
-        decisionPossible: dedupeDecisionPossible,
-        allCriteriaMet: dedupeAllCriteriaMet,
-        verdict: dedupeVerdict,
+        ...evaluation.dedupe.outOfSample,
+        criteria: evaluation.dedupe.outOfSample.evaluation.criteria,
+        sampleSufficient: evaluation.dedupe.outOfSample.evaluation.sampleSufficient,
+        comparable: evaluation.dedupe.outOfSample.evaluation.comparable,
+        decisionPossible: evaluation.dedupe.outOfSample.evaluation.decisionPossible,
+        allCriteriaMet: evaluation.dedupe.outOfSample.evaluation.allCriteriaMet,
+        verdict: evaluation.dedupe.outOfSample.evaluation.verdict,
       },
     },
     usShort: {
       preregistration: path.relative(ROOT, US_SHORT_PREREG_PATH),
       registeredAt: usShortPrereg.registeredAt,
-      windowStartDate: usShortWindowStart,
+      windowStartDate: windows.usShort,
       subset: SHADOW_V2_US_SHORT_SUBSET,
       inSample: {
-        ...statsOf(usShortInSample, seed + 3),
-        leaveOneSessionOut: computeShadowV2LeaveOneSessionOut(usShortInSample, net50),
+        ...evaluation.usShort.inSample,
         note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
       },
       outOfSample: {
-        stats: usShortStats,
-        leaveOneSessionOut: usShortLoo,
-        criteria: usShortCriteria,
-        sampleSufficient: usShortSampleSufficient,
-        decisionPossible: usShortDecisionPossible,
-        allCriteriaMet: usShortAllCriteriaMet,
-        verdict: usShortVerdict,
+        stats: evaluation.usShort.outOfSample.stats,
+        leaveOneSessionOut: evaluation.usShort.outOfSample.leaveOneSessionOut,
+        criteria: evaluation.usShort.outOfSample.evaluation.criteria,
+        sampleSufficient: evaluation.usShort.outOfSample.evaluation.sampleSufficient,
+        comparable: evaluation.usShort.outOfSample.evaluation.comparable,
+        decisionPossible: evaluation.usShort.outOfSample.evaluation.decisionPossible,
+        allCriteriaMet: evaluation.usShort.outOfSample.evaluation.allCriteriaMet,
+        verdict: evaluation.usShort.outOfSample.evaluation.verdict,
       },
     },
     concurrencyCap: {
       preregistration: path.relative(ROOT, CAP_PREREG_PATH),
       registeredAt: capPrereg.registeredAt,
-      windowStartDate: capWindowStart,
+      windowStartDate: windows.cap,
       cap: SHADOW_V2_CONCURRENCY_CAP,
       inSample: {
-        control: capInSampleControlStats,
-        capped: capInSampleCappedStats,
-        dropped: capInSampleSelection.dropped.length,
-        exposure: { before: capInSampleExposureBefore, after: capInSampleExposureAfter },
-        pairedDifference: capInSamplePaired,
+        ...evaluation.cap.inSample,
         note: 'verifica di calcolabilita dei criteri su sessioni gia viste: descrittiva, non decide',
       },
       outOfSample: {
-        control: capControlStats,
-        capped: capStats,
-        dropped: capOutSelection.dropped.length,
-        exposure: { before: capExposureBefore, after: capExposureAfter },
-        pairedDifference: capPaired,
-        criteria: capCriteria,
-        sampleSufficient: capSampleSufficient,
-        decisionPossible: capDecisionPossible,
-        allCriteriaMet: capAllCriteriaMet,
-        verdict: capVerdict,
+        control: evaluation.cap.outOfSample.control,
+        capped: evaluation.cap.outOfSample.capped,
+        dropped: evaluation.cap.outOfSample.dropped,
+        exposure: evaluation.cap.outOfSample.exposure,
+        pairedDifference: evaluation.cap.outOfSample.pairedDifference,
+        criteria: evaluation.cap.outOfSample.evaluation.criteria,
+        sampleSufficient: evaluation.cap.outOfSample.evaluation.sampleSufficient,
+        comparable: evaluation.cap.outOfSample.evaluation.comparable,
+        decisionPossible: evaluation.cap.outOfSample.evaluation.decisionPossible,
+        allCriteriaMet: evaluation.cap.outOfSample.evaluation.allCriteriaMet,
+        verdict: evaluation.cap.outOfSample.evaluation.verdict,
       },
     },
     dependence: {
-      concurrency,
-      tickerDependence,
+      concurrency: evaluation.dependence.concurrency,
+      tickerDependence: evaluation.dependence.tickerDependence,
       clusterBootstrap: {
-        bySession: bootBySession,
-        byDayGroup: bootByGroup,
+        ...evaluation.dependence.clusterBootstrap,
         note: 'Stesso campione: se il p-value peggiora passando ai cluster giorno × gruppo, i gruppi non sono indipendenti tra loro.',
       },
-      groups: statsOf(control, seed + 5).groups,
+      groups: evaluation.dependence.groups,
     },
   };
 
   fs.mkdirSync(AUDIT_DIR, { recursive: true });
-  const outPath = path.join(AUDIT_DIR, `shadow-v2-dependence-${new Date().toISOString().slice(0, 10)}.json`);
+  const outPath = path.join(
+    AUDIT_DIR,
+    `shadow-v2-dependence-${new Date().toISOString().slice(0, 10)}.json`
+  );
   fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
 
   const fmt = (value: number | string | boolean | null | undefined) =>
     value == null ? 'n/d' : String(value);
-  console.log(`V2 dependence audit — ${control.length} record control risolti · ${report.population.sessions} sessioni`);
   console.log(
-    `\ndedupe ${SHADOW_V2_DEDUPE_VARIANT_ID}: ${dedupe.kept.length} tenuti / ${dedupe.dropped.length} scartati ` +
-      `(pre-registrazione ${dedupePrereg.created ? 'creata' : 'esistente'} ${dedupeWindowStart})`
-  );
-  console.log(
-    `  in-sample   controllo n=${fmt(report.dedupe.inSample.control.n)} netto50=${fmt(report.dedupe.inSample.control.meanNet50)} ` +
-      `| dedupe n=${fmt(report.dedupe.inSample.dedupe.n)} netto50=${fmt(report.dedupe.inSample.dedupe.meanNet50)} ` +
-      `| IC differenza ${dedupeInSamplePaired.ci95 ? `[${dedupeInSamplePaired.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
-  );
-  console.log(
-    `  out-sample  controllo n=${fmt(dedupeControlStats.n)} netto50=${fmt(dedupeControlStats.meanNet50)} somma=${fmt(dedupeControlStats.sumNet50)} ` +
-      `| dedupe n=${fmt(dedupeVariantStats.n)} netto50=${fmt(dedupeVariantStats.meanNet50)} somma=${fmt(dedupeVariantStats.sumNet50)}`
-  );
-  console.log(
-    `  differenza  media=${fmt(dedupePaired.meanDifference)} IC95=${dedupePaired.ci95 ? `[${dedupePaired.ci95.join(', ')}]` : 'n/d'} ` +
-      `(${dedupePaired.nSessions} sessioni comuni) → ${dedupeVerdict}`
+    `V2 dependence audit — ${control.length} record control risolti · ${report.population.sessions} sessioni`
   );
 
+  const dedupeIn = evaluation.dedupe.inSample;
+  const dedupeOut = evaluation.dedupe.outOfSample;
   console.log(
-    `\nUS SHORT: in-sample n=${fmt(report.usShort.inSample.n)} sessioni=${fmt(report.usShort.inSample.sessions)} ` +
-      `lordo=${fmt(report.usShort.inSample.meanGross)} netto50=${fmt(report.usShort.inSample.meanNet50)} ` +
-      `IC95=${report.usShort.inSample.ci95Net50 ? `[${report.usShort.inSample.ci95Net50.join(', ')}]` : 'n/d'} ` +
-      `LOO=${fmt(report.usShort.inSample.leaveOneSessionOut.allSessionsRemovedPositive)} (solo verifica)`
+    `\ndedupe ${SHADOW_V2_DEDUPE_VARIANT_ID}: ${dedupeIn.variant.n} tenuti / ${dedupeIn.dropped} scartati in-sample ` +
+      `(pre-registrazione ${dedupePrereg.created ? 'creata' : 'esistente'} ${windows.dedupe})`
   );
   console.log(
-    `  out-sample n=${fmt(usShortStats.n)} sessioni=${fmt(usShortStats.sessions)} netto50=${fmt(usShortStats.meanNet50)} ` +
-      `IC95=${usShortStats.ci95Net50 ? `[${usShortStats.ci95Net50.join(', ')}]` : 'n/d'} ` +
-      `LOO=${fmt(usShortLoo.allSessionsRemovedPositive)} (peggiore senza ${fmt(usShortLoo.worstSessionDate)}: ${fmt(usShortLoo.meanWithoutWorstCase)}) ` +
-      `→ ${usShortVerdict}`
-  );
-
-  console.log(
-    `\ncap concorrenza ${SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID}: max ${SHADOW_V2_CONCURRENCY_CAP} trade insieme, ` +
-      `${capInSampleSelection.kept.length} tenuti / ${capInSampleSelection.dropped.length} scartati in-sample ` +
-      `(pre-registrazione ${capPrereg.created ? 'creata' : 'esistente'} ${capWindowStart})`
+    `  in-sample   controllo n=${fmt(dedupeIn.control.n)} netto50=${fmt(dedupeIn.control.meanNet50)} ` +
+      `| dedupe n=${fmt(dedupeIn.variant.n)} netto50=${fmt(dedupeIn.variant.meanNet50)} ` +
+      `| IC differenza ${dedupeIn.pairedDifference.ci95 ? `[${dedupeIn.pairedDifference.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
   );
   console.log(
-    `  in-sample   controllo n=${fmt(capInSampleControlStats.n)} netto50=${fmt(capInSampleControlStats.meanNet50)} somma=${fmt(capInSampleControlStats.sumNet50)} ` +
-      `| capped n=${fmt(capInSampleCappedStats.n)} netto50=${fmt(capInSampleCappedStats.meanNet50)} somma=${fmt(capInSampleCappedStats.sumNet50)} ` +
-      `| concorrenza ${capInSampleExposureBefore.maxConcurrent} → ${capInSampleExposureAfter.maxConcurrent} ` +
-      `| IC diff ${capInSamplePaired.ci95 ? `[${capInSamplePaired.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
-  );
-  console.log(
-    `  out-sample  controllo n=${fmt(capControlStats.n)} | capped n=${fmt(capStats.n)} scartati=${capOutSelection.dropped.length} ` +
-      `| concorrenza ${capExposureBefore.maxConcurrent} → ${capExposureAfter.maxConcurrent} ` +
-      `| IC diff ${capPaired.ci95 ? `[${capPaired.ci95.join(', ')}]` : 'n/d'} → ${capVerdict}`
+    `  out-sample  controllo n=${fmt(dedupeOut.control.n)} netto50=${fmt(dedupeOut.control.meanNet50)} somma=${fmt(dedupeOut.control.sumNet50)} ` +
+      `| dedupe n=${fmt(dedupeOut.variant.n)} netto50=${fmt(dedupeOut.variant.meanNet50)} somma=${fmt(dedupeOut.variant.sumNet50)} ` +
+      `| IC diff ${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
+      `(${dedupeOut.pairedDifference.nSessions} sessioni comuni) → ${dedupeOut.evaluation.verdict}`
   );
 
+  const usShortIn = evaluation.usShort.inSample;
+  const usShortOut = evaluation.usShort.outOfSample;
+  console.log(
+    `\nUS SHORT: in-sample n=${fmt(usShortIn.n)} sessioni=${fmt(usShortIn.sessions)} ` +
+      `lordo=${fmt(usShortIn.meanGross)} netto50=${fmt(usShortIn.meanNet50)} ` +
+      `IC95=${usShortIn.ci95Net50 ? `[${usShortIn.ci95Net50.join(', ')}]` : 'n/d'} ` +
+      `LOO=${fmt(usShortIn.leaveOneSessionOut.allSessionsRemovedPositive)} (solo verifica)`
+  );
+  console.log(
+    `  out-sample n=${fmt(usShortOut.stats.n)} sessioni=${fmt(usShortOut.stats.sessions)} netto50=${fmt(usShortOut.stats.meanNet50)} ` +
+      `IC95=${usShortOut.stats.ci95Net50 ? `[${usShortOut.stats.ci95Net50.join(', ')}]` : 'n/d'} ` +
+      `LOO=${fmt(usShortOut.leaveOneSessionOut.allSessionsRemovedPositive)} ` +
+      `(peggiore senza ${fmt(usShortOut.leaveOneSessionOut.worstSessionDate)}: ${fmt(usShortOut.leaveOneSessionOut.meanWithoutWorstCase)}) ` +
+      `→ ${usShortOut.evaluation.verdict}`
+  );
+
+  const capIn = evaluation.cap.inSample;
+  const capOut = evaluation.cap.outOfSample;
+  console.log(
+    `\ncap concorrenza ${SHADOW_V2_CONCURRENCY_CAP_VARIANT_ID}: max ${SHADOW_V2_CONCURRENCY_CAP} trade insieme ` +
+      `(pre-registrazione ${capPrereg.created ? 'creata' : 'esistente'} ${windows.cap})`
+  );
+  console.log(
+    `  in-sample   controllo n=${fmt(capIn.control.n)} netto50=${fmt(capIn.control.meanNet50)} somma=${fmt(capIn.control.sumNet50)} ` +
+      `| capped n=${fmt(capIn.capped.n)} netto50=${fmt(capIn.capped.meanNet50)} somma=${fmt(capIn.capped.sumNet50)} ` +
+      `| concorrenza ${capIn.exposure.before.maxConcurrent} → ${capIn.exposure.after.maxConcurrent} ` +
+      `| IC diff ${capIn.pairedDifference.ci95 ? `[${capIn.pairedDifference.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
+  );
+  console.log(
+    `  out-sample  controllo n=${fmt(capOut.control.n)} | capped n=${fmt(capOut.capped.n)} scartati=${capOut.dropped} ` +
+      `| concorrenza ${capOut.exposure.before.maxConcurrent} → ${capOut.exposure.after.maxConcurrent} ` +
+      `| IC diff ${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} → ${capOut.evaluation.verdict}`
+  );
+
+  const { concurrency, tickerDependence, clusterBootstrap } = evaluation.dependence;
   console.log('\ndipendenza');
-  console.log(`  concorrenza   max=${concurrency.maxConcurrent} media=${fmt(concurrency.meanConcurrent)} ` +
-    `trade sovrapposti=${fmt(concurrency.tradesWithOverlapPct)}% coppie stessa barra=${concurrency.sameEntryBarPairs}`);
-  console.log(`  ticker        ${tickerDependence.nTickers} ticker · top ${fmt(tickerDependence.topTicker)} ` +
-    `${fmt(tickerDependence.topTickerSharePct)}% · HHI ${fmt(tickerDependence.hhi)}`);
-  console.log(`  correlazione  media=${fmt(tickerDependence.meanPairCorrelation)} max=${fmt(tickerDependence.maxPairCorrelation)} ` +
-    `(${tickerDependence.maxPairTickers ? `${tickerDependence.maxPairTickers.a}/${tickerDependence.maxPairTickers.b}` : 'n/d'}) ` +
-    `· scommesse indipendenti equivalenti=${fmt(tickerDependence.effectiveIndependentTickers)}`);
-  console.log(`  IC            giorno: p=${fmt(bootBySession.pValue)} (${bootBySession.nDayClusters} cluster) ` +
-    `· giorno × gruppo: p=${fmt(bootByGroup.pValue)} (${bootByGroup.nDayClusters} cluster)`);
+  console.log(
+    `  concorrenza   max=${concurrency.maxConcurrent} media=${fmt(concurrency.meanConcurrent)} ` +
+      `trade sovrapposti=${fmt(concurrency.tradesWithOverlapPct)}% coppie stessa barra=${concurrency.sameEntryBarPairs}`
+  );
+  console.log(
+    `  ticker        ${tickerDependence.nTickers} ticker · top ${fmt(tickerDependence.topTicker)} ` +
+      `${fmt(tickerDependence.topTickerSharePct)}% · HHI ${fmt(tickerDependence.hhi)}`
+  );
+  console.log(
+    `  correlazione  media=${fmt(tickerDependence.meanPairCorrelation)} max=${fmt(tickerDependence.maxPairCorrelation)} ` +
+      `(${tickerDependence.maxPairTickers ? `${tickerDependence.maxPairTickers.a}/${tickerDependence.maxPairTickers.b}` : 'n/d'}) ` +
+      `· scommesse indipendenti equivalenti=${fmt(tickerDependence.effectiveIndependentTickers)}`
+  );
+  console.log(
+    `  IC            giorno: p=${fmt(clusterBootstrap.bySession.pValue)} (${clusterBootstrap.bySession.nDayClusters} cluster) ` +
+      `· giorno × gruppo: p=${fmt(clusterBootstrap.byDayGroup.pValue)} (${clusterBootstrap.byDayGroup.nDayClusters} cluster)`
+  );
   console.log(`report: ${path.relative(ROOT, outPath)}`);
   return 0;
 }
 
-process.exitCode = main();
+// ---------------------------------------------------------------------------
+// Fixture out-of-sample sintetiche: esercitano end-to-end i rami del verdetto
+// senza toccare artifacts/ (nessuna pre-registrazione, nessun report scritto).
+// ---------------------------------------------------------------------------
+
+const FIXTURE_WINDOW_START = '2026-12-01';
+const FIXTURE_BAR_MS = 5 * 60_000;
+
+type FixtureProfile = 'empty' | 'sparse' | 'supportive' | 'adverse';
+type RuleKey = 'dedupe' | 'usShort' | 'cap';
+
+interface FixtureCase {
+  profile: FixtureProfile;
+  expect: Record<RuleKey, ShadowV2Verdict>;
+}
+
+/**
+ * I quattro casi coprono tutti i rami del verdetto:
+ * - empty      → criteri non calcolabili (`non valutabile`);
+ * - sparse     → 3 sessioni: dedupe decide, US SHORT e cap sono sotto i minimi;
+ * - supportive → 10 sessioni in cui le tre regole migliorano il controllo;
+ * - adverse    → 10 sessioni in cui nessuna delle tre migliora.
+ */
+const FIXTURE_CASES: readonly FixtureCase[] = [
+  {
+    profile: 'empty',
+    expect: { dedupe: 'non valutabile', usShort: 'non valutabile', cap: 'non valutabile' },
+  },
+  {
+    profile: 'sparse',
+    expect: {
+      dedupe: 'confermata',
+      usShort: 'campione insufficiente',
+      cap: 'campione insufficiente',
+    },
+  },
+  {
+    profile: 'supportive',
+    expect: { dedupe: 'confermata', usShort: 'confermata', cap: 'confermata' },
+  },
+  {
+    profile: 'adverse',
+    expect: { dedupe: 'respinta', usShort: 'respinta', cap: 'respinta' },
+  },
+];
+
+function fixtureRecord(params: {
+  ticker: string;
+  market: 'EU' | 'US';
+  direction: 'LONG' | 'SHORT';
+  sessionDate: string;
+  startBar: number;
+  barsHeld: number;
+  rGross: number;
+}): ShadowV2Record {
+  const start = Date.parse(`${params.sessionDate}T14:30:00.000Z`) + params.startBar * FIXTURE_BAR_MS;
+  return {
+    id: `${params.ticker}|${params.sessionDate}|${start}|${params.direction}`,
+    variantId: 'control',
+    ticker: params.ticker,
+    market: params.market,
+    sessionDate: params.sessionDate,
+    direction: params.direction,
+    triggerType: 'CUSUM_DISPLACEMENT',
+    signalBarTs: start,
+    signalTimeIso: new Date(start).toISOString(),
+    entryBarTs: start,
+    refSignalClose: 100,
+    entryPrice: 100,
+    structuralStop: 99,
+    target1: 101,
+    riskDist: 1,
+    leverage: 10,
+    koBarrier: 90,
+    status: 'RESOLVED',
+    outcome: 'TARGET_1',
+    blockedReason: null,
+    exitBarTs: start + params.barsHeld * FIXTURE_BAR_MS,
+    exitPrice: 101,
+    barsHeld: params.barsHeld,
+    rGross: params.rGross,
+    rNet: +(params.rGross - FEE_ROUNDTRIP_EUR / RISK_EUR).toFixed(4),
+    csSpreadPct: 0,
+    amihud: 0,
+    varSpreadR: 0,
+    totalFrictionR: FEE_ROUNDTRIP_EUR / RISK_EUR,
+    totalFrictionR2500: FEE_ROUNDTRIP_EUR / RISK_EUR,
+    diagnostics: {
+      vwapAtSignal: 100,
+      atr5mAtSignal: 1,
+      adxAtSignal: 25,
+      pullbackDistAtr: 0,
+      pullbackVolRatio: 1,
+      reclaimVolRatio: 1.3,
+      cusumZ: 2,
+      gapPct: null,
+    },
+  };
+}
+
+function fixtureRecords(profile: FixtureProfile): ShadowV2Record[] {
+  if (profile === 'empty') return [];
+  const sessions =
+    profile === 'sparse'
+      ? ['2026-12-02', '2026-12-03', '2026-12-04']
+      : [
+          '2026-12-02',
+          '2026-12-03',
+          '2026-12-04',
+          '2026-12-07',
+          '2026-12-08',
+          '2026-12-09',
+          '2026-12-10',
+          '2026-12-11',
+          '2026-12-14',
+          '2026-12-15',
+        ];
+  const records: ShadowV2Record[] = [];
+  for (const sessionDate of sessions) {
+    // `sparse` usa lo stesso schema di `supportive`: cambia solo il numero di
+    // sessioni, cosi' il caso isola il ramo "campione insufficiente".
+    const supportiveLayout = profile === 'supportive' || profile === 'sparse';
+    const lastLongR = supportiveLayout ? -0.5 : 0.5;
+    const shortR = supportiveLayout ? 0.6 : -0.2;
+    const longR = supportiveLayout ? 0.5 : -0.5;
+    // Tre rientri dello stesso ticker + un secondo ticker, tutti sovrapposti:
+    // il dedupe tiene il primo AAA, il cap (3) scarta l'ultimo ingresso (barra 2).
+    records.push(
+      fixtureRecord({ ticker: 'AAA', market: 'EU', direction: 'LONG', sessionDate, startBar: 0, barsHeld: 6, rGross: longR }),
+      fixtureRecord({ ticker: 'BBB', market: 'EU', direction: 'LONG', sessionDate, startBar: 0, barsHeld: 6, rGross: longR }),
+      fixtureRecord({ ticker: 'AAA', market: 'EU', direction: 'LONG', sessionDate, startBar: 1, barsHeld: 6, rGross: longR }),
+      fixtureRecord({ ticker: 'AAA', market: 'EU', direction: 'LONG', sessionDate, startBar: 2, barsHeld: 6, rGross: lastLongR }),
+      // Fuori dalla finestra di sovrapposizione: non entra nel cap e non collide col dedupe.
+      fixtureRecord({ ticker: 'ZZZ', market: 'US', direction: 'SHORT', sessionDate, startBar: 20, barsHeld: 4, rGross: shortR })
+    );
+  }
+  return records;
+}
+
+function runFixtures(selection: string): number {
+  const cases = FIXTURE_CASES.filter((c) => selection === 'all' || c.profile === selection);
+  if (cases.length === 0) {
+    console.error(
+      `Fixture sconosciuta: ${selection}. Disponibili: ${FIXTURE_CASES.map((c) => c.profile).join(', ')}, all`
+    );
+    return 2;
+  }
+  const fmt = (value: number | string | boolean | null | undefined) =>
+    value == null ? 'n/d' : String(value);
+  let failures = 0;
+
+  for (const fixtureCase of cases) {
+    const records = fixtureRecords(fixtureCase.profile);
+    const evaluation = evaluateRules(
+      records,
+      {
+        dedupe: FIXTURE_WINDOW_START,
+        usShort: FIXTURE_WINDOW_START,
+        cap: FIXTURE_WINDOW_START,
+      },
+      SHADOW_V2_HYPOTHESES.BOOTSTRAP_SEED
+    );
+    const observed: Record<RuleKey, ShadowV2Verdict> = {
+      dedupe: evaluation.dedupe.outOfSample.evaluation.verdict,
+      usShort: evaluation.usShort.outOfSample.evaluation.verdict,
+      cap: evaluation.cap.outOfSample.evaluation.verdict,
+    };
+
+    console.log(`\nfixture ${fixtureCase.profile}: ${records.length} record sintetici out-of-sample`);
+    for (const rule of ['dedupe', 'usShort', 'cap'] as const) {
+      const expected = fixtureCase.expect[rule];
+      const ok = observed[rule] === expected;
+      if (!ok) failures += 1;
+      console.log(
+        `  ${rule.padEnd(7)} ${observed[rule].padEnd(22)} atteso ${expected.padEnd(22)} ${ok ? 'ok' : 'DIVERSO'}`
+      );
+    }
+    const dedupeOut = evaluation.dedupe.outOfSample;
+    const capOut = evaluation.cap.outOfSample;
+    const usShortOut = evaluation.usShort.outOfSample;
+    console.log(
+      `  numeri  dedupe n=${fmt(dedupeOut.control.n)}→${fmt(dedupeOut.variant.n)} IC=${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
+        `· US SHORT n=${fmt(usShortOut.stats.n)}/s${fmt(usShortOut.stats.sessions)} IC=${usShortOut.stats.ci95Net50 ? `[${usShortOut.stats.ci95Net50.join(', ')}]` : 'n/d'} ` +
+        `· cap scartati=${capOut.dropped} IC=${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'}`
+    );
+  }
+
+  console.log(
+    `\n${cases.length} fixture, ${failures === 0 ? 'tutti rami come atteso' : `${failures} divergenze`}`
+  );
+  return failures === 0 ? 0 : 1;
+}
+
+const fixtureArg = process.argv.find((arg) => arg.startsWith('--fixture'));
+process.exitCode = fixtureArg
+  ? runFixtures(fixtureArg.includes('=') ? fixtureArg.split('=')[1] : 'all')
+  : main();

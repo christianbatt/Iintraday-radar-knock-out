@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-01T22:13:38.440Z",
+  "generatedAt": "2026-12-01T22:21:26.541Z",
   "source": "artifacts/shadow_v2/signals.jsonl",
   "population": {
     "recordsInFile": 177,
@@ -8,6 +8,7 @@
     "sessions": 14,
     "note": "Solo record della variante control con status RESOLVED e rGross/varSpreadR finiti."
   },
+  "criteriaEvaluation": "dedupe, US SHORT e cap passano da evaluateShadowV2Rule: stessa definizione di verdetto possibile, campione insufficiente e criteri soddisfatti",
   "dedupe": {
     "preregistration": "artifacts/audit/shadow-v2-dedupe-preregistration.json",
     "registeredAt": "2026-12-01T21:56:26.619Z",
@@ -47,7 +48,7 @@
           }
         }
       },
-      "dedupe": {
+      "variant": {
         "n": 115,
         "sessions": 14,
         "winRatePct": 58.3,
@@ -103,7 +104,7 @@
         "sessions": 0,
         "winRatePct": null,
         "meanGross": null,
-        "sumNet50": 0,
+        "sumNet50": null,
         "meanNet50": null,
         "ci95Net50": null,
         "groups": {
@@ -129,12 +130,12 @@
           }
         }
       },
-      "dedupe": {
+      "variant": {
         "n": 0,
         "sessions": 0,
         "winRatePct": null,
         "meanGross": null,
-        "sumNet50": 0,
+        "sumNet50": null,
         "meanNet50": null,
         "ci95Net50": null,
         "groups": {
@@ -171,11 +172,25 @@
         "sessionsWorse": 0,
         "note": "Nessuna sessione in comune tra i due rami: differenza appaiata non calcolabile."
       },
+      "evaluation": {
+        "criteria": {
+          "meanPerTradeBetter": false,
+          "sumNetNotLower": false,
+          "ci95DifferenceAboveZero": null
+        },
+        "sampleSufficient": true,
+        "comparable": false,
+        "decisionPossible": false,
+        "allCriteriaMet": false,
+        "verdict": "non valutabile"
+      },
       "criteria": {
         "meanPerTradeBetter": false,
-        "sumNetNotLower": true,
+        "sumNetNotLower": false,
         "ci95DifferenceAboveZero": null
       },
+      "sampleSufficient": true,
+      "comparable": false,
       "decisionPossible": false,
       "allCriteriaMet": false,
       "verdict": "non valutabile"
@@ -241,7 +256,7 @@
         "sessions": 0,
         "winRatePct": null,
         "meanGross": null,
-        "sumNet50": 0,
+        "sumNet50": null,
         "meanNet50": null,
         "ci95Net50": null,
         "groups": {
@@ -284,6 +299,7 @@
         "leaveOneSessionOutPositive": null
       },
       "sampleSufficient": false,
+      "comparable": false,
       "decisionPossible": false,
       "allCriteriaMet": false,
       "verdict": "non valutabile"
@@ -407,7 +423,7 @@
         "sessions": 0,
         "winRatePct": null,
         "meanGross": null,
-        "sumNet50": 0,
+        "sumNet50": null,
         "meanNet50": null,
         "ci95Net50": null,
         "groups": {
@@ -438,7 +454,7 @@
         "sessions": 0,
         "winRatePct": null,
         "meanGross": null,
-        "sumNet50": 0,
+        "sumNet50": null,
         "meanNet50": null,
         "ci95Net50": null,
         "groups": {
@@ -499,11 +515,12 @@
       },
       "criteria": {
         "meanPerTradeBetter": false,
-        "totalNetAtLeast70Pct": true,
+        "totalNetAtLeast70Pct": false,
         "ci95DifferenceAboveZero": null,
         "exposureWithinCap": true
       },
       "sampleSufficient": false,
+      "comparable": false,
       "decisionPossible": false,
       "allCriteriaMet": false,
       "verdict": "non valutabile"

@@ -1821,6 +1821,89 @@ export function computeShadowV2LeaveOneSessionOut(
   };
 }
 
+/** Numeri di un ramo (controllo o variante) usati dai criteri delle regole. */
+export interface ShadowV2ArmTotals {
+  n: number;
+  sessions: number;
+  /** Media del valore scelto, arrotondata a 4 decimali. */
+  mean: number | null;
+  /** Somma del valore scelto, arrotondata a 2 decimali. */
+  sum: number | null;
+}
+
+/**
+ * Totali di un ramo, con la stessa definizione per tutte le regole
+ * pre-registrate: `n` conta i record, `mean` e `sum` solo i valori finiti.
+ */
+export function computeShadowV2ArmTotals(
+  rows: readonly ShadowV2Record[],
+  pick: (record: ShadowV2Record) => number | null
+): ShadowV2ArmTotals {
+  const values: number[] = [];
+  for (const row of rows) {
+    const value = pick(row);
+    if (value != null && Number.isFinite(value)) values.push(value);
+  }
+  const total = values.reduce((a, b) => a + b, 0);
+  return {
+    n: rows.length,
+    sessions: new Set(rows.map((row) => row.sessionDate)).size,
+    mean: values.length > 0 ? +(total / values.length).toFixed(4) : null,
+    sum: values.length > 0 ? +total.toFixed(2) : null,
+  };
+}
+
+/** Un criterio: vero, falso, oppure `null` quando non e' calcolabile. */
+export type ShadowV2RuleFlag = boolean | null;
+
+export interface ShadowV2RuleEvaluation<K extends string> {
+  criteria: Record<K, ShadowV2RuleFlag>;
+  sampleSufficient: boolean;
+  /** I due rami hanno almeno un record: senza, la differenza non esiste. */
+  comparable: boolean;
+  /** Tutti i criteri statistici sono calcolabili: si puo' dare un verdetto. */
+  decisionPossible: boolean;
+  allCriteriaMet: boolean;
+  verdict: ShadowV2Verdict;
+}
+
+/**
+ * Valutazione unica dei criteri per TUTTE le regole pre-registrate.
+ *
+ * Dedupe, US SHORT e cap passano da qui: le tre regole possono avere criteri
+ * diversi, ma non possono divergere su cosa significa "verdetto possibile",
+ * "tutti i criteri soddisfatti" e "campione insufficiente".
+ *
+ * - `decisionPossible`: i due rami sono confrontabili e nessun criterio e'
+ *   `null`, cioe' non c'e' un intervallo o una statistica mancante.
+ * - `allCriteriaMet`: tutti i criteri veri E campione sufficiente.
+ * - Il verdetto viene da `shadowV2Verdict`, che mette `campione insufficiente`
+ *   prima di `respinta`.
+ */
+export function evaluateShadowV2Rule<K extends string>(params: {
+  criteria: Record<K, ShadowV2RuleFlag>;
+  sampleSufficient: boolean;
+  comparable: boolean;
+}): ShadowV2RuleEvaluation<K> {
+  const flags = Object.values(params.criteria) as ShadowV2RuleFlag[];
+  const decisionPossible =
+    params.comparable && flags.length > 0 && flags.every((flag) => flag !== null);
+  const allCriteriaMet =
+    decisionPossible && params.sampleSufficient && flags.every((flag) => flag === true);
+  return {
+    criteria: params.criteria,
+    sampleSufficient: params.sampleSufficient,
+    comparable: params.comparable,
+    decisionPossible,
+    allCriteriaMet,
+    verdict: shadowV2Verdict({
+      evaluable: decisionPossible,
+      sampleSufficient: params.sampleSufficient,
+      allCriteriaMet,
+    }),
+  };
+}
+
 export type ShadowV2Verdict =
   | 'non valutabile'
   | 'campione insufficiente'
