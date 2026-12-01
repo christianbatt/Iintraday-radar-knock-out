@@ -54,7 +54,8 @@ export const DeskPostMortemCard: React.FC<DeskPostMortemCardProps> = ({
   const citationViolations = Array.isArray(citationAudit?.violations)
     ? citationAudit.violations.filter((item) => typeof item?.kind === 'string')
     : [];
-  const hasCitationViolations = citationAudit !== null && citationAudit.ok === false;
+  const hasCitationViolations =
+    citationAudit !== null && citationAudit.skipped !== true && citationAudit.ok === false;
   // Il badge non puo' dire "verificata" mentre la riga sotto elenca citazioni
   // che il fascicolo non contiene: vince il dato peggiore.
   const verified = anchored !== null && anchored.analysis.verified && !hasCitationViolations;

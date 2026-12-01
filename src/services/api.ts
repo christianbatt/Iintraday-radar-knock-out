@@ -304,6 +304,9 @@ export interface DeskCitationViolation {
 /** Esito del validatore delle citazioni sulla prosa del post-mortem. */
 export interface DeskCitationAudit {
   ok: boolean;
+  /** `true` quando la risposta e' del server (`llmUnavailable`): nulla da verificare. */
+  skipped?: boolean;
+  reason?: string | null;
   checkedChars: number;
   citedKeys: string[];
   citedNumbers: number[];

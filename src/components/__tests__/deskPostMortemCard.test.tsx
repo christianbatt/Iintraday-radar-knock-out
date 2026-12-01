@@ -254,6 +254,33 @@ describe('DeskPostMortemCard — analisi ancorata al fascicolo', () => {
     assert.equal(html.includes('desk-citation-warning'), false);
   });
 
+  it('risposta del server (audit saltato): nessun avviso e badge dal contratto', () => {
+    const html = renderToStaticMarkup(
+      <DeskPostMortemCard
+        report={report({
+          deskAnalysis: {
+            ...ANCHORED,
+            analysis: { ...ANCHORED.analysis, verified: true },
+            citationAudit: {
+              ok: true,
+              skipped: true,
+              reason: 'risposta generata dal server (llmUnavailable): nessuna citazione da verificare',
+              checkedChars: 0,
+              citedKeys: [],
+              citedNumbers: [],
+              violationsTotal: 0,
+              violations: [],
+            },
+          },
+        })}
+      />
+    );
+    assert.equal(html.includes('desk-citation-warning'), false);
+    const badge = html.match(/data-testid="desk-anchored-verified"[^>]*>([\s\S]*?)<\/span>/);
+    assert.ok(badge);
+    assert.equal(badge[1].trim(), 'verificata');
+  });
+
   it('senza analisi ancorata non inventa sezioni', () => {
     const html = renderToStaticMarkup(<DeskPostMortemCard report={report()} />);
     assert.equal(html.includes('desk-anchored-analysis'), false);

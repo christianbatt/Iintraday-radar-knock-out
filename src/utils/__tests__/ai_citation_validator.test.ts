@@ -263,6 +263,55 @@ describe('aiCitationValidator — riepilogo deterministico del server', () => {
   });
 });
 
+describe('aiCitationValidator — riepilogo deterministico senza journal', () => {
+  function totals() {
+    return {
+      total: 12,
+      wins: 6,
+      losses: 4,
+      breakevens: 1,
+      expired: 1,
+      winRatePct: 60,
+      netPnlEur: 123.4,
+      avgR: 0.35,
+    };
+  }
+
+  it('non accende l avviso su una risposta del server, anche senza journal nel pack', () => {
+    // Pack senza sezione journal: i totali del riepilogo non sono voci del
+    // fascicolo. E' esattamente il caso che accendeva l'avviso per sbaglio.
+    const pack = buildAiEvidencePack({ generatedAtMs: T0 });
+    assert.equal(pack.sections.journal, null);
+    const report = buildDeterministicDeskPostMortem({
+      market: 'EU',
+      journal: null,
+      totals: totals(),
+    });
+    const prose = deskPostMortemProse(report);
+
+    // Il testo cita numeri che il pack non contiene: il validatore, da solo,
+    // li segnalerebbe.
+    const raw = validateAiReplyCitations(prose, pack);
+    assert.equal(raw.ok, false);
+
+    // Ma la risposta e' del server: l'audit la salta, e lo dichiara.
+    const audit = auditDeskPostMortemCitations(pack, report);
+    assert.equal(audit.ok, true);
+    assert.equal(audit.skipped, true);
+    assert.ok((audit.reason ?? '').includes('generata dal server'));
+    assert.equal(audit.violationsTotal, 0);
+  });
+
+  it('una risposta del modello resta verificata, non saltata', () => {
+    const pack = buildAiEvidencePack({ generatedAtMs: T0 });
+    const audit = auditDeskPostMortemCitations(pack, {
+      executiveSummary: 'R medio 0.35R sui trade chiusi.',
+    });
+    assert.equal(audit.skipped, false);
+    assert.equal(audit.ok, false);
+  });
+});
+
 describe('aiCitationValidator — campione insufficiente', () => {
   it('blocca una conclusione appoggiata a una voce sotto soglia', () => {
     const pack = packWith(12);

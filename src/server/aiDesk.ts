@@ -268,6 +268,14 @@ export function buildDeterministicDeskPostMortem(args: {
 /** Esito del validatore delle citazioni, nella forma che viaggia col post-mortem. */
 export interface DeskCitationAudit {
   ok: boolean;
+  /**
+   * `true` quando la risposta e' generata dal server (`llmUnavailable`), non dal
+   * modello: non c'e' nulla da ancorare e l'avviso non deve accendersi. `ok`
+   * resta `true` perche' non e' una citazione non ancorata, ma il payload lo
+   * dice, cosi' "saltato" non si confonde con "verificato".
+   */
+  skipped: boolean;
+  reason: string | null;
   /** Caratteri di prosa effettivamente verificati (0 = nulla da verificare). */
   checkedChars: number;
   citedKeys: readonly string[];
@@ -326,9 +334,28 @@ export function auditDeskPostMortemCitations(
   response: unknown
 ): DeskCitationAudit {
   const text = deskPostMortemProse(response);
+  const serverGenerated = plainRecord(response)?.llmUnavailable === true;
+  if (serverGenerated) {
+    // Il riepilogo deterministico cita i totali gia' calcolati dal server, non
+    // il modello: anche senza sezione `journal` nel fascicolo non e' una
+    // citazione non ancorata, e l'avviso su una risposta del server sarebbe un
+    // falso positivo. Il motivo viaggia col payload.
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'risposta generata dal server (llmUnavailable): nessuna citazione da verificare',
+      checkedChars: 0,
+      citedKeys: [],
+      citedNumbers: [],
+      violationsTotal: 0,
+      violations: [],
+    };
+  }
   const report = validateAiReplyCitations(text, pack);
   return {
     ok: report.ok,
+    skipped: false,
+    reason: null,
     checkedChars: text.length,
     citedKeys: report.citedKeys,
     citedNumbers: report.citedNumbers,
