@@ -645,6 +645,11 @@ function main(): number {
 
   const fmt = (value: number | string | boolean | null | undefined) =>
     value == null ? 'n/d' : String(value);
+  // Larghezza dell'intervallo di ciascun ramo: senza questi numeri accanto al
+  // verdetto resta solo la differenza appaiata, che da sola non dice quanto e'
+  // rumoroso ogni braccio. Stessa funzione del modulo (statsOf → cluster CI).
+  const fmtCi = (value: readonly [number, number] | null | undefined) =>
+    value ? `[${value[0]}, ${value[1]}]R` : 'n/d';
   console.log(
     `V2 dependence audit — ${control.length} record control risolti · ${report.population.sessions} sessioni`
   );
@@ -656,13 +661,13 @@ function main(): number {
       `(pre-registrazione ${dedupePrereg.created ? 'creata' : 'esistente'} ${windows.dedupe})`
   );
   console.log(
-    `  in-sample   controllo n=${fmt(dedupeIn.control.n)} netto50=${fmt(dedupeIn.control.meanNet50)} ` +
-      `| dedupe n=${fmt(dedupeIn.variant.n)} netto50=${fmt(dedupeIn.variant.meanNet50)} ` +
+    `  in-sample   controllo n=${fmt(dedupeIn.control.n)} netto50=${fmt(dedupeIn.control.meanNet50)} IC95=${fmtCi(dedupeIn.control.ci95Net50)} ` +
+      `| dedupe n=${fmt(dedupeIn.variant.n)} netto50=${fmt(dedupeIn.variant.meanNet50)} IC95=${fmtCi(dedupeIn.variant.ci95Net50)} ` +
       `| IC differenza ${dedupeIn.pairedDifference.ci95 ? `[${dedupeIn.pairedDifference.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
   );
   console.log(
-    `  out-sample  controllo n=${fmt(dedupeOut.control.n)} netto50=${fmt(dedupeOut.control.meanNet50)} somma=${fmt(dedupeOut.control.sumNet50)} ` +
-      `| dedupe n=${fmt(dedupeOut.variant.n)} netto50=${fmt(dedupeOut.variant.meanNet50)} somma=${fmt(dedupeOut.variant.sumNet50)} ` +
+    `  out-sample  controllo n=${fmt(dedupeOut.control.n)} netto50=${fmt(dedupeOut.control.meanNet50)} IC95=${fmtCi(dedupeOut.control.ci95Net50)} somma=${fmt(dedupeOut.control.sumNet50)} ` +
+      `| dedupe n=${fmt(dedupeOut.variant.n)} netto50=${fmt(dedupeOut.variant.meanNet50)} IC95=${fmtCi(dedupeOut.variant.ci95Net50)} somma=${fmt(dedupeOut.variant.sumNet50)} ` +
       `| IC diff ${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
       `(${dedupeOut.pairedDifference.nSessions} sessioni comuni) → ${dedupeOut.evaluation.verdict}`
   );
@@ -674,8 +679,7 @@ function main(): number {
   const usShortOut = evaluation.usShort.outOfSample;
   console.log(
     `\nUS SHORT: in-sample n=${fmt(usShortIn.n)} sessioni=${fmt(usShortIn.sessions)} ` +
-      `lordo=${fmt(usShortIn.meanGross)} netto50=${fmt(usShortIn.meanNet50)} ` +
-      `IC95=${usShortIn.ci95Net50 ? `[${usShortIn.ci95Net50.join(', ')}]` : 'n/d'} ` +
+      `lordo=${fmt(usShortIn.meanGross)} netto50=${fmt(usShortIn.meanNet50)} IC95=${fmtCi(usShortIn.ci95Net50)} ` +
       `LOO=${fmt(usShortIn.leaveOneSessionOut.allSessionsRemovedPositive)} (solo verifica)`
   );
   console.log(
@@ -694,13 +698,14 @@ function main(): number {
       `(pre-registrazione ${capPrereg.created ? 'creata' : 'esistente'} ${windows.cap})`
   );
   console.log(
-    `  in-sample   controllo n=${fmt(capIn.control.n)} netto50=${fmt(capIn.control.meanNet50)} somma=${fmt(capIn.control.sumNet50)} ` +
-      `| capped n=${fmt(capIn.capped.n)} netto50=${fmt(capIn.capped.meanNet50)} somma=${fmt(capIn.capped.sumNet50)} ` +
+    `  in-sample   controllo n=${fmt(capIn.control.n)} netto50=${fmt(capIn.control.meanNet50)} IC95=${fmtCi(capIn.control.ci95Net50)} somma=${fmt(capIn.control.sumNet50)} ` +
+      `| capped n=${fmt(capIn.capped.n)} netto50=${fmt(capIn.capped.meanNet50)} IC95=${fmtCi(capIn.capped.ci95Net50)} somma=${fmt(capIn.capped.sumNet50)} ` +
       `| concorrenza ${capIn.exposure.before.maxConcurrent} → ${capIn.exposure.after.maxConcurrent} ` +
       `| IC diff ${capIn.pairedDifference.ci95 ? `[${capIn.pairedDifference.ci95.join(', ')}]` : 'n/d'} (solo verifica)`
   );
   console.log(
-    `  out-sample  controllo n=${fmt(capOut.control.n)} | capped n=${fmt(capOut.capped.n)} scartati=${capOut.dropped} ` +
+    `  out-sample  controllo n=${fmt(capOut.control.n)} netto50=${fmt(capOut.control.meanNet50)} IC95=${fmtCi(capOut.control.ci95Net50)} ` +
+      `| capped n=${fmt(capOut.capped.n)} netto50=${fmt(capOut.capped.meanNet50)} IC95=${fmtCi(capOut.capped.ci95Net50)} scartati=${capOut.dropped} ` +
       `| concorrenza ${capOut.exposure.before.maxConcurrent} → ${capOut.exposure.after.maxConcurrent} ` +
       `| IC diff ${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} → ${capOut.evaluation.verdict}`
   );
@@ -881,6 +886,8 @@ function runFixtures(selection: string): number {
   }
   const fmt = (value: number | string | boolean | null | undefined) =>
     value == null ? 'n/d' : String(value);
+  const fmtCi = (value: readonly [number, number] | null | undefined) =>
+    value ? `[${value[0]}, ${value[1]}]R` : 'n/d';
   let failures = 0;
 
   for (const fixtureCase of cases) {
@@ -927,9 +934,12 @@ function runFixtures(selection: string): number {
     const capOut = evaluation.cap.outOfSample;
     const usShortOut = evaluation.usShort.outOfSample;
     console.log(
-      `  numeri  dedupe n=${fmt(dedupeOut.control.n)}→${fmt(dedupeOut.variant.n)} IC=${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
-        `· US SHORT n=${fmt(usShortOut.stats.n)}/s${fmt(usShortOut.stats.sessions)} IC=${usShortOut.stats.ci95Net50 ? `[${usShortOut.stats.ci95Net50.join(', ')}]` : 'n/d'} ` +
-        `· cap scartati=${capOut.dropped} IC=${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'}`
+      `  numeri  dedupe n=${fmt(dedupeOut.control.n)}→${fmt(dedupeOut.variant.n)} ` +
+        `IC controllo=${fmtCi(dedupeOut.control.ci95Net50)} dedupe=${fmtCi(dedupeOut.variant.ci95Net50)} ` +
+        `IC diff=${dedupeOut.pairedDifference.ci95 ? `[${dedupeOut.pairedDifference.ci95.join(', ')}]` : 'n/d'} ` +
+        `· US SHORT n=${fmt(usShortOut.stats.n)}/s${fmt(usShortOut.stats.sessions)} IC=${fmtCi(usShortOut.stats.ci95Net50)} ` +
+        `· cap scartati=${capOut.dropped} IC controllo=${fmtCi(capOut.control.ci95Net50)} capped=${fmtCi(capOut.capped.ci95Net50)} ` +
+        `IC diff=${capOut.pairedDifference.ci95 ? `[${capOut.pairedDifference.ci95.join(', ')}]` : 'n/d'}`
     );
   }
 
