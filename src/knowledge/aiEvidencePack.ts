@@ -945,6 +945,20 @@ export function buildAiEvidencePack(input: AiEvidencePackInput): AiEvidencePack 
 
   const shadowV1Live = normalizeShadowV1Live(input?.shadowV1Live);
   const shadowV2 = normalizeShadowV2(input?.shadowV2);
+  // Interpretazione scritta accanto ai numeri: il p-value da solo non dice se
+  // l'intervallo contiene lo zero, e con lo zero dentro non c'e' evidenza di edge.
+  if (shadowV2 !== null) {
+    const ci95 = shadowV2.meanRNetCi95;
+    if (ci95 === null) {
+      notes.push(
+        'Shadow V2: IC95 del R netto medio non stimabile (troppo poche sessioni o estremi mancanti): nessun giudizio di edge.'
+      );
+    } else if (ci95[0] <= 0 && ci95[1] >= 0) {
+      notes.push(
+        `Shadow V2: IC95 del R netto medio [${ci95[0]}, ${ci95[1]}] contiene lo zero su ${shadowV2.nResolved} risolti: nessuna evidenza di edge, qualunque sia il p-value.`
+      );
+    }
+  }
   const journal = isRecord(input?.journal)
     ? summarizeJournalEvidence(input.journal.trades, input.journal.excluded)
     : null;

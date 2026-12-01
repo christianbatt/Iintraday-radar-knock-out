@@ -141,7 +141,10 @@ Restituisci un JSON rigoroso con questi campi:
 4. "tacticalAdvice": stringa con il piano d'azione operativo concreto per la prossima sessione.
 5. "newDirectives": array opzionale di ipotesi non persistenti. Ogni elemento deve contenere un predicato CHIUSO scelto esclusivamente da questo enum, senza inventarne altri:
 ${LEARNING_PREDICATE_PROMPT}
-Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "directive": string, "confidence": null, "sampleEvidence": string }).`;
+Forma: ({ "topic": string, "market": "${market}", "predicateId": string, "directive": string, "confidence": null, "sampleEvidence": string }).
+VINCOLO SUL R NETTO SHADOW V2 (obbligatorio):
+- L'edge netto del ramo V2 si giudica sull'intervallo a cluster del R netto medio, non sul solo p-value: se shadowV2.meanRNetCi95Low e shadowV2.meanRNetCi95High includono lo zero, scrivi esplicitamente che non c'e' evidenza di edge e non presentare il ramo V2 come promettente, qualunque sia shadowV2.clusterBootstrapPValue.
+- Se i due estremi mancano, sono null o figurano in INSUFFICIENT, dichiara nei dataGaps che l'intervallo non e' stimabile invece di dedurre un edge dal p-value o dalla media.`;
 }
 
 /**

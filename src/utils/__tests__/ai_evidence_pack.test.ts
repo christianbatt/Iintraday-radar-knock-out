@@ -331,6 +331,11 @@ describe('aiEvidencePack — near miss, Shadow V1-live, Shadow V2', () => {
       prompt.text.includes('"meanRNetCi95":[-0.05,0.27]'),
       `intervallo assente dal prompt: ${prompt.text.slice(0, 200)}`
     );
+    // Lo zero e' dentro: il fascicolo lo dice a parole, non solo con il p-value.
+    assert.ok(
+      prompt.text.includes('contiene lo zero su 70 risolti: nessuna evidenza di edge'),
+      pack.notes.join(' | ')
+    );
   });
 
   it('un intervallo malformato resta null, non un bordo inventato', () => {
@@ -340,6 +345,10 @@ describe('aiEvidencePack — near miss, Shadow V1-live, Shadow V2', () => {
     });
     assert.equal(pack.sections.shadowV2?.meanRNetCi95, null);
     assert.equal(indexAiEvidence(pack).get('shadowV2.meanRNetCi95Low')?.value, null);
+    assert.ok(
+      pack.notes.some((note) => note.includes('IC95 del R netto medio non stimabile')),
+      pack.notes.join(' | ')
+    );
   });
 });
 

@@ -92,7 +92,13 @@ describe('versioni prompt derivate dall\'hash', () => {
     // calibrazione debba davvero separare le nuove righe dalle vecchie.
     assert.equal(AI_CATALYST_PROMPT_VERSION, 'ai-catalyst@c231c05b846b');
     assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@ab3deb929b9b');
-    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@9b0b0c1ce39f');
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@8585eae35707');
+    // Il vincolo sull'IC95 V2 fa parte del testo: senza, il desk tornerebbe a
+    // leggere solo il p-value.
+    assert.ok(
+      AI_DESK_POSTMORTEM_PROMPT_TEXT.includes("non c'e' evidenza di edge") &&
+        AI_DESK_POSTMORTEM_PROMPT_TEXT.includes('shadowV2.meanRNetCi95Low')
+    );
     assert.equal(AI_SHADOW_SCAN_PROMPT_VERSION, 'ai-scan@33dd1f627d18');
   });
 
