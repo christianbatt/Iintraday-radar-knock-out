@@ -711,6 +711,14 @@ export const ShadowV2Section: React.FC<{ shadowV2?: ShadowPanelData['shadowV2'] 
                   ? `[${shadowV2.meanRNetCi95[0].toFixed(2)}, ${shadowV2.meanRNetCi95[1].toFixed(2)}]R`
                   : 'n/d'}
               </div>
+              {/* Stessa lettura del fascicolo: senza questo la card lascia il p-value come unico giudizio. */}
+              <div className="text-[10px] text-amber-300/80" data-testid="shadow-v2-net-ci-verdict">
+                {shadowV2.meanRNetCi95
+                  ? shadowV2.meanRNetCi95[0] <= 0 && shadowV2.meanRNetCi95[1] >= 0
+                    ? "Nessuna evidenza di edge: lo zero e' nell'intervallo, qualunque sia il p-value."
+                    : "Lo zero e' fuori dall'intervallo."
+                  : 'Intervallo non stimabile: nessun giudizio di edge.'}
+              </div>
             </div>
             <div className="rounded bg-slate-900/70 p-2">
               <div className="text-[10px] text-slate-500">Friction Med. (€1k / €2.5k) · n={shadowV2.nResolved}</div>

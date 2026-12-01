@@ -336,6 +336,37 @@ describe('Shadow V2 — Strategia Parallela & Regressioni Critiche', () => {
     assert.ok(html.includes('data-testid="shadow-v2-net-ci"'));
     assert.ok(html.includes('IC95 R Netto'));
     assert.ok(html.includes('[0.25, 0.25]R'));
+    assert.ok(html.includes('data-testid="shadow-v2-net-ci-verdict"'));
+    assert.ok(html.includes('Lo zero'));
+    assert.ok(!html.includes('Nessuna evidenza di edge'));
+
+    // Con lo zero dentro la card lo dice a parole, non lascia il solo p-value.
+    const sessions = ['2026-11-05', '2026-11-06', '2026-11-09', '2026-11-10'];
+    const zeroInside = summarizeShadowV2(
+      Array.from({ length: 8 }, (_, i) =>
+        mkRecord(`ci-panel-zero-${i}`, sessions[i % 4], i % 2 === 0 ? 0.5 : -0.5)
+      )
+    );
+    assert.ok(zeroInside.meanRNetCi95 != null);
+    assert.ok(zeroInside.meanRNetCi95[0] <= 0 && zeroInside.meanRNetCi95[1] >= 0);
+    const zeroHtml = renderToStaticMarkup(
+      React.createElement(ShadowResearchPanel, {
+        data: { available: true, shadowV2: zeroInside } as never,
+      })
+    );
+    assert.ok(zeroHtml.includes('Nessuna evidenza di edge'));
+
+    const twoSessions = summarizeShadowV2([
+      mkRecord('ci-panel-short-a', '2026-11-05', 0.25),
+      mkRecord('ci-panel-short-b', '2026-11-06', 0.25),
+    ]);
+    const shortHtml = renderToStaticMarkup(
+      React.createElement(ShadowResearchPanel, {
+        data: { available: true, shadowV2: twoSessions } as never,
+      })
+    );
+    assert.ok(shortHtml.includes('Intervallo non stimabile'));
+    assert.ok(!shortHtml.includes('Nessuna evidenza di edge'));
   });
 
   it('T2-quinquies: concorrenza, dipendenza tra ticker e IC su cluster giorno × gruppo', () => {
