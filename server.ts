@@ -193,6 +193,7 @@ import {
 } from './src/server/aiDesk';
 import { recordScanDecisionsInLedger } from './src/server/aiDecisionLedgerWriter';
 import { registerAiDecisionLedgerResolver } from './src/server/aiDecisionLedgerResolver';
+import { registerShadowV1LiveAutofillRoute } from './src/server/shadowV1LiveAutofill';
 import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
 import { buildPredicateLift } from './src/server/aiPredicateLift';
 import {
@@ -5563,6 +5564,17 @@ async function startServer() {
   });
   registerShadowV1LiveViewRoute(app);
   flushShadowV1LiveBarsToDisk();
+  // ADDITIVO (autofill barre): endpoint one-shot per uno scheduler esterno.
+  // Flag `SHADOW_V1_LIVE_AUTOFILL=1`, spento di default: a flag spento la route
+  // non esiste e non viene toccato nulla.
+  const autofillRoute = registerShadowV1LiveAutofillRoute(app, {
+    rootDir: process.cwd(),
+    env: process.env,
+    authorize: requireServerApiKey,
+  });
+  if (autofillRoute.enabled) {
+    console.info('[Shadow V1-live] raccolta barre on-demand attiva (POST /api/shadow/v1-live/collect)');
+  }
   // ADDITIVO (ledger §11): risoluzione periodica delle righe sulle barre 5m,
   // così non restano aperte finché qualcuno non lancia `--resolve` a mano.
   // Flag `AI_DECISION_LEDGER_RESOLVE=1`, spento di default: a flag spento non

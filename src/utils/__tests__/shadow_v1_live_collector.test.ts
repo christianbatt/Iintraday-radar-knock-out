@@ -72,6 +72,15 @@ import {
   type PersistedShadowV1LiveRecord,
 } from '../../server/shadowV1LiveStore';
 import { shadowV1LiveKeyOf, type ShadowV1LiveBar } from '../../knowledge/shadowV1Live';
+import {
+  SHADOW_V1_LIVE_AUTOFILL_ENV,
+  SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH,
+  SHADOW_V1_LIVE_AUTOFILL_PATH,
+  isShadowV1LiveAutofillEnabled,
+  loadShadowV1LiveAutofillHeartbeat,
+  registerShadowV1LiveAutofillRoute,
+  runShadowV1LiveAutofill,
+} from '../../server/shadowV1LiveAutofill';
 
 const BAR_MS = 5 * 60 * 1000;
 const D0 = Date.UTC(2026, 2, 16, 14, 0, 0); // lunedi'
@@ -2464,4 +2473,153 @@ test('Fase 6.3 route observe: selectedLeverage finisce nel record persistito', a
     selectedLeverage?: number;
   };
   assert.equal(first.selectedLeverage, 15);
+});
+
+// --- Autofill barre one-shot (endpoint per scheduler esterno) -----------------
+
+/** Martedì 1 dicembre 2026, 15:00 a Roma: EU aperta, US non ancora. */
+const AUTOFILL_NOW = Date.UTC(2026, 11, 1, 14, 0, 0);
+
+function autofillRoot(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'v1live-autofill-'));
+}
+
+function fakeRes(): { code: number; body: unknown; status: (code: number) => unknown; json: (body: unknown) => unknown } {
+  return {
+    code: 0,
+    body: null,
+    status(code: number) {
+      this.code = code;
+      return this;
+    },
+    json(body: unknown) {
+      this.body = body;
+      return this;
+    },
+  };
+}
+
+test('autofill: a flag spento la route non viene registrata', () => {
+  const posted: string[] = [];
+  const app = { post: (routePath: string) => { posted.push(routePath); } };
+  const reg = registerShadowV1LiveAutofillRoute(app, { rootDir: autofillRoot(), env: {} });
+  assert.equal(reg.enabled, false);
+  assert.deepEqual(posted, []);
+  assert.equal(isShadowV1LiveAutofillEnabled(undefined), false);
+  assert.equal(isShadowV1LiveAutofillEnabled({}), false);
+  assert.equal(isShadowV1LiveAutofillEnabled({ [SHADOW_V1_LIVE_AUTOFILL_ENV]: '0' }), false);
+  assert.equal(isShadowV1LiveAutofillEnabled({ [SHADOW_V1_LIVE_AUTOFILL_ENV]: 'true' }), false);
+  assert.equal(isShadowV1LiveAutofillEnabled({ [SHADOW_V1_LIVE_AUTOFILL_ENV]: '1' }), true);
+});
+
+test('autofill: fuori sessione non chiama Yahoo e lascia heartbeat closed', async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  let calls = 0;
+  const result = await runShadowV1LiveAutofill({
+    rootDir: root,
+    nowMs: Date.UTC(2026, 11, 5, 12, 0, 0), // sabato
+    targets: [{ ticker: 'ENI.MI', market: 'EU' }],
+    fetchBars: async () => {
+      calls += 1;
+      return { bars: [] };
+    },
+    saveBars: () => {
+      throw new Error('fuori sessione non si salva');
+    },
+  });
+  assert.equal(result.status, 'closed');
+  assert.equal(result.tickers, 0);
+  assert.equal(calls, 0);
+  assert.equal(fs.existsSync(path.join(root, SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH)), true);
+  const heartbeat = loadShadowV1LiveAutofillHeartbeat(root);
+  assert.equal(heartbeat?.status, 'closed');
+  clearShadowV1LiveBarsForTest();
+});
+
+test('autofill: salta il ticker fresco, raccoglie solo il mercato aperto, un flush', async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  recordBarsForShadowV1Live(
+    'ENI.MI',
+    'EU',
+    [{ t: AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS, o: 14, h: 14.1, l: 13.9, c: 14 }],
+    AUTOFILL_NOW,
+    {}
+  );
+  const fetched: string[] = [];
+  const saved: string[] = [];
+  const result = await runShadowV1LiveAutofill({
+    rootDir: root,
+    nowMs: AUTOFILL_NOW,
+    targets: [
+      { ticker: 'ENI.MI', market: 'EU' },
+      { ticker: 'ISP.MI', market: 'EU' },
+      { ticker: 'AAPL', market: 'US' },
+    ],
+    fetchBars: async (ticker) => {
+      fetched.push(ticker);
+      return {
+        bars: [
+          { t: AUTOFILL_NOW - 2 * SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1, l: 1, c: 1 },
+          { t: AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1, l: 1, c: 1 },
+        ],
+      };
+    },
+    saveBars: (barsPath) => saved.push(barsPath),
+  });
+  assert.deepEqual(fetched, ['ISP.MI']);
+  assert.equal(result.tickers, 2);
+  assert.equal(result.fetched, 1);
+  assert.equal(result.bars, 2);
+  assert.equal(result.skippedFresh, 1);
+  assert.equal(result.failed, 0);
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].endsWith(path.join('artifacts', 'shadow_v1_live', 'bars.json')));
+  assert.equal(barsForShadowV1Live('ISP.MI', 'EU').length, 2);
+  assert.equal(loadShadowV1LiveAutofillHeartbeat(root)?.status, 'ok');
+  clearShadowV1LiveBarsForTest();
+});
+
+test('autofill: due chiamate concorrenti, la seconda riceve 409', async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  const gateRef: { release: ((value: { bars: ShadowV1LiveBar[] }) => void) | null } = {
+    release: null,
+  };
+  const gate = new Promise<{ bars: ShadowV1LiveBar[] }>((resolve) => {
+    gateRef.release = resolve;
+  });
+  const posts: Array<{ routePath: string; handlers: Array<(...args: any[]) => void> }> = [];
+  const app = {
+    post: (routePath: string, ...handlers: Array<(...args: any[]) => void>) => {
+      posts.push({ routePath, handlers });
+    },
+  };
+  const reg = registerShadowV1LiveAutofillRoute(app, {
+    rootDir: root,
+    env: { [SHADOW_V1_LIVE_AUTOFILL_ENV]: '1' },
+    now: () => AUTOFILL_NOW,
+    targets: [{ ticker: 'ISP.MI', market: 'EU' }],
+    fetchBars: () => gate,
+    saveBars: () => {},
+  });
+  assert.equal(reg.enabled, true);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].routePath, SHADOW_V1_LIVE_AUTOFILL_PATH);
+  const handler = posts[0].handlers[posts[0].handlers.length - 1];
+  if (!handler) throw new Error('route autofill non registrata');
+
+  const first = fakeRes();
+  const second = fakeRes();
+  handler({}, first);
+  handler({}, second);
+  assert.equal(second.code, 409);
+
+  gateRef.release?.({
+    bars: [{ t: AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1, l: 1, c: 1 }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(first.code, 200);
+  clearShadowV1LiveBarsForTest();
 });

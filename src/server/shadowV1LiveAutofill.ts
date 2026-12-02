@@ -1,0 +1,338 @@
+/**
+ * Raccolta barre SHADOW V1-LIVE su richiesta (PR autofill, passo 1).
+ *
+ * Oggi le barre entrano solo mentre il server è acceso e riceve scansioni:
+ * quando il processo è giù (o Cloud Run scala a zero) l'archivio resta fermo e
+ * nessuno recupera il buco. Questo modulo espone un endpoint one-shot che uno
+ * scheduler esterno chiama: riempie le barre mancanti con il backfill Yahoo già
+ * usato dal collector, le scrive con un solo flush e lascia un heartbeat.
+ *
+ * Regole:
+ * - flag `SHADOW_V1_LIVE_AUTOFILL=1`, spento di default: a flag spento la route
+ *   non viene registrata, non si legge e non si scrive nulla.
+ * - un solo giro alla volta: la chiamata concorrente riceve 409.
+ * - solo mercati nella finestra utile (`getActiveMarketsAt`): fuori sessione il
+ *   giro risponde `closed` senza chiamare Yahoo.
+ * - un ticker la cui ultima barra copre già l'ultima candela chiusa viene
+ *   saltato (`skippedFresh`), così un tick ripetuto non consuma quota.
+ * - non lancia mai: gli errori finiscono nel risultato e nell'heartbeat.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { DEFAULT_TRADE_REPUBLIC_UNDERLYINGS } from '../data/defaultUnderlyings';
+import type { ShadowV1LiveBar } from '../knowledge/shadowV1Live';
+import { loadRejectedRecords, SHADOW_V1_REJECTED_PATH } from './shadowV1LiveRejected';
+import { loadNearMissRecords, SHADOW_V1_NEAR_MISS_PATH } from './shadowV1LiveNearMiss';
+import { loadRecords, SHADOW_V1_LIVE_SIGNALS_PATH } from './shadowV1LiveStore';
+import { getActiveMarketsAt } from './shadowMarketScheduler';
+import type { SessionMarket } from '../utils/sessionClose';
+import {
+  barsForShadowV1Live,
+  fetchYahooMissingBarsForShadowV1Live,
+  isShadowV1LiveCollectEnabled,
+  recordBarsForShadowV1Live,
+  saveShadowV1LiveBarsToDisk,
+  SHADOW_V1_LIVE_BAR_MS,
+  SHADOW_V1_LIVE_BARS_PATH,
+  type Market,
+} from './shadowV1LiveCollector';
+
+export const SHADOW_V1_LIVE_AUTOFILL_ENV = 'SHADOW_V1_LIVE_AUTOFILL';
+export const SHADOW_V1_LIVE_AUTOFILL_PATH = '/api/shadow/v1-live/collect';
+export const SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH =
+  'artifacts/shadow_v1_live/autofill_heartbeat.json';
+/** Senza barre precedenti si chiedono le ultime ore, non l'intera storia. */
+export const SHADOW_V1_LIVE_AUTOFILL_LOOKBACK_MS = 6 * 60 * 60 * 1000;
+
+/** Flag dell'autofill: solo il valore esatto `1`. */
+export function isShadowV1LiveAutofillEnabled(
+  env: Record<string, string | undefined> | undefined = process.env
+): boolean {
+  return (env?.[SHADOW_V1_LIVE_AUTOFILL_ENV] ?? '').trim() === '1';
+}
+
+export interface AutofillTarget {
+  ticker: string;
+  market: Market;
+}
+
+export type AutofillFetch = (
+  ticker: string,
+  market: Market,
+  fromMs: number,
+  toMs: number,
+  nowMs: number
+) => Promise<{ bars: readonly ShadowV1LiveBar[] } | null>;
+
+export interface AutofillRunResult {
+  status: 'ok' | 'closed' | 'failed';
+  runAtMs: number;
+  markets: SessionMarket[];
+  /** Ticker nel perimetro dei mercati aperti. */
+  tickers: number;
+  /** Ticker per cui sono arrivate barre nuove. */
+  fetched: number;
+  bars: number;
+  skippedFresh: number;
+  failed: number;
+  errors: string[];
+  error: string | null;
+}
+
+/**
+ * Pantere: watchlist completa più i ticker presenti nei registri ma fuori
+ * watchlist (sono quelli che il backfill manuale copriva e la scansione no).
+ */
+export function defaultAutofillTargets(rootDir: string): AutofillTarget[] {
+  const targets = new Map<string, AutofillTarget>();
+  const add = (ticker: unknown, market: unknown) => {
+    if (typeof ticker !== 'string' || ticker.length === 0) return;
+    if (market !== 'EU' && market !== 'US') return;
+    targets.set(`${ticker}|${market}`, { ticker, market });
+  };
+  for (const underlying of DEFAULT_TRADE_REPUBLIC_UNDERLYINGS) {
+    add(underlying.ticker, underlying.mercato);
+  }
+  const registries = [
+    loadRecords(path.join(rootDir, SHADOW_V1_LIVE_SIGNALS_PATH)).records,
+    loadNearMissRecords(path.join(rootDir, SHADOW_V1_NEAR_MISS_PATH)),
+    loadRejectedRecords(path.join(rootDir, SHADOW_V1_REJECTED_PATH)),
+  ];
+  for (const rows of registries) {
+    for (const row of rows) add(row.ticker, row.market);
+  }
+  return [...targets.values()].sort((a, b) =>
+    `${a.ticker}|${a.market}`.localeCompare(`${b.ticker}|${b.market}`)
+  );
+}
+
+function heartbeatPath(rootDir: string): string {
+  return path.join(rootDir, SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH);
+}
+
+function writeHeartbeat(rootDir: string, result: AutofillRunResult): void {
+  try {
+    const target = heartbeatPath(rootDir);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(
+      tmp,
+      `${JSON.stringify(
+        {
+          version: 1,
+          runAtMs: result.runAtMs,
+          runAt: new Date(result.runAtMs).toISOString(),
+          status: result.status,
+          markets: result.markets,
+          tickers: result.tickers,
+          fetched: result.fetched,
+          bars: result.bars,
+          skippedFresh: result.skippedFresh,
+          failed: result.failed,
+          errors: result.errors,
+          error: result.error,
+        },
+        null,
+        2
+      )}\n`,
+      'utf8'
+    );
+    fs.renameSync(tmp, target);
+  } catch {
+    // L'heartbeat è diagnostica: se non si scrive, il giro resta valido.
+  }
+}
+
+export function loadShadowV1LiveAutofillHeartbeat(
+  rootDir: string
+): { runAtMs: number; status: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(heartbeatPath(rootDir), 'utf8'));
+    const record = parsed as { runAtMs?: unknown; status?: unknown };
+    if (typeof record.runAtMs !== 'number' || !Number.isFinite(record.runAtMs)) return null;
+    return { runAtMs: record.runAtMs, status: String(record.status ?? '') };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Un giro one-shot: riempie le barre mancanti dei mercati aperti, un solo
+ * flush, heartbeat sempre aggiornato.
+ */
+export async function runShadowV1LiveAutofill(input: {
+  rootDir: string;
+  nowMs: number;
+  env?: Record<string, string | undefined>;
+  targets?: readonly AutofillTarget[];
+  fetchBars?: AutofillFetch;
+  saveBars?: (barsPath: string) => void;
+}): Promise<AutofillRunResult> {
+  const markets = getActiveMarketsAt(input.nowMs);
+  const result: AutofillRunResult = {
+    status: markets.length === 0 ? 'closed' : 'ok',
+    runAtMs: input.nowMs,
+    markets,
+    tickers: 0,
+    fetched: 0,
+    bars: 0,
+    skippedFresh: 0,
+    failed: 0,
+    errors: [],
+    error: null,
+  };
+
+  if (markets.length === 0) {
+    writeHeartbeat(input.rootDir, result);
+    return result;
+  }
+
+  const env = input.env ?? process.env;
+  // Con il collector spento nessuna barra può essere memorizzata: meglio dirlo
+  // che rispondere "ok" avendo scartato tutto.
+  if (!isShadowV1LiveCollectEnabled(env)) {
+    result.status = 'failed';
+    result.error = 'SHADOW_V1_LIVE_COLLECT disabilitato: nessuna barra può essere registrata';
+    writeHeartbeat(input.rootDir, result);
+    return result;
+  }
+  const fetchBars: AutofillFetch =
+    input.fetchBars ??
+    (async (ticker, market, fromMs, toMs, nowMs) =>
+      fetchYahooMissingBarsForShadowV1Live(ticker, market, fromMs, toMs, nowMs));
+  const saveBars = input.saveBars ?? saveShadowV1LiveBarsToDisk;
+  const activeSet = new Set<SessionMarket>(markets);
+  const boundaryMs = Math.floor(input.nowMs / SHADOW_V1_LIVE_BAR_MS) * SHADOW_V1_LIVE_BAR_MS;
+  const lastClosedBarMs = boundaryMs - SHADOW_V1_LIVE_BAR_MS;
+
+  try {
+    const targets = (input.targets ?? defaultAutofillTargets(input.rootDir)).filter((target) =>
+      activeSet.has(target.market)
+    );
+    result.tickers = targets.length;
+
+    for (const target of targets) {
+      const lastBar = barsForShadowV1Live(target.ticker, target.market).at(-1);
+      if (lastBar && lastBar.t >= lastClosedBarMs) {
+        result.skippedFresh += 1;
+        continue;
+      }
+      const fromMs =
+        lastBar && lastBar.t > 0 ? lastBar.t + 1 : input.nowMs - SHADOW_V1_LIVE_AUTOFILL_LOOKBACK_MS;
+      try {
+        const fetched = await fetchBars(target.ticker, target.market, fromMs, input.nowMs, input.nowMs);
+        if (!fetched || fetched.bars.length === 0) {
+          result.failed += 1;
+          continue;
+        }
+        recordBarsForShadowV1Live(target.ticker, target.market, fetched.bars, input.nowMs, env, {
+          deferDiskSave: true,
+        });
+        result.fetched += 1;
+        result.bars += fetched.bars.length;
+      } catch (err) {
+        result.failed += 1;
+        result.errors.push(
+          `${target.ticker}|${target.market}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    // Un solo flush per l'intero giro: niente scritture per ticker.
+    if (result.bars > 0) {
+      saveBars(path.join(input.rootDir, SHADOW_V1_LIVE_BARS_PATH));
+    }
+  } catch (err) {
+    result.status = 'failed';
+    result.error = err instanceof Error ? err.message : String(err);
+  }
+
+  if (result.failed > 0 && result.fetched === 0) result.status = 'failed';
+  writeHeartbeat(input.rootDir, result);
+  return result;
+}
+
+interface MinimalRequest {
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+interface MinimalResponse {
+  status: (code: number) => { json: (body: unknown) => void };
+}
+
+// Firma compatibile sia con express (`req, res, next`) sia con i test.
+type Middleware = (...args: any[]) => void;
+
+export interface AutofillRouteOptions {
+  rootDir: string;
+  env?: Record<string, string | undefined>;
+  /** Middleware di autenticazione (in server.ts: `requireServerApiKey`). */
+  authorize?: Middleware;
+  now?: () => number;
+  targets?: readonly AutofillTarget[];
+  fetchBars?: AutofillFetch;
+  saveBars?: (barsPath: string) => void;
+}
+
+/**
+ * Registra la route one-shot. A flag spento non registra nulla: l'endpoint non
+ * esiste (404) e nessuna funzione tocca il disco.
+ */
+export function registerShadowV1LiveAutofillRoute(
+  app: { post: (routePath: string, ...handlers: Middleware[]) => void },
+  options: AutofillRouteOptions
+): { enabled: boolean; runOnce: () => Promise<AutofillRunResult | null> } {
+  if (!isShadowV1LiveAutofillEnabled(options.env)) {
+    return { enabled: false, runOnce: async () => null };
+  }
+  const now = options.now ?? (() => Date.now());
+  let inFlight: Promise<AutofillRunResult> | null = null;
+
+  const handler = (_req: MinimalRequest, res: MinimalResponse) => {
+    if (inFlight) {
+      res.status(409).json({ status: 'busy', message: 'Raccolta già in corso' });
+      return;
+    }
+    const run = runShadowV1LiveAutofill({
+      rootDir: options.rootDir,
+      nowMs: now(),
+      env: options.env,
+      ...(options.targets ? { targets: options.targets } : {}),
+      ...(options.fetchBars ? { fetchBars: options.fetchBars } : {}),
+      ...(options.saveBars ? { saveBars: options.saveBars } : {}),
+    });
+    inFlight = run;
+    void run
+      .then((result) => {
+        res.status(result.status === 'failed' ? 500 : 200).json(result);
+      })
+      .catch((err: unknown) => {
+        res.status(500).json({
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  };
+
+  app.post(
+    SHADOW_V1_LIVE_AUTOFILL_PATH,
+    ...(options.authorize ? [options.authorize] : []),
+    handler
+  );
+  return {
+    enabled: true,
+    runOnce: () =>
+      runShadowV1LiveAutofill({
+        rootDir: options.rootDir,
+        nowMs: now(),
+        env: options.env,
+        ...(options.targets ? { targets: options.targets } : {}),
+        ...(options.fetchBars ? { fetchBars: options.fetchBars } : {}),
+        ...(options.saveBars ? { saveBars: options.saveBars } : {}),
+      }),
+  };
+}

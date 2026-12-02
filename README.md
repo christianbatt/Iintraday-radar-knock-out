@@ -163,6 +163,8 @@ L'applicazione sarà accessibile all'indirizzo: **`http://localhost:3000`**.
 
 Lo scan di mercato in background parte da solo all'avvio del server: un primo giro dopo 15 secondi e poi a intervalli regolari (`server.ts:3493-3502`). Per disattivarlo imposta `DISABLE_AUTO_MARKET_SCAN=true` nell'ambiente; con `NODE_ENV=test` è già spento. Il default, senza variabili, è scan attivo.
 
+Con `SHADOW_V1_LIVE_AUTOFILL=1` (spento di default) il server espone anche `POST /api/shadow/v1-live/collect`, protetto da `x-api-key`: uno scheduler esterno lo chiama e il giro riempie con il backfill Yahoo le barre mancanti dei mercati aperti, salta i ticker già freschi, fa un solo flush di `bars.json` e aggiorna `artifacts/shadow_v1_live/autofill_heartbeat.json`. Una seconda chiamata mentre il giro è in corso riceve 409. A flag spento la route non esiste e non si legge né si scrive nulla.
+
 ### 5. Compilazione per la Produzione
 ```bash
 npm run build
