@@ -32,6 +32,7 @@ import {
   hydrateAllShadowStateFromFirestore,
   hydrateShadowV1LiveBarsFromFirestore,
   shadowV1LiveBarsDocPath,
+  ShadowV1LiveBarsSyncError,
   syncShadowV1LiveBarsToFirestore,
   mergeShadowV2RecordsMonotone,
   mergeV1LiveRecordsMonotone,
@@ -41,6 +42,7 @@ import {
   syncShadowV1LiveRecordsToFirestore,
   type ShadowFirestoreAdapter,
 } from '../../server/shadowFirestoreSync';
+import { runShadowV1LiveAutofill } from '../../server/shadowV1LiveAutofill';
 import { loadRecords, SHADOW_V1_LIVE_SIGNALS_PATH, type PersistedShadowV1LiveRecord } from '../../server/shadowV1LiveStore';
 import { loadNearMissRecords, SHADOW_V1_NEAR_MISS_PATH, type ShadowV1NearMissRecord } from '../../server/shadowV1LiveNearMiss';
 import { loadShadowV2Records, observeShadowV2Scan, clearShadowV2BarsForTest, recordClosedBarsForShadowV2 } from '../../server/shadowV2Collector';
@@ -609,7 +611,7 @@ test('archivio durevole barre: con runTransaction il merge e\' atomico e il diff
   }
 });
 
-test('archivio durevole barre: se il documento non si legge non viene sovrascritto', async () => {
+test('archivio durevole barre: se il documento non si legge il giro fallisce senza sovrascrivere', async () => {
   resetShadowFirestoreSyncForTest();
   const adapter = createMemoryFirestoreAdapter();
   let batches = 0;
@@ -624,18 +626,128 @@ test('archivio durevole barre: se il documento non si legge non viene sovrascrit
   });
   const now = Date.UTC(2026, 11, 1, 14, 0, 0);
   try {
-    const wrote = await syncShadowV1LiveBarsToFirestore([
+    await assert.rejects(
+      () =>
+        syncShadowV1LiveBarsToFirestore([
+          {
+            ticker: 'ZUR.MI',
+            market: 'EU',
+            updatedAt: now,
+            bars: [{ t: now - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 2, l: 0.5, c: 1.5 }],
+          },
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof ShadowV1LiveBarsSyncError);
+        assert.match(err.message, /non leggibili \(ZUR\.MI\|EU\)/);
+        assert.equal(err.written, 0);
+        return true;
+      }
+    );
+    assert.equal(batches, 0, 'nessuna scrittura alla cieca: si ritenta al giro dopo');
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: una transazione fallita lancia, non torna 0', async () => {
+  resetShadowFirestoreSyncForTest();
+  setShadowFirestoreAdapter({
+    ...createMemoryFirestoreAdapter(),
+    async runTransaction() {
+      throw new Error('transazione rifiutata');
+    },
+  });
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  try {
+    await assert.rejects(
+      () =>
+        syncShadowV1LiveBarsToFirestore([
+          {
+            ticker: 'ENI.MI',
+            market: 'EU',
+            updatedAt: now,
+            bars: [{ t: now - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 2, l: 0.5, c: 1.5 }],
+          },
+        ]),
+      (err: unknown) => {
+        assert.ok(err instanceof ShadowV1LiveBarsSyncError, 'errore tipizzato dell\'archivio');
+        assert.match(err.message, /transazione rifiutata/);
+        return true;
+      }
+    );
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: una transazione che non risponde va in timeout e lancia', async (t) => {
+  resetShadowFirestoreSyncForTest();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  setShadowFirestoreAdapter({
+    ...createMemoryFirestoreAdapter(),
+    runTransaction: () => new Promise(() => {}),
+  });
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  try {
+    const pending = syncShadowV1LiveBarsToFirestore([
       {
-        ticker: 'ZUR.MI',
+        ticker: 'SAP.DE',
         market: 'EU',
         updatedAt: now,
         bars: [{ t: now - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 2, l: 0.5, c: 1.5 }],
       },
     ]);
-    assert.equal(wrote, 0, 'nessuna conferma di scrittura senza aver letto il documento');
-    assert.equal(batches, 0, 'nessuna scrittura alla cieca: si ritenta al giro dopo');
+    // Lascia partire il task in coda e registrare il timer interno (5 s).
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5_000);
+    await assert.rejects(pending, (err: unknown) => {
+      assert.ok(err instanceof ShadowV1LiveBarsSyncError);
+      assert.match(err.message, /nessuna conferma entro 5000ms/);
+      return true;
+    });
   } finally {
+    t.mock.timers.reset();
     resetShadowFirestoreSyncForTest();
+  }
+});
+
+test("autofill: un fallimento reale dell'archivio durevole marca il giro failed", async () => {
+  resetShadowFirestoreSyncForTest();
+  clearShadowV1LiveBarsForTest();
+  setShadowFirestoreAdapter({
+    ...createMemoryFirestoreAdapter(),
+    async runTransaction() {
+      throw new Error('transazione rifiutata');
+    },
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shadow-bars-fail-'));
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  try {
+    // `persistBars` di default: la scrittura durevole vera, non un mock.
+    const result = await runShadowV1LiveAutofill({
+      rootDir: root,
+      nowMs: now,
+      env: {},
+      targets: [{ ticker: 'ISP.MI', market: 'EU' }],
+      fetchBars: async () => ({
+        bars: [{ t: now - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1.5, l: 0.9, c: 1.2 }],
+      }),
+      saveBars: () => {},
+    });
+
+    assert.equal(result.fetched, 1, 'le barre sono state raccolte');
+    assert.equal(result.persisted, 0);
+    assert.equal(result.status, 'failed', 'persisted 0 con errore non deve restare un giro ok');
+    assert.match(String(result.error), /archivio durevole/);
+    assert.match(String(result.error), /transazione rifiutata/);
+    assert.ok(
+      result.errors.some((line) => line.includes('archivio durevole (scrittura)')),
+      'l\'errore finisce anche nel dettaglio del giro'
+    );
+  } finally {
+    clearShadowV1LiveBarsForTest();
+    resetShadowFirestoreSyncForTest();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

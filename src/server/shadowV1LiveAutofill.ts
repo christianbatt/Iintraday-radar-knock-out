@@ -45,6 +45,7 @@ import {
 } from './shadowV1LiveCollector';
 import {
   hydrateShadowV1LiveBarsFromFirestore,
+  ShadowV1LiveBarsSyncError,
   syncShadowV1LiveBarsToFirestore,
   type ActiveBarsCacheEntry,
 } from './shadowFirestoreSync';
@@ -299,6 +300,9 @@ export async function runShadowV1LiveAutofill(input: {
         result.persisted = await persistBars(entries);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        // Un fallimento reale dell'archivio deve leggersi nell'heartbeat: con
+        // `persisted: 0` e nessun errore il giro sembrerebbe `ok`.
+        result.persisted = err instanceof ShadowV1LiveBarsSyncError ? err.written : 0;
         result.errors.push(`archivio durevole (scrittura): ${message}`);
         result.status = 'failed';
         result.error = `archivio durevole non aggiornato: ${message}`;

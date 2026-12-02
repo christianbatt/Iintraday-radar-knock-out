@@ -684,6 +684,23 @@ function hashShadowV1LiveBars(bars: readonly ShadowV1LiveBarDoc[]): string {
   return hashPayload(bars.map((b) => [b.t, b.o, b.h, b.l, b.c]));
 }
 
+/**
+ * Fallimento reale dell'archivio durevole delle barre.
+ *
+ * Esiste perché il numero di documenti scritti deve restare leggibile anche
+ * quando la scrittura fallisce a metà: chi marca il giro `failed` può comunque
+ * riportare il lavoro fatto (`written`).
+ */
+export class ShadowV1LiveBarsSyncError extends Error {
+  readonly written: number;
+
+  constructor(message: string, written: number) {
+    super(message);
+    this.name = 'ShadowV1LiveBarsSyncError';
+    this.written = written;
+  }
+}
+
 interface PlannedBarsWrite {
   path: string;
   ticker: string;
@@ -739,8 +756,13 @@ function buildBarsDocPayload(
  * scrittura sono atomiche; senza, restano un read-modify-write (meno sicuro
  * sotto concorrenza stretta, ma non più distruttivo di prima). Un documento
  * identico non viene riscritto, e un documento che non si riesce a leggere non
- * viene scritto alla cieca. Ritorna il numero di documenti scritti; su timeout
- * o errore non lancia.
+ * viene scritto alla cieca.
+ *
+ * Ritorna il numero di documenti scritti. Un fallimento reale (timeout,
+ * transazione rifiutata, documento non leggibile) lancia
+ * `ShadowV1LiveBarsSyncError`: senza propagarlo il giro dell'autofill resterebbe
+ * `ok` con `persisted: 0` e la raccolta sembrerebbe durevole senza esserlo.
+ * Senza adapter (Firestore non configurato) resta un no-op e ritorna 0.
  */
 export async function syncShadowV1LiveBarsToFirestore(
   entries: readonly ActiveBarsCacheEntry[]
@@ -756,10 +778,19 @@ export async function syncShadowV1LiveBarsToFirestore(
       const count = adapter.runTransaction
         ? await withTimeout(syncBarsTransactional(adapter, planned), 'sync V1 bars')
         : await withTimeout(syncBarsReadMergeWrite(adapter, planned), 'sync V1 bars');
-      written = count ?? 0;
+      if (count === null) {
+        // `withTimeout` non rifiuta: scade e basta, quindi 0 documenti confermati.
+        throw new ShadowV1LiveBarsSyncError(
+          `nessuna conferma entro ${FIRESTORE_SYNC_TIMEOUT_MS}ms`,
+          0
+        );
+      }
+      written = count;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[Shadow Firestore] sync V1 bars non riuscito: ${msg}`);
+      if (err instanceof ShadowV1LiveBarsSyncError) throw err;
+      throw new ShadowV1LiveBarsSyncError(msg, 0);
     }
   });
   return written;
@@ -803,6 +834,7 @@ async function syncBarsReadMergeWrite(
 ): Promise<number> {
   const writes: Array<{ path: string; data: Record<string, unknown> }> = [];
   const hashes: Array<{ path: string; hash: string }> = [];
+  const unreadable: string[] = [];
   for (const item of planned) {
     let stored: Record<string, unknown> | null;
     try {
@@ -812,6 +844,7 @@ async function syncBarsReadMergeWrite(
       console.warn(
         `[Shadow Firestore] sync V1 bars ${item.ticker}|${item.market} saltato: lettura non riuscita (${msg})`
       );
+      unreadable.push(`${item.ticker}|${item.market}`);
       continue;
     }
     const merged = mergeShadowV1LiveBarsByTimestamp(stored?.bars, item.bars);
@@ -821,9 +854,18 @@ async function syncBarsReadMergeWrite(
     writes.push({ path: item.path, data: buildBarsDocPayload(item, merged, stored?.updatedAt) });
     hashes.push({ path: item.path, hash });
   }
-  if (writes.length === 0) return 0;
-  await adapter.batchSetDocs(writes);
-  for (const item of hashes) syncedHashByPath.set(item.path, item.hash);
+  if (writes.length > 0) {
+    await adapter.batchSetDocs(writes);
+    for (const item of hashes) syncedHashByPath.set(item.path, item.hash);
+  }
+  // I documenti leggibili sono stati scritti, ma il giro non è completo: senza
+  // errore l'autofill direbbe `ok` avendo lasciato indietro dei ticker.
+  if (unreadable.length > 0) {
+    throw new ShadowV1LiveBarsSyncError(
+      `documenti non leggibili (${unreadable.join(', ')}): ${writes.length} scritti, ${unreadable.length} non scritti`,
+      writes.length
+    );
+  }
   return writes.length;
 }
 
