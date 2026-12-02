@@ -5570,7 +5570,7 @@ async function startServer() {
   try {
     const decisionLedgerResolver = registerAiDecisionLedgerResolver({
       rootDir: process.cwd(),
-      env: process.env as Record<string, string | undefined>,
+      env: process.env,
       onRun: (result) => {
         if (result.error) {
           console.warn('[AI Decision Ledger] risoluzione non riuscita:', result.error);

@@ -857,8 +857,8 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 
-  it('a flag spento non registra timer e non scrive risoluzioni', () => {
-    seed([input()]);
+  it('a flag spento non registra timer e non tocca il disco', () => {
+    fs.rmSync(root, { recursive: true, force: true });
     let scheduled = 0;
     const handle = registerAiDecisionLedgerResolver({
       rootDir: root,
@@ -873,8 +873,16 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
     });
     assert.equal(handle, null);
     assert.equal(scheduled, 0);
-    assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 0);
-    cleanup();
+    // Nessuna directory creata: il flag spento esce prima di ogni I/O.
+    assert.equal(fs.existsSync(root), false);
+  });
+
+  it('senza decisioni da chiudere non legge le barre e non crea file', () => {
+    fs.rmSync(root, { recursive: true, force: true });
+    const result = resolveLedgerOnDisk({ rootDir: root, nowMs: AFTER_CLOSE });
+    assert.equal(result.error, null);
+    assert.equal(result.events, 0);
+    assert.equal(fs.existsSync(root), false);
   });
 
   it('chiude le righe aperte del mese e non duplica al giro successivo', () => {

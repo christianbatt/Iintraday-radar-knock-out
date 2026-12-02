@@ -4,8 +4,8 @@
  *
  * Senza questo passo le righe restano aperte finché qualcuno non lancia
  * `npm run ai:decision-ledger -- --resolve`: il report vedrebbe solo decisioni
- * non risolte. Qui la stessa risoluzione gira su un timer, sulle stesse barre
- * 5m che il server già scrive su disco.
+ * non risolte. Qui la stessa risoluzione gira su un timer, sulle barre 5m che il
+ * server già scrive su disco.
  *
  * Regole:
  * - flag `AI_DECISION_LEDGER_RESOLVE=1`, spento di default: a flag spento non
@@ -41,19 +41,16 @@ export interface LedgerResolveResult {
   months: string[];
   /** Eventi di risoluzione nuovi accodati. */
   events: number;
-  kept: number;
+  /** Decisioni ancora aperte dopo il giro (barre non ancora arrivate). */
   unresolved: number;
-  invalid: number;
-  invalidDecisions: number;
   error: string | null;
 }
 
 /** Mese corrente e precedente in UTC (`YYYY-MM`). */
-export function ledgerMonthsToResolve(nowMs: number): string[] {
-  const current = new Date(nowMs);
-  const previous = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 0));
-  const months = [current.toISOString().slice(0, 7), previous.toISOString().slice(0, 7)];
-  return [...new Set(months)];
+export function ledgerMonthsToResolve(nowMs: number): [string, string] {
+  const now = new Date(nowMs);
+  const lastDayOfPreviousMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0));
+  return [now.toISOString().slice(0, 7), lastDayOfPreviousMonth.toISOString().slice(0, 7)];
 }
 
 /**
@@ -61,29 +58,25 @@ export function ledgerMonthsToResolve(nowMs: number): string[] {
  * chiuse non producono nuovi eventi.
  */
 export function resolveLedgerOnDisk(input: { rootDir: string; nowMs: number }): LedgerResolveResult {
-  const result: LedgerResolveResult = {
-    months: ledgerMonthsToResolve(input.nowMs),
-    events: 0,
-    kept: 0,
-    unresolved: 0,
-    invalid: 0,
-    invalidDecisions: 0,
-    error: null,
-  };
+  const months = ledgerMonthsToResolve(input.nowMs);
+  const result: LedgerResolveResult = { months, events: 0, unresolved: 0, error: null };
   try {
+    const decisions = months
+      .map((month) => loadDecisionRecords(decisionLedgerPath(input.rootDir, month)).rows)
+      .filter((rows) => rows.length > 0);
+    // Nessuna riga da chiudere: non si legge nemmeno il file delle barre.
+    if (decisions.length === 0) return result;
+
     const barsByTicker = loadShadowV1LiveBarsByTicker(
       path.join(input.rootDir, SHADOW_V1_LIVE_BARS_PATH)
     );
     const resolutionsPath = resolutionLedgerPath(input.rootDir);
-    const existing = loadResolutions(resolutionsPath).rows;
-    const collected: ReturnType<typeof resolveLedger>['events'] = [];
-    for (const month of result.months) {
-      const load = loadDecisionRecords(decisionLedgerPath(input.rootDir, month));
-      result.invalidDecisions += load.invalidRows;
-      if (load.rows.length === 0) continue;
+    const resolutions = loadResolutions(resolutionsPath).rows;
+    const events: ReturnType<typeof resolveLedger>['events'] = [];
+    for (const rows of decisions) {
       const resolved = resolveLedger({
-        decisions: load.rows,
-        resolutions: [...existing, ...collected],
+        decisions: rows,
+        resolutions,
         barsFor: (ticker) =>
           (barsByTicker.get(ticker) ?? []).map((bar) => ({
             t: bar.t,
@@ -94,13 +87,11 @@ export function resolveLedgerOnDisk(input: { rootDir: string; nowMs: number }): 
           })),
         nowMs: input.nowMs,
       });
-      result.kept += resolved.kept;
       result.unresolved += resolved.unresolved;
-      result.invalid += resolved.invalid;
-      collected.push(...resolved.events);
+      events.push(...resolved.events);
     }
-    if (collected.length > 0) {
-      result.events = appendResolutions(resolutionsPath, collected);
+    if (events.length > 0) {
+      result.events = appendResolutions(resolutionsPath, events);
     }
   } catch (err) {
     result.error = err instanceof Error ? err.message : String(err);
@@ -115,8 +106,8 @@ export interface AiDecisionLedgerResolverHandle {
 }
 
 /**
- * Registra il timer di risoluzione. Ritorna `null` a flag spento: nessun timer,
- * nessuna lettura. Un giro lento non si sovrappone al successivo.
+ * Registra il timer di risoluzione. Ritorna `null` a flag spento, prima di
+ * qualsiasi lettura o scrittura. Un giro lento non si sovrappone al successivo.
  */
 export function registerAiDecisionLedgerResolver(args: {
   rootDir: string;
@@ -160,13 +151,5 @@ export function registerAiDecisionLedgerResolver(args: {
   };
 
   const id = timers.setInterval(runOnce, intervalMs);
-  let stopped = false;
-  return {
-    runOnce,
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      timers.clearInterval(id);
-    },
-  };
+  return { runOnce, stop: () => timers.clearInterval(id) };
 }
