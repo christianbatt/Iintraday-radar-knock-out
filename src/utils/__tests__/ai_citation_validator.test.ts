@@ -7,6 +7,7 @@ import {
   auditDeskPostMortemCitations,
   buildDeterministicDeskPostMortem,
   deskPostMortemProse,
+  DESK_CITATION_SKIP_REASON,
 } from '../../server/aiDesk';
 import type { TradeJournalEntry } from '../../types/radar';
 
@@ -294,11 +295,12 @@ describe('aiCitationValidator — riepilogo deterministico senza journal', () =>
     const raw = validateAiReplyCitations(prose, pack);
     assert.equal(raw.ok, false);
 
-    // Ma la risposta e' del server: l'audit la salta, e lo dichiara.
-    const audit = auditDeskPostMortemCitations(pack, report);
+    // Ma la risposta e' del server: l'audit la salta, e lo dichiara. A dirlo e'
+    // la provenienza passata dal chiamante, non il campo della risposta.
+    const audit = auditDeskPostMortemCitations(pack, report, 'server');
     assert.equal(audit.ok, true);
     assert.equal(audit.skipped, true);
-    assert.ok((audit.reason ?? '').includes('generata dal server'));
+    assert.equal(audit.reason, DESK_CITATION_SKIP_REASON);
     assert.equal(audit.violationsTotal, 0);
   });
 
@@ -309,6 +311,48 @@ describe('aiCitationValidator — riepilogo deterministico senza journal', () =>
     });
     assert.equal(audit.skipped, false);
     assert.equal(audit.ok, false);
+  });
+
+  it('un modello non puo evitare il controllo dichiarandosi risposta del server', () => {
+    // `llmUnavailable` e' solo un campo della risposta: il modello puo'
+    // scriverlo, e prima di questa modifica bastava a spegnere l'audit.
+    const pack = buildAiEvidencePack({ generatedAtMs: T0 });
+    const audit = auditDeskPostMortemCitations(pack, {
+      executiveSummary: 'R medio 0.35R sui trade chiusi, edge confermato.',
+      llmUnavailable: true,
+    });
+    assert.equal(audit.skipped, false);
+    assert.equal(audit.ok, false);
+    assert.ok(audit.violationsTotal > 0);
+  });
+
+  it('lo skip regge anche quando la risposta del server non ha il campo llmUnavailable', () => {
+    // Nessun campo da leggere: la provenienza e' argomento, quindi lo skip
+    // resta anche se il riepilogo deterministico viene ripulito o serializzato.
+    const pack = buildAiEvidencePack({ generatedAtMs: T0 });
+    const report = buildDeterministicDeskPostMortem({
+      market: 'EU',
+      journal: null,
+      totals: totals(),
+    });
+    const withoutField: Record<string, unknown> = { ...report };
+    delete withoutField.llmUnavailable;
+    assert.equal('llmUnavailable' in withoutField, false);
+
+    const audit = auditDeskPostMortemCitations(pack, withoutField, 'server');
+    assert.equal(audit.skipped, true);
+    assert.equal(audit.ok, true);
+    assert.equal(audit.violationsTotal, 0);
+
+    // Il percorso completo (analyzeDeskEvidencePack) inoltra la provenienza.
+    const result = analyzeDeskEvidencePack({
+      pack,
+      predicateIds: [],
+      response: withoutField,
+      responseOrigin: 'server',
+    });
+    assert.equal(result.citationAudit.skipped, true);
+    assert.equal(result.citationAudit.ok, true);
   });
 });
 
@@ -348,3 +392,82 @@ describe('aiCitationValidator — campione insufficiente', () => {
   });
 });
 
+describe('aiCitationValidator — risposte realistiche', () => {
+  function realisticPack(): AiEvidencePack {
+    return buildAiEvidencePack({
+      generatedAtMs: T0,
+      shadowV2: shadowV2Payload(70),
+      journal: {
+        trades: [
+          closedTrade({ id: 'r1', outcome: 'WIN', rMultiple: 2, pnlEur: 100 }),
+          closedTrade({ id: 'r2', outcome: 'LOSS', rMultiple: -1, pnlEur: -50 }),
+          closedTrade({ id: 'r3', outcome: 'WIN', rMultiple: 1.5, pnlEur: 75 }),
+          closedTrade({ id: 'r4', outcome: 'BREAKEVEN', rMultiple: 0, pnlEur: 0 }),
+          closedTrade({ id: 'r5', outcome: 'EXPIRED', rMultiple: 0, pnlEur: 0 }),
+        ],
+      },
+    });
+  }
+
+  function closedTrade(partial: Partial<TradeJournalEntry>): TradeJournalEntry {
+    return {
+      id: 't',
+      timestamp: '2026-11-25T09:00:00.000Z',
+      date: '2026-11-25',
+      session: 'EU',
+      market: 'EU',
+      ticker: 'ENI.MI',
+      direction: 'LONG',
+      strategy: 'ORB',
+      entryPrice: 100,
+      exitPrice: 101,
+      stopLoss: 99,
+      target1: 102,
+      pnlEur: 0,
+      rMultiple: 0,
+      outcome: 'WIN',
+      notes: '',
+      isPaper: false,
+      ...partial,
+    } as TradeJournalEntry;
+  }
+
+  it('non segnala arrotondamenti e percentuali legittime', () => {
+    const pack = realisticPack();
+    const journal = pack.sections.journal;
+    assert.ok(journal, 'il pack ha la sezione journal');
+    // Prosa come la scriverebbe il modello: percentuali, virgole decimali,
+    // arrotondamenti a una cifra e percentuali intere arrotondate dal valore.
+    const replies: readonly (readonly [string, string])[] = [
+      [
+        'intervallo',
+        "Il R netto medio e 0,11R (shadowV2.meanRNet) su 70 risolti, con IC95 da -0,05 a 0,27: l'intervallo include lo zero, quindi nessuna evidenza di edge.",
+      ],
+      [
+        'win rate arrotondato',
+        "Win rate 54,3% (shadowV2.winRatePct) e profit factor 1,24: il campione e sufficiente, ma l'IC95 resta largo.",
+      ],
+      [
+        'diario',
+        `Diario: ${journal.n} trade chiusi, ${journal.wins} win, ${journal.losses} loss, ${journal.breakevens} BE e ${journal.expired} scaduto, P&L netto ${journal.netPnlEur} €, R medio ${journal.avgR}R e win rate ${Math.round(journal.winRateAllPct ?? 0)}%.`,
+      ],
+      [
+        'rischio',
+        'Drawdown massimo -5,5R (shadowV2.maxDrawdownR), DSR 0,31 e p-value 0,42 su 35 cluster: nessuna conclusione stabile.',
+      ],
+      [
+        'conteggi',
+        'Su 80 segnali registrati 70 sono risolti (shadowV2.nResolved): 38 win e 32 loss, win rate 54,29%.',
+      ],
+    ];
+    for (const [label, reply] of replies) {
+      const report = validateAiReplyCitations(reply, pack);
+      assert.equal(
+        report.ok,
+        true,
+        `${label}: citazioni non ancorate ${JSON.stringify(report.violations)}`
+      );
+      assert.equal(report.citedNumbers.length > 0, true, `${label}: nessun numero citato`);
+    }
+  });
+});

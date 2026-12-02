@@ -189,6 +189,7 @@ import {
   buildDeskEvidencePack,
   buildDeterministicDeskPostMortem,
   type DeskEvidenceSources,
+  type DeskResponseOrigin,
 } from './src/server/aiDesk';
 import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
 import { buildPredicateLift } from './src/server/aiPredicateLift';
@@ -3226,13 +3227,18 @@ async function prepareDeskEvidence(sources: DeskEvidenceSources): Promise<AiEvid
  * ADDITIVO (PR-B): valida la risposta GIA ottenuta, sul pack gia' costruito.
  * Nessuna seconda chiamata LLM, nessuna attesa aggiuntiva. Non lancia mai.
  */
-function buildDeskEvidenceAnalysis(pack: AiEvidencePack | null, response: unknown) {
+function buildDeskEvidenceAnalysis(
+  pack: AiEvidencePack | null,
+  response: unknown,
+  responseOrigin: DeskResponseOrigin = 'model'
+) {
   if (pack === null) return null;
   try {
     const result = analyzeDeskEvidencePack({
       pack,
       response,
       predicateIds: LEARNING_PREDICATE_IDS,
+      responseOrigin,
     });
     if (result.analysis.rejected.length > 0) {
       console.warn(
@@ -4041,6 +4047,10 @@ ${buildDeskInstructions(market)}`;
     // Nessuna prosa inventata: se nessun modello risponde, il post-mortem
     // riporta solo le metriche gia' calcolate e ancorate esattamente alle chiavi
     // del fascicolo probatorio (`journal.*`) cosi' `summaryVerified` resta true.
+    // La provenienza si registra qui, dove il fallback viene scelto: non e' un
+    // campo della risposta, quindi il modello non puo' fingere di essere il
+    // server per saltare l'audit delle citazioni.
+    let deskResponseOrigin: DeskResponseOrigin = 'model';
     if (!generated) {
       // Stessa funzione usata dal test: la risposta e' del server, e il
       // validatore delle citazioni non deve accendersi su di essa.
@@ -4058,6 +4068,7 @@ ${buildDeskInstructions(market)}`;
           avgR: Number(avgR),
         },
       });
+      deskResponseOrigin = 'server';
     }
 
     // ADDITIVO (v9, Parte 4.2/4.3): stesso flusso dell'handler, stessi gate e stesso resolver.
@@ -4082,7 +4093,11 @@ ${buildDeskInstructions(market)}`;
     );
     const proposedDirectives = shapeValidDirectives;
     // ADDITIVO (PR-B): analisi AI ancorata al fascicolo, dietro AI_DESK_EVIDENCE=1.
-    const deskAnalysisPayload = buildDeskEvidenceAnalysis(deskEvidencePack, generated);
+    const deskAnalysisPayload = buildDeskEvidenceAnalysis(
+      deskEvidencePack,
+      generated,
+      deskResponseOrigin
+    );
     const deskValidatedDirectives =
       deskAnalysisPayload && deskAnalysisPayload.available && deskAnalysisPayload.analysis
         ? deskAnalysisPayload.analysis.proposedDirectives
@@ -4193,7 +4208,8 @@ ${buildDeskInstructions(market)}`;
         tacticalAdvice: generated.tacticalAdvice,
         generatedAt: new Date().toISOString(),
         // ADDITIVO: distingue un'analisi LLM reale da un riepilogo deterministico.
-        llmUnavailable: generated.llmUnavailable === true,
+        // Deriva dalla provenienza scelta dal server, non da un campo della risposta.
+        llmUnavailable: deskResponseOrigin === 'server',
         metrics: {
           total,
           wins: wins.length,

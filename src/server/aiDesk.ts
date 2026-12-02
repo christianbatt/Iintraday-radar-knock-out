@@ -265,14 +265,27 @@ export function buildDeterministicDeskPostMortem(args: {
   };
 }
 
+/**
+ * Chi ha prodotto la risposta: il modello o il riepilogo deterministico del
+ * server. Non e' un campo della risposta — lo decide il chiamante nel punto in
+ * cui sceglie il fallback, cosi' un modello non puo' dichiararsi "del server"
+ * per evitare il controllo.
+ */
+export type DeskResponseOrigin = 'model' | 'server';
+
+/** Motivo dichiarato quando l'audit e' saltato per una risposta del server. */
+export const DESK_CITATION_SKIP_REASON =
+  'riepilogo deterministico del server: nessuna citazione del modello da verificare';
+
 /** Esito del validatore delle citazioni, nella forma che viaggia col post-mortem. */
 export interface DeskCitationAudit {
   ok: boolean;
   /**
-   * `true` quando la risposta e' generata dal server (`llmUnavailable`), non dal
-   * modello: non c'e' nulla da ancorare e l'avviso non deve accendersi. `ok`
-   * resta `true` perche' non e' una citazione non ancorata, ma il payload lo
-   * dice, cosi' "saltato" non si confonde con "verificato".
+   * `true` solo quando il chiamante dichiara che la risposta viene dal
+   * riepilogo deterministico (`DeskResponseOrigin === 'server'`): non c'e'
+   * nulla da ancorare e l'avviso non deve accendersi. `ok` resta `true` perche'
+   * non e' una citazione non ancorata, ma il payload lo dice, cosi' "saltato"
+   * non si confonde con "verificato".
    */
   skipped: boolean;
   reason: string | null;
@@ -328,14 +341,18 @@ export function deskPostMortemProse(response: unknown): string {
  *
  * Non lancia, non riscrive la risposta: se qualcosa non e' ancorato lo dice, e
  * la risposta arriva all'utente con il segnale accanto invece che liscia.
+ *
+ * Lo skip dipende dalla provenienza dichiarata dal chiamante (`origin`), non da
+ * un campo della risposta: `llmUnavailable` e' testo che il modello puo'
+ * scrivere, quindi non puo' decidere se il controllo gira. Il default e'
+ * `'model'`, cioe' la risposta si controlla.
  */
 export function auditDeskPostMortemCitations(
   pack: AiEvidencePack,
-  response: unknown
+  response: unknown,
+  origin: DeskResponseOrigin = 'model'
 ): DeskCitationAudit {
-  const text = deskPostMortemProse(response);
-  const serverGenerated = plainRecord(response)?.llmUnavailable === true;
-  if (serverGenerated) {
+  if (origin === 'server') {
     // Il riepilogo deterministico cita i totali gia' calcolati dal server, non
     // il modello: anche senza sezione `journal` nel fascicolo non e' una
     // citazione non ancorata, e l'avviso su una risposta del server sarebbe un
@@ -343,7 +360,7 @@ export function auditDeskPostMortemCitations(
     return {
       ok: true,
       skipped: true,
-      reason: 'risposta generata dal server (llmUnavailable): nessuna citazione da verificare',
+      reason: DESK_CITATION_SKIP_REASON,
       checkedChars: 0,
       citedKeys: [],
       citedNumbers: [],
@@ -351,6 +368,7 @@ export function auditDeskPostMortemCitations(
       violations: [],
     };
   }
+  const text = deskPostMortemProse(response);
   const report = validateAiReplyCitations(text, pack);
   return {
     ok: report.ok,
@@ -375,11 +393,13 @@ export function analyzeDeskEvidence(args: {
   sources: DeskEvidenceSources;
   response: unknown;
   predicateIds: readonly string[];
+  responseOrigin?: DeskResponseOrigin;
 }): DeskEvidenceAnalysis {
   return analyzeDeskEvidencePack({
     pack: buildDeskEvidencePack(args.sources),
     response: args.response,
     predicateIds: args.predicateIds,
+    responseOrigin: args.responseOrigin,
   });
 }
 
@@ -391,6 +411,8 @@ export function analyzeDeskEvidencePack(args: {
   pack: AiEvidencePack;
   response: unknown;
   predicateIds: readonly string[];
+  /** Provenienza dichiarata dal chiamante; default `'model'` (audit attivo). */
+  responseOrigin?: DeskResponseOrigin;
 }): DeskEvidenceAnalysis {
   const analysis = validateDeskAnalysis(args.response, {
     pack: args.pack,
@@ -403,7 +425,12 @@ export function analyzeDeskEvidencePack(args: {
     insufficientKeys: args.pack.insufficient.length,
     packGeneratedAt: args.pack.generatedAt,
     // Le citazioni si controllano sulla PROSA: il contratto copre claims e
-    // direttive, non la sintesi che l'utente legge per prima.
-    citationAudit: auditDeskPostMortemCitations(args.pack, args.response),
+    // direttive, non la sintesi che l'utente legge per prima. La provenienza la
+    // passa il chiamante: mai un campo della risposta.
+    citationAudit: auditDeskPostMortemCitations(
+      args.pack,
+      args.response,
+      args.responseOrigin ?? 'model'
+    ),
   };
 }
