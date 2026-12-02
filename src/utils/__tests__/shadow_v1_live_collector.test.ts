@@ -2687,3 +2687,71 @@ test('autofill: il perimetro di default unisce watchlist e registri fuori panier
   expected.add('TSM|US');
   assert.equal(targets.length, expected.size);
 });
+
+test("autofill: legge l'archivio durevole prima della freschezza e vi scrive solo i ticker raccolti", async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  const remoteBar = { t: AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1, l: 1, c: 1 };
+  const fetched: string[] = [];
+  const persisted: string[][] = [];
+  let hydrateCalls = 0;
+  const result = await runShadowV1LiveAutofill({
+    rootDir: root,
+    nowMs: AUTOFILL_NOW,
+    targets: [
+      { ticker: 'ENI.MI', market: 'EU' },
+      { ticker: 'ISP.MI', market: 'EU' },
+    ],
+    hydrateBars: async () => {
+      hydrateCalls += 1;
+      // Barra raccolta da un'altra istanza e gia' archiviata in modo durevole.
+      recordBarsForShadowV1Live('ENI.MI', 'EU', [remoteBar], AUTOFILL_NOW, {}, {
+        deferDiskSave: true,
+      });
+      return 1;
+    },
+    fetchBars: async (ticker) => {
+      fetched.push(ticker);
+      return { bars: [remoteBar] };
+    },
+    saveBars: () => {},
+    persistBars: async (entries) => {
+      persisted.push(entries.map((entry) => `${entry.ticker}|${entry.market}`));
+      return entries.length;
+    },
+  });
+
+  assert.equal(hydrateCalls, 1, 'l\'archivio durevole si legge una volta per giro');
+  assert.equal(result.restored, 1);
+  assert.deepEqual(fetched, ['ISP.MI'], 'ENI.MI fresca nell\'archivio durevole: nessuna chiamata a Yahoo');
+  assert.equal(result.skippedFresh, 1);
+  assert.deepEqual(persisted, [['ISP.MI|EU']], 'solo i ticker raccolti vanno nell\'archivio durevole');
+  assert.equal(result.persisted, 1);
+  assert.equal(loadShadowV1LiveAutofillHeartbeat(root)?.status, 'ok');
+  clearShadowV1LiveBarsForTest();
+});
+
+test("autofill: se l'archivio durevole non si scrive il giro risulta failed", async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  const result = await runShadowV1LiveAutofill({
+    rootDir: root,
+    nowMs: AUTOFILL_NOW,
+    targets: [{ ticker: 'ISP.MI', market: 'EU' }],
+    hydrateBars: async () => 0,
+    fetchBars: async () => ({
+      bars: [{ t: AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 1, l: 1, c: 1 }],
+    }),
+    saveBars: () => {},
+    persistBars: async () => {
+      throw new Error('firestore non raggiungibile');
+    },
+  });
+
+  assert.equal(result.bars, 1);
+  assert.equal(result.persisted, 0);
+  assert.equal(result.status, 'failed');
+  assert.match(String(result.error), /archivio durevole/);
+  assert.equal(loadShadowV1LiveAutofillHeartbeat(root)?.status, 'failed');
+  clearShadowV1LiveBarsForTest();
+});

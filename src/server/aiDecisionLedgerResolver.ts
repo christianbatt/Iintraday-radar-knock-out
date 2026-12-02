@@ -12,6 +12,9 @@
  *   si registra nessun timer e non si tocca il disco.
  * - si risolvono il mese corrente e quello precedente: una riga scritta prima
  *   di mezzanotte UTC vive nel file del mese prima.
+ * - prima di ogni giro si rilegge l'archivio durevole delle barre: su Cloud Run
+ *   il disco è effimero, quindi un giro su un'istanza diversa da quella che ha
+ *   raccolto le barre vedrebbe solo `bars.json` locale (spesso vuoto o vecchio).
  * - non lancia mai: un errore di I/O torna nel risultato e resta nei log.
  */
 
@@ -25,6 +28,7 @@ import {
   resolveLedger,
 } from './aiDecisionLedgerStore';
 import { SHADOW_V1_LIVE_BARS_PATH } from './shadowV1LiveCollector';
+import { hydrateShadowV1LiveBarsFromFirestore } from './shadowFirestoreSync';
 import { loadShadowV1LiveBarsByTicker } from './aiTradeCostBars';
 
 export const AI_DECISION_LEDGER_RESOLVE_ENV = 'AI_DECISION_LEDGER_RESOLVE';
@@ -101,7 +105,7 @@ export function resolveLedgerOnDisk(input: { rootDir: string; nowMs: number }): 
 
 export interface AiDecisionLedgerResolverHandle {
   /** Esegue un giro adesso (usato dai test e da un trigger manuale). */
-  runOnce(): LedgerResolveResult | null;
+  runOnce(): Promise<LedgerResolveResult | null>;
   stop(): void;
 }
 
@@ -119,6 +123,11 @@ export function registerAiDecisionLedgerResolver(args: {
     clearInterval: (id: unknown) => void;
   };
   onRun?: (result: LedgerResolveResult) => void;
+  /**
+   * Riporta in RAM/disco le barre durevoli prima del giro (default: Firestore).
+   * Iniettabile nei test; senza adapter non fa I/O.
+   */
+  refreshBars?: (nowMs: number) => Promise<number>;
 }): AiDecisionLedgerResolverHandle | null {
   if (!isAiDecisionLedgerResolveEnabled(args.env)) return null;
   const now = args.now ?? (() => Date.now());
@@ -138,11 +147,25 @@ export function registerAiDecisionLedgerResolver(args: {
   };
 
   let running = false;
-  const runOnce = (): LedgerResolveResult | null => {
+  const refreshBars =
+    args.refreshBars ?? ((nowMs: number) => hydrateShadowV1LiveBarsFromFirestore(nowMs));
+
+  const runOnce = async (): Promise<LedgerResolveResult | null> => {
     if (running) return null;
     running = true;
     try {
-      const result = resolveLedgerOnDisk({ rootDir: args.rootDir, nowMs: now() });
+      const nowMs = now();
+      // Le barre durevoli sono un extra: se la lettura fallisce il giro si fa
+      // comunque sulle barre già presenti, invece di saltare la risoluzione.
+      try {
+        await refreshBars(nowMs);
+      } catch (err) {
+        console.warn(
+          '[AI Decision Ledger] barre durevoli non lette:',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+      const result = resolveLedgerOnDisk({ rootDir: args.rootDir, nowMs });
       args.onRun?.(result);
       return result;
     } finally {
@@ -150,6 +173,8 @@ export function registerAiDecisionLedgerResolver(args: {
     }
   };
 
-  const id = timers.setInterval(runOnce, intervalMs);
+  const id = timers.setInterval(() => {
+    void runOnce();
+  }, intervalMs);
   return { runOnce, stop: () => timers.clearInterval(id) };
 }

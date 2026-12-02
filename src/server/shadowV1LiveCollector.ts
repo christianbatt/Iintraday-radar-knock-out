@@ -315,6 +315,25 @@ export function barsForShadowV1Live(ticker: string, market: Market): ShadowV1Liv
   return entry ? entry.bars.map((b) => ({ ...b })) : [];
 }
 
+/**
+ * Copia dell'archivio di un singolo ticker, o `null` se non ha barre.
+ * Serve a chi deve scrivere l'archivio durevole (autofill) senza scorrere tutti
+ * i ticker in RAM come fa `getShadowV1ActiveBarsEntries`.
+ */
+export function getShadowV1LiveBarsEntry(
+  ticker: string,
+  market: Market
+): ActiveBarsCacheEntry | null {
+  const entry = barsByTicker.get(barsKey(ticker, market));
+  if (!entry || entry.bars.length === 0) return null;
+  return {
+    ticker: entry.ticker,
+    market: entry.market,
+    updatedAt: entry.updatedAt,
+    bars: entry.bars.map((b) => ({ ...b })),
+  };
+}
+
 /** Barre chiuse disponibili in RAM per i ticker con posizioni attive. */
 export function getShadowV1ActiveBarsEntries(tickers: ReadonlySet<string>): ActiveBarsCacheEntry[] {
   if (tickers.size === 0) return [];

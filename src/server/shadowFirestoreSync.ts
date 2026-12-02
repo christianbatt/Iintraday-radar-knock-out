@@ -71,6 +71,13 @@ export const SHADOW_V1_DIAGNOSTICS_DOC = '_system/shadow_v1_live/meta/scan_diagn
 export const SHADOW_V1_NEAR_MISS_SUMMARY_DOC = '_system/shadow_v1_live/meta/near_miss_summary';
 export const SHADOW_V1_LIVE_MARKS_DOC = '_system/shadow_v1_live/meta/live_marks';
 export const SHADOW_V1_ACTIVE_BARS_DOC = '_system/shadow_v1_live/meta/active_bars';
+/** Archivio durevole delle barre 5m: un documento per ticker/mercato. */
+export const SHADOW_V1_LIVE_BARS_COLLECTION = '_system/shadow_v1_live/bars';
+/**
+ * Barre tenute per documento: la stessa finestra dell'archivio in RAM, non le
+ * 250 di `active_bars` (quelle servono solo ai ticker con posizioni aperte).
+ */
+export const SHADOW_V1_LIVE_BARS_DOC_MAX = 600;
 export const SHADOW_V2_SIGNALS_COLLECTION = '_system/shadow_v2/signals';
 export const SHADOW_V2_SUMMARY_DOC = '_system/shadow_v2/meta/summary';
 
@@ -614,6 +621,129 @@ export async function syncShadowV1ActiveBarsToFirestore(
   );
 }
 
+/**
+ * Percorso del documento durevole delle barre di un ticker.
+ *
+ * Stessa chiave (`ticker|market`) usata dall'archivio in RAM e da `bars.json`:
+ * l'id del documento è l'hash, così ticker con caratteri speciali restano validi.
+ */
+export function shadowV1LiveBarsDocPath(ticker: string, market: 'EU' | 'US'): string {
+  return `${SHADOW_V1_LIVE_BARS_COLLECTION}/${shadowDocIdForKey(`${ticker}|${market}`)}`;
+}
+
+/**
+ * Scrive l'archivio durevole delle barre (un documento per ticker/mercato).
+ *
+ * L'autofill la chiama dopo l'unico flush del giro, sui soli ticker per cui
+ * sono arrivate barre nuove: senza questo, le barre raccolte restano su un
+ * disco effimero e non sopravvivono né a un riavvio né a un'altra istanza.
+ * Il diff cache evita di riscrivere un documento già identico. Ritorna il
+ * numero di documenti scritti; su timeout o errore non lancia.
+ */
+export async function syncShadowV1LiveBarsToFirestore(
+  entries: readonly ActiveBarsCacheEntry[]
+): Promise<number> {
+  const adapter = activeAdapter;
+  if (!adapter || entries.length === 0) return 0;
+
+  const toWrite: Array<{ path: string; data: Record<string, unknown>; hash: string }> = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry.ticker !== 'string' || !Array.isArray(entry.bars)) continue;
+    if (entry.market !== 'EU' && entry.market !== 'US') continue;
+    if (entry.bars.length === 0) continue;
+    const docPath = shadowV1LiveBarsDocPath(entry.ticker, entry.market);
+    const payload = {
+      version: 1,
+      ticker: entry.ticker,
+      market: entry.market,
+      updatedAt: entry.updatedAt,
+      bars: entry.bars
+        .slice(-SHADOW_V1_LIVE_BARS_DOC_MAX)
+        .map((bar) => ({ t: bar.t, o: bar.o, h: bar.h, l: bar.l, c: bar.c })),
+    };
+    const hash = hashPayload(payload);
+    if (syncedHashByPath.get(docPath) === hash) continue;
+    toWrite.push({ path: docPath, data: payload, hash });
+  }
+  if (toWrite.length === 0) return 0;
+
+  let written = 0;
+  await enqueueFirestoreWrite(async () => {
+    try {
+      const ok = await withTimeout(
+        adapter
+          .batchSetDocs(toWrite.map((item) => ({ path: item.path, data: item.data })))
+          .then(() => true),
+        'sync V1 bars'
+      );
+      if (ok) {
+        for (const item of toWrite) syncedHashByPath.set(item.path, item.hash);
+        written = toWrite.length;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[Shadow Firestore] sync V1 bars non riuscito: ${msg}`);
+    }
+  });
+  return written;
+}
+
+/**
+ * Riporta in RAM (e su `bars.json` quando il collector è registrato) le barre
+ * dell'archivio durevole. Serve sia all'avvio del server sia all'autofill e al
+ * resolver: una barra raccolta da un'altra istanza entra nel giro locale solo
+ * così. Ritorna il numero di ticker idratati; senza adapter non fa I/O.
+ */
+export async function hydrateShadowV1LiveBarsFromFirestore(
+  nowMs: number = Date.now(),
+  options: {
+    env?: Record<string, string | undefined>;
+    /** Iniettabile nei test; di default usa `recordBarsForShadowV1Live`. */
+    seedBars?: (
+      ticker: string,
+      market: 'EU' | 'US',
+      bars: readonly ShadowV1LiveBar[],
+      nowMs: number
+    ) => void;
+  } = {}
+): Promise<number> {
+  const adapter = activeAdapter;
+  if (!adapter) return 0;
+
+  let docs: Array<{ id: string; data: Record<string, unknown> }> = [];
+  try {
+    docs =
+      (await withTimeout(
+        adapter.listDocs(SHADOW_V1_LIVE_BARS_COLLECTION),
+        'hydrate V1 bars'
+      )) ?? [];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[Shadow Firestore] hydrate V1 bars non riuscito: ${msg}`);
+    return 0;
+  }
+
+  const env = options.env ?? process.env;
+  const seedBars =
+    options.seedBars ??
+    ((ticker: string, market: 'EU' | 'US', bars: readonly ShadowV1LiveBar[], ts: number) =>
+      recordBarsForShadowV1Live(ticker, market, bars, ts, env, { deferDiskSave: true }));
+
+  let restored = 0;
+  for (const doc of docs) {
+    const data = doc.data as { ticker?: unknown; market?: unknown; bars?: unknown };
+    if (typeof data.ticker !== 'string' || data.ticker.length === 0) continue;
+    if (data.market !== 'EU' && data.market !== 'US') continue;
+    if (!Array.isArray(data.bars) || data.bars.length === 0) continue;
+    seedBars(data.ticker, data.market, data.bars as ShadowV1LiveBar[], nowMs);
+    restored += 1;
+  }
+  // Solo con il seeding di default il disco è di questo processo: chi inietta
+  // `seedBars` gestisce da sé la persistenza.
+  if (restored > 0 && !options.seedBars) flushShadowV1LiveBarsToDisk();
+  return restored;
+}
+
 export async function syncShadowV2ToFirestore(
   records: readonly ShadowV2Record[],
   summary: ShadowV2Summary | null
@@ -646,6 +776,8 @@ export interface HydrationReport {
   v2SignalsMerged: number;
   diagnosticsRestored: boolean;
   activeBarsRestored: number;
+  /** Ticker ripristinati dall'archivio durevole completo (non solo posizioni aperte). */
+  v1BarsRestored: number;
 }
 
 export async function hydrateAllShadowStateFromFirestore(
@@ -668,6 +800,7 @@ export async function hydrateAllShadowStateFromFirestore(
     v2SignalsMerged: 0,
     diagnosticsRestored: false,
     activeBarsRestored: 0,
+    v1BarsRestored: 0,
   };
 
   const adapter = activeAdapter;
@@ -850,6 +983,20 @@ export async function hydrateAllShadowStateFromFirestore(
       }
     }
 
+    // 5b. Archivio durevole completo delle barre (un documento per ticker):
+    // riporta anche i ticker senza posizioni aperte, che `active_bars` non
+    // copre. Senza questo un riavvio riparte dalle sole barre di Yahoo.
+    report.v1BarsRestored = await hydrateShadowV1LiveBarsFromFirestore(nowMs, {
+      seedBars,
+    });
+    if (report.v1BarsRestored > 0 && !options.seedV1Bars) {
+      if (options.activeBarsPath) {
+        saveShadowV1LiveBarsToDisk(options.activeBarsPath);
+      } else {
+        flushShadowV1LiveBarsToDisk();
+      }
+    }
+
     // 6. Shadow V2 signals & summary
     const v2SignalsPath = path.join(rootDir, 'artifacts', 'shadow_v2', 'signals.jsonl');
     const v2SummaryPath = path.join(rootDir, 'artifacts', 'shadow_v2', 'summary.json');
@@ -888,7 +1035,7 @@ export async function hydrateAllShadowStateFromFirestore(
     }
 
     console.log(
-      `[Shadow Firestore] Idratazione completata — V1-live: ${report.v1SignalsMerged} (locale ${report.v1SignalsLocal}, cloud ${report.v1SignalsRemote}) | Near-Miss: ${report.v1NearMissMerged} | Scartati: ${report.v1RejectedMerged} | V2: ${report.v2SignalsMerged} (locale ${report.v2SignalsLocal}, cloud ${report.v2SignalsRemote})`
+      `[Shadow Firestore] Idratazione completata — V1-live: ${report.v1SignalsMerged} (locale ${report.v1SignalsLocal}, cloud ${report.v1SignalsRemote}) | Near-Miss: ${report.v1NearMissMerged} | Scartati: ${report.v1RejectedMerged} | Barre: ${report.v1BarsRestored} ticker | V2: ${report.v2SignalsMerged} (locale ${report.v2SignalsLocal}, cloud ${report.v2SignalsRemote})`
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

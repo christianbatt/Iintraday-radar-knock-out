@@ -15,6 +15,11 @@
  *   giro risponde `closed` senza chiamare Yahoo.
  * - un ticker la cui ultima barra copre già l'ultima candela chiusa viene
  *   saltato (`skippedFresh`), così un tick ripetuto non consuma quota.
+ * - le barre raccolte vanno nell'archivio durevole (Firestore, un documento per
+ *   ticker) oltre che su `bars.json`: su Cloud Run il disco è effimero e il
+ *   processo scala a zero, quindi un tick di un'istanza deve essere leggibile
+ *   dal resolver di un'altra e sopravvivere ai riavvii. Il giro idrata prima di
+ *   decidere la freschezza e scrive dopo l'unico flush, solo i ticker raccolti.
  * - non lancia mai: gli errori finiscono nel risultato e nell'heartbeat.
  */
 
@@ -30,6 +35,7 @@ import type { SessionMarket } from '../utils/sessionClose';
 import {
   barsForShadowV1Live,
   fetchYahooMissingBarsForShadowV1Live,
+  getShadowV1LiveBarsEntry,
   isShadowV1LiveCollectEnabled,
   recordBarsForShadowV1Live,
   saveShadowV1LiveBarsToDisk,
@@ -37,6 +43,11 @@ import {
   SHADOW_V1_LIVE_BARS_PATH,
   type Market,
 } from './shadowV1LiveCollector';
+import {
+  hydrateShadowV1LiveBarsFromFirestore,
+  syncShadowV1LiveBarsToFirestore,
+  type ActiveBarsCacheEntry,
+} from './shadowFirestoreSync';
 
 export const SHADOW_V1_LIVE_AUTOFILL_ENV = 'SHADOW_V1_LIVE_AUTOFILL';
 export const SHADOW_V1_LIVE_AUTOFILL_PATH = '/api/shadow/v1-live/collect';
@@ -80,6 +91,10 @@ export interface AutofillRunResult {
   fetched: number;
   bars: number;
   skippedFresh: number;
+  /** Ticker riportati in RAM dall'archivio durevole prima del giro. */
+  restored: number;
+  /** Documenti scritti nell'archivio durevole per i ticker raccolti. */
+  persisted: number;
   failed: number;
   errors: string[];
   error: string | null;
@@ -134,6 +149,8 @@ function writeHeartbeat(rootDir: string, result: AutofillRunResult): void {
           fetched: result.fetched,
           bars: result.bars,
           skippedFresh: result.skippedFresh,
+          restored: result.restored,
+          persisted: result.persisted,
           failed: result.failed,
           errors: result.errors,
           error: result.error,
@@ -173,6 +190,10 @@ export async function runShadowV1LiveAutofill(input: {
   targets?: readonly AutofillTarget[];
   fetchBars?: AutofillFetch;
   saveBars?: (barsPath: string) => void;
+  /** Idratazione dell'archivio durevole (default: Firestore). */
+  hydrateBars?: (nowMs: number) => Promise<number>;
+  /** Scrittura dell'archivio durevole (default: Firestore). */
+  persistBars?: (entries: readonly ActiveBarsCacheEntry[]) => Promise<number>;
 }): Promise<AutofillRunResult> {
   const markets = getActiveMarketsAt(input.nowMs);
   const result: AutofillRunResult = {
@@ -183,6 +204,8 @@ export async function runShadowV1LiveAutofill(input: {
     fetched: 0,
     bars: 0,
     skippedFresh: 0,
+    restored: 0,
+    persisted: 0,
     failed: 0,
     errors: [],
     error: null,
@@ -207,7 +230,21 @@ export async function runShadowV1LiveAutofill(input: {
     (async (ticker, market, fromMs, toMs, nowMs) =>
       fetchYahooMissingBarsForShadowV1Live(ticker, market, fromMs, toMs, nowMs));
   const saveBars = input.saveBars ?? saveShadowV1LiveBarsToDisk;
+  const hydrateBars =
+    input.hydrateBars ?? ((nowMs: number) => hydrateShadowV1LiveBarsFromFirestore(nowMs));
+  const persistBars =
+    input.persistBars ??
+    ((entries: readonly ActiveBarsCacheEntry[]) => syncShadowV1LiveBarsToFirestore(entries));
   const activeSet = new Set<SessionMarket>(markets);
+  // Barre raccolte da altre istanze: senza questa lettura il controllo di
+  // freschezza ripartirebbe da zero e riscaricherebbe candele già archiviate.
+  try {
+    result.restored = await hydrateBars(input.nowMs);
+  } catch (err) {
+    result.errors.push(
+      `archivio durevole (lettura): ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
   const boundaryMs = Math.floor(input.nowMs / SHADOW_V1_LIVE_BAR_MS) * SHADOW_V1_LIVE_BAR_MS;
   const lastClosedBarMs = boundaryMs - SHADOW_V1_LIVE_BAR_MS;
 
@@ -216,6 +253,7 @@ export async function runShadowV1LiveAutofill(input: {
       activeSet.has(target.market)
     );
     result.tickers = targets.length;
+    const touched: AutofillTarget[] = [];
 
     for (const target of targets) {
       const lastBar = barsForShadowV1Live(target.ticker, target.market).at(-1);
@@ -236,6 +274,7 @@ export async function runShadowV1LiveAutofill(input: {
         });
         result.fetched += 1;
         result.bars += fetched.bars.length;
+        touched.push(target);
       } catch (err) {
         result.failed += 1;
         result.errors.push(
@@ -247,6 +286,23 @@ export async function runShadowV1LiveAutofill(input: {
     // Un solo flush per l'intero giro: niente scritture per ticker.
     if (result.bars > 0) {
       saveBars(path.join(input.rootDir, SHADOW_V1_LIVE_BARS_PATH));
+    }
+
+    // Archivio durevole: solo i ticker raccolti in questo giro (i freschi non
+    // hanno nulla di nuovo da scrivere). Se non si scrive, il giro non è
+    // durevole e va detto: è proprio ciò che mancava su Cloud Run.
+    const entries = touched
+      .map((target) => getShadowV1LiveBarsEntry(target.ticker, target.market))
+      .filter((entry): entry is ActiveBarsCacheEntry => entry !== null);
+    if (entries.length > 0) {
+      try {
+        result.persisted = await persistBars(entries);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        result.errors.push(`archivio durevole (scrittura): ${message}`);
+        result.status = 'failed';
+        result.error = `archivio durevole non aggiornato: ${message}`;
+      }
     }
   } catch (err) {
     result.status = 'failed';
@@ -278,6 +334,8 @@ export interface AutofillRouteOptions {
   targets?: readonly AutofillTarget[];
   fetchBars?: AutofillFetch;
   saveBars?: (barsPath: string) => void;
+  hydrateBars?: (nowMs: number) => Promise<number>;
+  persistBars?: (entries: readonly ActiveBarsCacheEntry[]) => Promise<number>;
 }
 
 /**
@@ -306,6 +364,8 @@ export function registerShadowV1LiveAutofillRoute(
       ...(options.targets ? { targets: options.targets } : {}),
       ...(options.fetchBars ? { fetchBars: options.fetchBars } : {}),
       ...(options.saveBars ? { saveBars: options.saveBars } : {}),
+      ...(options.hydrateBars ? { hydrateBars: options.hydrateBars } : {}),
+      ...(options.persistBars ? { persistBars: options.persistBars } : {}),
     });
     inFlight = run;
     void run
@@ -338,6 +398,8 @@ export function registerShadowV1LiveAutofillRoute(
         ...(options.targets ? { targets: options.targets } : {}),
         ...(options.fetchBars ? { fetchBars: options.fetchBars } : {}),
         ...(options.saveBars ? { saveBars: options.saveBars } : {}),
+        ...(options.hydrateBars ? { hydrateBars: options.hydrateBars } : {}),
+        ...(options.persistBars ? { persistBars: options.persistBars } : {}),
       }),
   };
 }

@@ -901,7 +901,7 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
     cleanup();
   });
 
-  it('il timer registrato esegue un giro e stop lo cancella', () => {
+  it('il timer registrato esegue un giro e stop lo cancella', async () => {
     seed([input()]);
     const seen: { tick: (() => void) | null; intervalMs: number } = {
       tick: null,
@@ -927,7 +927,7 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
     assert.ok(handle);
     assert.equal(seen.intervalMs, AI_DECISION_LEDGER_RESOLVE_INTERVAL_MS);
     assert.ok(seen.tick);
-    seen.tick?.();
+    await seen.tick?.();
     assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 1);
     handle.stop();
     assert.equal(cleared, 1);

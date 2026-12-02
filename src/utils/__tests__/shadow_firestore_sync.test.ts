@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { summarizeShadowV2, type ShadowV2Record } from '../../knowledge/shadowV2';
 import {
+  barsForShadowV1Live,
   clearShadowV1LiveBarsForTest,
   createObserveHandler,
   recordBarsForShadowV1Live,
@@ -22,12 +23,16 @@ import {
   SHADOW_V1_ACTIVE_BARS_DOC,
   SHADOW_V1_DIAGNOSTICS_DOC,
   SHADOW_V1_LIVE_MARKS_DOC,
+  SHADOW_V1_LIVE_BARS_COLLECTION,
   SHADOW_V1_NEAR_MISS_COLLECTION,
   SHADOW_V1_SIGNALS_COLLECTION,
   SHADOW_V2_SIGNALS_COLLECTION,
   SHADOW_V2_SUMMARY_DOC,
   flushPendingShadowFirestoreSync,
   hydrateAllShadowStateFromFirestore,
+  hydrateShadowV1LiveBarsFromFirestore,
+  shadowV1LiveBarsDocPath,
+  syncShadowV1LiveBarsToFirestore,
   mergeShadowV2RecordsMonotone,
   mergeV1LiveRecordsMonotone,
   resetShadowFirestoreSyncForTest,
@@ -294,6 +299,15 @@ test('idratazione all avvio ripristina V1-live (aperti+chiusi), Near-Miss, Diagn
         },
       ],
     });
+    // Archivio durevole completo: un ticker senza posizioni aperte, che
+    // `active_bars` non copre. Deve tornare in RAM al riavvio.
+    adapter.docs.set(shadowV1LiveBarsDocPath('ASML.AS', 'EU'), {
+      version: 1,
+      ticker: 'ASML.AS',
+      market: 'EU',
+      updatedAt: nowMs - 300_000,
+      bars: [{ t: v1Open.decidedAtMs + 300_000, o: 600, h: 605, l: 599, c: 604 }],
+    });
 
     const v2Closed = sampleV2Record({ id: 'v2-closed', status: 'RESOLVED', outcome: 'TARGET_1', rNet: 1.9 });
     const v2Open = sampleV2Record({
@@ -340,7 +354,8 @@ test('idratazione all avvio ripristina V1-live (aperti+chiusi), Near-Miss, Diagn
     assert.equal(report.v2SignalsMerged, 3);
     assert.equal(report.diagnosticsRestored, true);
     assert.equal(report.activeBarsRestored, 1);
-    assert.deepEqual(seededTickers, ['SAP.DE']);
+    assert.equal(report.v1BarsRestored, 1, 'archivio durevole dei ticker non aperti ripristinato');
+    assert.deepEqual(seededTickers, ['SAP.DE', 'ASML.AS']);
 
     const restoredV1 = loadRecords(path.join(tmpRoot, SHADOW_V1_LIVE_SIGNALS_PATH)).records;
     assert.equal(restoredV1.length, 2);
@@ -365,6 +380,82 @@ test('idratazione all avvio ripristina V1-live (aperti+chiusi), Near-Miss, Diagn
     clearShadowV1LiveBarsForTest();
     resetShadowFirestoreSyncForTest();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
+
+test('archivio durevole barre: un documento per ticker, dedupe su documento identico', async () => {
+  resetShadowFirestoreSyncForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  setShadowFirestoreAdapter(adapter);
+  try {
+    const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+    const bars = Array.from({ length: 300 }, (_, i) => ({
+      t: now - (300 - i) * SHADOW_V1_LIVE_BAR_MS,
+      o: 100,
+      h: 101,
+      l: 99,
+      c: 100.5,
+    }));
+    const entries = [
+      { ticker: 'ENI.MI', market: 'EU' as const, updatedAt: now, bars },
+      { ticker: 'NVDA', market: 'US' as const, updatedAt: now, bars: bars.slice(-2) },
+    ];
+
+    const written = await syncShadowV1LiveBarsToFirestore(entries);
+    assert.equal(written, 2);
+    assert.equal(
+      [...adapter.docs.keys()].filter((k) => k.startsWith(`${SHADOW_V1_LIVE_BARS_COLLECTION}/`)).length,
+      2,
+      'un documento per ticker/mercato, non un documento unico'
+    );
+    const doc = adapter.docs.get(shadowV1LiveBarsDocPath('ENI.MI', 'EU'));
+    assert.ok(doc);
+    assert.equal(doc?.ticker, 'ENI.MI');
+    assert.equal((doc?.bars as unknown[]).length, 300, 'la finestra completa, non le 250 di active_bars');
+
+    const again = await syncShadowV1LiveBarsToFirestore(entries);
+    assert.equal(again, 0, 'documento identico non riscritto');
+    assert.equal(adapter.writeCalls, 1, 'una sola scrittura batch per il giro');
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: idratazione in RAM delle barre scritte da un\'altra istanza', async () => {
+  resetShadowFirestoreSyncForTest();
+  clearShadowV1LiveBarsForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  setShadowFirestoreAdapter(adapter);
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  const bars = [
+    { t: now - 2 * SHADOW_V1_LIVE_BAR_MS, o: 100, h: 101, l: 99, c: 100.5 },
+    { t: now - SHADOW_V1_LIVE_BAR_MS, o: 100.5, h: 102, l: 100, c: 101.8 },
+  ];
+  adapter.docs.set(shadowV1LiveBarsDocPath('ZUR.MI', 'EU'), {
+    version: 1,
+    ticker: 'ZUR.MI',
+    market: 'EU',
+    updatedAt: now,
+    bars: structuredClone(bars),
+  });
+  // Documento malformato: scartato senza far fallire l'idratazione.
+  adapter.docs.set(`${SHADOW_V1_LIVE_BARS_COLLECTION}/rotto`, { ticker: 42, bars: [] });
+
+  try {
+    assert.equal(barsForShadowV1Live('ZUR.MI', 'EU').length, 0);
+    const restored = await hydrateShadowV1LiveBarsFromFirestore(now);
+    assert.equal(restored, 1);
+    assert.deepEqual(
+      barsForShadowV1Live('ZUR.MI', 'EU').map((b) => b.t),
+      bars.map((b) => b.t),
+      'le barre di un\'altra istanza entrano nell\'archivio locale'
+    );
+    assert.equal(barsForShadowV1Live('ZUR.MI', 'EU')[1].c, 101.8);
+  } finally {
+    clearShadowV1LiveBarsForTest();
+    resetShadowFirestoreSyncForTest();
   }
 });
 
@@ -722,6 +813,7 @@ test('idratazione V1 serializza la scrittura locale in coda evitando race con ob
     assert.ok(merged.some((r) => r.key === remoteRec.key && r.status === 'TARGET'));
     assert.ok(merged.some((r) => r.ticker === 'NVDA' && r.status === 'PENDING_FILL'));
     assert.equal(report.activeBarsRestored, 1);
+    assert.equal(report.v1BarsRestored, 0, 'nessun archivio durevole in questo scenario');
     const barsFile = path.join(tmpRoot, 'artifacts', 'shadow_v1_live', 'active_bars.json');
     assert.ok(fs.existsSync(barsFile), 'active_bars.json deve essere flushato su disco dopo idratazione');
   } finally {
