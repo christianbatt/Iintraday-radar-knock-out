@@ -23,6 +23,7 @@
 import path from 'node:path';
 import { utcDayOfMs } from '../knowledge/aiDecisionLedger';
 import type { AiDecisionAction, AiDecisionAbstainReason } from '../knowledge/aiDecisionLedger';
+import { listArchivePaths, mergeRecordFiles } from './shadowV1LiveRetention';
 import { loadNearMissRecords, SHADOW_V1_NEAR_MISS_PATH } from './shadowV1LiveNearMiss';
 import { loadRejectedRecords, SHADOW_V1_REJECTED_PATH } from './shadowV1LiveRejected';
 import { loadRecords, SHADOW_V1_LIVE_SIGNALS_PATH } from './shadowV1LiveStore';
@@ -77,7 +78,6 @@ export interface LedgerWriterResult {
   duplicates: number;
   skippedNoSetup: number;
   skippedAmbiguous: number;
-  skippedStale: number;
   invalid: number;
   errors: number;
 }
@@ -131,7 +131,10 @@ function collectSessionSetups(rootDir: string, nowMs: number): Map<string, Sessi
   };
 
   try {
-    const { records } = loadRecords(path.join(rootDir, SHADOW_V1_LIVE_SIGNALS_PATH));
+    // File attivo + archivi mensili: un setup emesso a cavallo del mese (ultima
+    // seduta del mese, registrazione dopo mezzanotte UTC) vive nell'archivio.
+    const signalsPath = path.join(rootDir, SHADOW_V1_LIVE_SIGNALS_PATH);
+    const { records } = mergeRecordFiles([signalsPath, ...listArchivePaths(signalsPath)], loadRecords);
     for (const record of records) {
       if (!isSetupShape(record)) continue;
       // I record emessi usano `entry`/`stop`/`target`, non `entryLevel`.
@@ -275,7 +278,6 @@ export function recordScanDecisionsInLedger(args: {
     duplicates: 0,
     skippedNoSetup: 0,
     skippedAmbiguous: 0,
-    skippedStale: 0,
     invalid: 0,
     errors: 0,
   };
@@ -305,10 +307,7 @@ export function recordScanDecisionsInLedger(args: {
       continue;
     }
     const setup = bucket[0];
-    if (!recent(setup.decidedAtMs, args.nowMs)) {
-      result.skippedStale += 1;
-      continue;
-    }
+    // `collectSessionSetups` ha già filtrato per età: qui il setup è corrente.
     const det = detActionOf(setup);
     const runId = entry.runId ?? args.runId;
     // Le due righe dello stesso candidato vanno in un solo append: una lettura

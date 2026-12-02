@@ -761,4 +761,55 @@ describe('aiDecisionLedger — scrittore dalla scansione', () => {
     assert.equal(det.target1Level, 101);
     cleanupRoot();
   });
+  it('trova nell archivio mensile il setup emesso a cavallo del mese', () => {
+    cleanupRoot();
+    const liveDir = path.join(root, 'artifacts', 'shadow_v1_live');
+    fs.mkdirSync(liveDir, { recursive: true });
+    const decided = Date.UTC(2026, 10, 30, 21, 30); // ultima seduta US di novembre
+    const sessionClose = Date.UTC(2026, 10, 30, 22, 0);
+    const archived = {
+      v: 1,
+      key: 'ENI.MI|LONG|100|99',
+      ticker: 'ENI.MI',
+      market: 'EU',
+      direction: 'LONG',
+      entry: 100,
+      stop: 99,
+      target: 101,
+      decidedAtMs: decided,
+      sessionCloseMs: sessionClose,
+      firstSeenAtMs: decided,
+      updatedAtMs: decided,
+      status: 'OPEN',
+      r: null,
+      reason: null,
+      fillBarTs: null,
+      exitBarTs: null,
+      exitPrice: null,
+      selectedLeverage: 5,
+      moduleVersion: 'shadowV1Live@3',
+      source: 'server-scanner',
+    };
+    fs.writeFileSync(path.join(liveDir, 'signals-2026-11.jsonl'), JSON.stringify(archived));
+    // Scansione dopo mezzanotte UTC: il file attivo è già del mese nuovo e vuoto.
+    fs.writeFileSync(path.join(liveDir, 'signals.jsonl'), '');
+
+    const result = recordScanDecisionsInLedger({
+      entries: [entry()],
+      runId: 'run-1',
+      nowMs: Date.UTC(2026, 11, 1, 0, 30),
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_ENV]: '1' },
+    });
+    assert.equal(result.skippedNoSetup, 0);
+    assert.equal(result.written, 2);
+
+    const loaded = loadDecisionRecords(
+      path.join(root, 'artifacts', 'ai_decision_ledger', 'decisions-2026-11.jsonl')
+    );
+    assert.equal(loaded.rows.length, 2);
+    assert.equal(loaded.rows[0].sessionDate, '2026-11-30');
+    assert.equal(loaded.rows[0].selectedLeverage, 5);
+    cleanupRoot();
+  });
 });
