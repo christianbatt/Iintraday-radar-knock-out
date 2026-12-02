@@ -27,7 +27,7 @@ import { loadNearMissRecords, SHADOW_V1_NEAR_MISS_PATH } from './shadowV1LiveNea
 import { loadRejectedRecords, SHADOW_V1_REJECTED_PATH } from './shadowV1LiveRejected';
 import { loadRecords, SHADOW_V1_LIVE_SIGNALS_PATH } from './shadowV1LiveStore';
 import {
-  appendDecisionRecord,
+  appendDecisionRecords,
   decisionLedgerPath,
   type AiDecisionRecordInput,
 } from './aiDecisionLedgerStore';
@@ -311,21 +311,26 @@ export function recordScanDecisionsInLedger(args: {
     }
     const det = detActionOf(setup);
     const runId = entry.runId ?? args.runId;
-    for (const row of [
+    // Le due righe dello stesso candidato vanno in un solo append: una lettura
+    // e una riscrittura del file, non due.
+    const pair = [
       decisionInput({ arm: 'ai', action: ai.action, reason: ai.reason, setup, entry, runId }),
       decisionInput({ arm: 'det', action: det.action, reason: det.reason, setup, entry, runId }),
-    ]) {
-      try {
-        const written = appendDecisionRecord(
-          decisionLedgerPath(rootDir, row.sessionDate.slice(0, 7)),
-          { record: row, createdAtMs: args.nowMs }
-        );
-        if (written.ok) result.written += 1;
-        else if (written.reason.includes('già registrata')) result.duplicates += 1;
-        else result.invalid += 1;
-      } catch {
+    ];
+    try {
+      const appended = appendDecisionRecords(
+        decisionLedgerPath(rootDir, pair[0].sessionDate.slice(0, 7)),
+        pair.map((row) => ({ record: row, createdAtMs: args.nowMs }))
+      );
+      if (!appended.ok) {
         result.errors += 1;
+        continue;
       }
+      result.written += appended.written.length;
+      result.duplicates += appended.duplicates;
+      result.invalid += appended.invalid.length;
+    } catch {
+      result.errors += 1;
     }
   }
   return result;

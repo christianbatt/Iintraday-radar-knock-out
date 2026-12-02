@@ -222,23 +222,73 @@ export function loadDecisionRecords(filePath: string): LedgerFileLoad<AiDecision
 }
 
 /** Aggiunge una decisione in coda, con il `prevHash` dell'ultima riga valida. */
-export function appendDecisionRecord(
+export type AppendDecisionRecordsResult =
+  | {
+      ok: true;
+      /** Righe effettivamente scritte, nell'ordine in cui sono state concatenate. */
+      written: AiDecisionRecord[];
+      duplicates: number;
+      /** Motivi degli input scartati (fuori schema, oltre il tetto righe). */
+      invalid: string[];
+    }
+  | { ok: false; reason: string };
+
+/**
+ * Appende più decisioni con UNA sola riscrittura del file: si legge una volta,
+ * si concatena la catena in memoria, si scrive una volta. È la via per le due
+ * righe (ai e det) dello stesso candidato: due chiamate a
+ * `appendDecisionRecord` leggerebbero e riscriverebbero il file due volte.
+ */
+export function appendDecisionRecords(
   filePath: string,
-  input: { record: AiDecisionRecordInput; createdAtMs: number }
-): { ok: true; record: AiDecisionRecord } | { ok: false; reason: string } {
+  inputs: ReadonlyArray<{ record: AiDecisionRecordInput; createdAtMs: number }>
+): AppendDecisionRecordsResult {
   const loaded = loadDecisionRecords(filePath);
   if (loaded.rows.length >= AI_DECISION_LEDGER_MAX_ROWS) {
     return { ok: false, reason: `ledger oltre ${AI_DECISION_LEDGER_MAX_ROWS} righe: archiviare prima di appendere` };
   }
-  const prevHash = loaded.rows.length > 0 ? loaded.rows[loaded.rows.length - 1].rowHash : null;
-  const built = buildDecisionRecord({ record: input.record, prevHash, createdAtMs: input.createdAtMs });
-  if (!built.ok) return built;
-  if (loaded.rows.some((row) => row.decisionId === built.record.decisionId)) {
+  const rows = [...loaded.rows];
+  const seen = new Set(rows.map((row) => row.decisionId));
+  const written: AiDecisionRecord[] = [];
+  const invalid: string[] = [];
+  let duplicates = 0;
+  for (const input of inputs) {
+    if (rows.length >= AI_DECISION_LEDGER_MAX_ROWS) {
+      invalid.push(`ledger oltre ${AI_DECISION_LEDGER_MAX_ROWS} righe: archiviare prima di appendere`);
+      continue;
+    }
+    const prevHash = rows.length > 0 ? rows[rows.length - 1].rowHash : null;
+    const built = buildDecisionRecord({ record: input.record, prevHash, createdAtMs: input.createdAtMs });
+    if (!built.ok) {
+      invalid.push(built.reason);
+      continue;
+    }
+    if (seen.has(built.record.decisionId)) {
+      duplicates += 1;
+      continue;
+    }
+    seen.add(built.record.decisionId);
+    rows.push(built.record);
+    written.push(built.record);
+  }
+  if (written.length > 0) {
+    ensureDir(filePath);
+    writeJsonlAtomic(filePath, rows);
+  }
+  return { ok: true, written, duplicates, invalid };
+}
+
+export function appendDecisionRecord(
+  filePath: string,
+  input: { record: AiDecisionRecordInput; createdAtMs: number }
+): { ok: true; record: AiDecisionRecord } | { ok: false; reason: string } {
+  const result = appendDecisionRecords(filePath, [input]);
+  if (!result.ok) return result;
+  if (result.written.length === 1) return { ok: true, record: result.written[0] };
+  if (result.duplicates > 0) {
     return { ok: false, reason: 'decisione già registrata (decisionId duplicato)' };
   }
-  ensureDir(filePath);
-  writeJsonlAtomic(filePath, [...loaded.rows, built.record]);
-  return built;
+  return { ok: false, reason: result.invalid[0] ?? 'record non valido' };
 }
 
 /** Legge le risoluzioni. Le risoluzioni non hanno catena: hanno `decisionHash`. */

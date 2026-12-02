@@ -698,4 +698,67 @@ describe('aiDecisionLedger — scrittore dalla scansione', () => {
     assert.equal(report.verdict.state, 'campione_insufficiente');
     cleanupRoot();
   });
+  it('legge anche i setup emessi: livelli e leva da signals.jsonl, in un solo append', () => {
+    cleanupRoot();
+    const signalsPath = path.join(root, 'artifacts', 'shadow_v1_live', 'signals.jsonl');
+    fs.mkdirSync(path.dirname(signalsPath), { recursive: true });
+    fs.writeFileSync(
+      signalsPath,
+      JSON.stringify({
+        v: 1,
+        key: 'ENI.MI|LONG|100|99',
+        ticker: 'ENI.MI',
+        market: 'EU',
+        direction: 'LONG',
+        entry: 100,
+        stop: 99,
+        target: 101,
+        decidedAtMs: DECIDED,
+        sessionCloseMs: SESSION_CLOSE,
+        firstSeenAtMs: DECIDED,
+        updatedAtMs: DECIDED,
+        status: 'OPEN',
+        r: null,
+        reason: null,
+        fillBarTs: null,
+        exitBarTs: null,
+        exitPrice: null,
+        selectedLeverage: 5,
+        moduleVersion: 'shadowV1Live@3',
+        source: 'server-scanner',
+      }) + '\n',
+      'utf8'
+    );
+
+    const result = recordScanDecisionsInLedger({
+      entries: [entry({ decision: 'ATTESA', aiOutcome: 'WAIT: nessun catalizzatore' })],
+      runId: 'run-1',
+      nowMs: DECIDED + 3_600_000,
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_ENV]: '1' },
+    });
+    assert.equal(result.written, 2);
+
+    const loaded = loadDecisionRecords(decisionsPath);
+    assert.equal(loaded.rows.length, 2);
+    assert.equal(loaded.chainBrokenAt, null);
+    const [first, second] = loaded.rows;
+    // Un solo append: la seconda riga è concatenata alla prima nello stesso file.
+    assert.equal(second.prevHash, first.rowHash);
+    const ai = loaded.rows.find((row) => row.arm === 'ai');
+    const det = loaded.rows.find((row) => row.arm === 'det');
+    assert.ok(ai && det);
+    assert.equal(ai.action, 'SKIP');
+    assert.equal(ai.abstainReason, 'sample');
+    assert.equal(ai.counterfactual, true);
+    assert.equal(det.action, 'TAKE');
+    assert.equal(det.counterfactual, false);
+    assert.ok(det.setupId.startsWith('signals:'));
+    assert.equal(ai.selectedLeverage, 5);
+    assert.equal(det.selectedLeverage, 5);
+    assert.equal(det.entryLevel, 100);
+    assert.equal(det.stopLossLevel, 99);
+    assert.equal(det.target1Level, 101);
+    cleanupRoot();
+  });
 });
