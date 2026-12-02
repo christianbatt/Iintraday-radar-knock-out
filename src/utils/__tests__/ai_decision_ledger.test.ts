@@ -936,51 +936,55 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
 });
 
 describe('aiDecisionLedger — stato della raccolta barre', () => {
-  it('a autofill spento non risulta ferma e lo dichiara', () => {
-    const collection = assessLedgerCollection({ nowMs: AFTER_CLOSE, enabled: false, heartbeat: null });
-    assert.equal(collection.enabled, false);
+  it('senza heartbeat lo stato è sconosciuto, non "spenta"', () => {
+    const collection = assessLedgerCollection({ nowMs: AFTER_CLOSE, heartbeat: null });
+    assert.equal(collection.heartbeatAtMs, null);
+    assert.equal(collection.ageMs, null);
     assert.equal(collection.stale, false);
-    assert.match(String(collection.note), /raccolta automatica spenta/);
+    assert.match(String(collection.note), /sconosciuto/);
+    assert.doesNotMatch(String(collection.note), /spenta/);
+    assert.equal(AI_DECISION_LEDGER_AUTOFILL_STALE_MS, 20 * 60_000);
   });
 
   it('un heartbeat recente tiene la raccolta attiva', () => {
     const collection = assessLedgerCollection({
       nowMs: AFTER_CLOSE,
-      enabled: true,
       heartbeat: { runAtMs: AFTER_CLOSE - 5 * 60_000, status: 'ok' },
     });
-    assert.equal(collection.enabled, true);
     assert.equal(collection.stale, false);
     assert.equal(collection.ageMs, 5 * 60_000);
     assert.equal(collection.heartbeatStatus, 'ok');
     assert.equal(collection.note, null);
   });
 
-  it('heartbeat assente o più vecchio della soglia segnala raccolta ferma', () => {
-    const missing = assessLedgerCollection({ nowMs: AFTER_CLOSE, enabled: true, heartbeat: null });
-    assert.equal(missing.stale, true);
-    assert.match(String(missing.note), /mai girato/);
-
-    const old = assessLedgerCollection({
+  it('oltre due giri persi (20 min) la raccolta è ferma', () => {
+    const collection = assessLedgerCollection({
       nowMs: AFTER_CLOSE,
-      enabled: true,
-      heartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 60_000, status: 'ok' },
+      heartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 1_000, status: 'ok' },
     });
-    assert.equal(old.stale, true);
-    assert.match(String(old.note), /raccolta ferma/);
+    assert.equal(collection.stale, true);
+    assert.match(String(collection.note), /raccolta ferma/);
+    assert.match(String(collection.note), /soglia 20 min/);
   });
 
-  it('il report porta lo stato della raccolta accanto al verdetto', () => {
-    const report = buildLedgerReport({
+  it('il report legge solo l\'heartbeat, non il flag locale', () => {
+    const stale = buildLedgerReport({
       decisions: [],
       resolutions: [],
       nowMs: AFTER_CLOSE,
       lastBarTs: null,
-      autofillEnabled: true,
-      autofillHeartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 60_000 },
+      autofillHeartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 1_000 },
     });
-    assert.equal(report.collection.enabled, true);
-    assert.equal(report.collection.stale, true);
-    assert.equal(report.verdict.state, 'non_valutabile');
+    assert.equal(stale.collection.stale, true);
+    assert.equal(stale.verdict.state, 'non_valutabile');
+
+    const unknown = buildLedgerReport({
+      decisions: [],
+      resolutions: [],
+      nowMs: AFTER_CLOSE,
+      lastBarTs: null,
+    });
+    assert.equal(unknown.collection.heartbeatAtMs, null);
+    assert.match(String(unknown.collection.note), /sconosciuto/);
   });
 });

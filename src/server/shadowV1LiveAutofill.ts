@@ -25,7 +25,7 @@ import type { ShadowV1LiveBar } from '../knowledge/shadowV1Live';
 import { loadRejectedRecords, SHADOW_V1_REJECTED_PATH } from './shadowV1LiveRejected';
 import { loadNearMissRecords, SHADOW_V1_NEAR_MISS_PATH } from './shadowV1LiveNearMiss';
 import { loadRecords, SHADOW_V1_LIVE_SIGNALS_PATH } from './shadowV1LiveStore';
-import { getActiveMarketsAt } from './shadowMarketScheduler';
+import { getActiveMarketsAt, SHADOW_MARKET_SCAN_INTERVAL_MS } from './shadowMarketScheduler';
 import type { SessionMarket } from '../utils/sessionClose';
 import {
   barsForShadowV1Live,
@@ -44,6 +44,11 @@ export const SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH =
   'artifacts/shadow_v1_live/autofill_heartbeat.json';
 /** Senza barre precedenti si chiedono le ultime ore, non l'intera storia. */
 export const SHADOW_V1_LIVE_AUTOFILL_LOOKBACK_MS = 6 * 60 * 60 * 1000;
+/**
+ * Cadenza attesa dello scheduler esterno: la stessa dello scan passivo (10 min).
+ * L'heartbeat è considerato fermo dopo due giri persi (20 min).
+ */
+export const SHADOW_V1_LIVE_AUTOFILL_CADENCE_MS = SHADOW_MARKET_SCAN_INTERVAL_MS;
 
 /** Flag dell'autofill: solo il valore esatto `1`. */
 export function isShadowV1LiveAutofillEnabled(

@@ -27,7 +27,6 @@ import {
 } from '../src/server/aiDecisionLedgerStore';
 import { loadShadowV1LiveBarsByTicker } from '../src/server/aiTradeCostBars';
 import {
-  isShadowV1LiveAutofillEnabled,
   loadShadowV1LiveAutofillHeartbeat,
   SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH,
 } from '../src/server/shadowV1LiveAutofill';
@@ -94,7 +93,7 @@ if (shouldResolve) {
 
 const resolutions = shouldResolve ? loadResolutions(resolutionsFile).rows : beforeResolve.rows;
 
-const autofillEnabled = isShadowV1LiveAutofillEnabled(process.env);
+// Solo l'heartbeat dice se il servizio raccoglie: il flag locale non c'entra.
 const autofillHeartbeat = loadShadowV1LiveAutofillHeartbeat(ROOT);
 const report = buildLedgerReport({
   decisions: decisionsLoad.rows,
@@ -104,7 +103,6 @@ const report = buildLedgerReport({
   plannedDecisions: numberArg('planned') ?? undefined,
   costPerDecisionEur: numberArg('cost-per-decision-eur'),
   valuePerR_Eur: numberArg('value-per-r-eur'),
-  autofillEnabled,
   autofillHeartbeat,
 });
 
@@ -152,12 +150,14 @@ console.log(
   `[AI Decision Ledger] righe: ${report.decisions} decisioni, ${report.resolutions} risoluzioni, ` +
     `${report.unresolved} non risolte, ${report.invalidDecisions} invalide, ${report.orphans} orfane`
 );
-if (report.collection.enabled) {
-  console.log(
-    `[AI Decision Ledger] raccolta barre: ${report.collection.stale ? 'FERMA' : 'attiva'}` +
-      `${report.collection.note ? ` — ${report.collection.note}` : ''}`
-  );
-} else if (report.collection.note) {
-  console.log(`[AI Decision Ledger] raccolta barre: ${report.collection.note}`);
-}
+const collectionState =
+  report.collection.heartbeatAtMs === null
+    ? 'sconosciuta'
+    : report.collection.stale
+      ? 'FERMA'
+      : 'attiva';
+console.log(
+  `[AI Decision Ledger] raccolta barre: ${collectionState}` +
+    `${report.collection.note ? ` — ${report.collection.note}` : ''}`
+);
 console.log(`[AI Decision Ledger] report: ${relative(outPath)}`);
