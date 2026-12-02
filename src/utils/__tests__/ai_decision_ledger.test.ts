@@ -14,6 +14,8 @@ import {
   AI_DECISION_LEDGER_MIN_EFFECT_R,
   assessLedgerFreshness,
   buildLedgerReport,
+  AI_DECISION_LEDGER_AUTOFILL_STALE_MS,
+  assessLedgerCollection,
   computeLedgerVerdict,
   evaluateLedgerStop,
   joinLedgerDecisions,
@@ -930,5 +932,55 @@ describe('aiDecisionLedger — risoluzione periodica nel server', () => {
     handle.stop();
     assert.equal(cleared, 1);
     cleanup();
+  });
+});
+
+describe('aiDecisionLedger — stato della raccolta barre', () => {
+  it('a autofill spento non risulta ferma e lo dichiara', () => {
+    const collection = assessLedgerCollection({ nowMs: AFTER_CLOSE, enabled: false, heartbeat: null });
+    assert.equal(collection.enabled, false);
+    assert.equal(collection.stale, false);
+    assert.match(String(collection.note), /raccolta automatica spenta/);
+  });
+
+  it('un heartbeat recente tiene la raccolta attiva', () => {
+    const collection = assessLedgerCollection({
+      nowMs: AFTER_CLOSE,
+      enabled: true,
+      heartbeat: { runAtMs: AFTER_CLOSE - 5 * 60_000, status: 'ok' },
+    });
+    assert.equal(collection.enabled, true);
+    assert.equal(collection.stale, false);
+    assert.equal(collection.ageMs, 5 * 60_000);
+    assert.equal(collection.heartbeatStatus, 'ok');
+    assert.equal(collection.note, null);
+  });
+
+  it('heartbeat assente o più vecchio della soglia segnala raccolta ferma', () => {
+    const missing = assessLedgerCollection({ nowMs: AFTER_CLOSE, enabled: true, heartbeat: null });
+    assert.equal(missing.stale, true);
+    assert.match(String(missing.note), /mai girato/);
+
+    const old = assessLedgerCollection({
+      nowMs: AFTER_CLOSE,
+      enabled: true,
+      heartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 60_000, status: 'ok' },
+    });
+    assert.equal(old.stale, true);
+    assert.match(String(old.note), /raccolta ferma/);
+  });
+
+  it('il report porta lo stato della raccolta accanto al verdetto', () => {
+    const report = buildLedgerReport({
+      decisions: [],
+      resolutions: [],
+      nowMs: AFTER_CLOSE,
+      lastBarTs: null,
+      autofillEnabled: true,
+      autofillHeartbeat: { runAtMs: AFTER_CLOSE - AI_DECISION_LEDGER_AUTOFILL_STALE_MS - 60_000 },
+    });
+    assert.equal(report.collection.enabled, true);
+    assert.equal(report.collection.stale, true);
+    assert.equal(report.verdict.state, 'non_valutabile');
   });
 });

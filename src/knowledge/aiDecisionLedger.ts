@@ -636,6 +636,68 @@ export function evaluateLedgerStop(input: {
   };
 }
 
+/** Oltre due giri di autofill (15 min) senza heartbeat la raccolta è ferma. */
+export const AI_DECISION_LEDGER_AUTOFILL_STALE_MS = 30 * 60 * 1000;
+
+export interface AiDecisionLedgerCollection {
+  enabled: boolean;
+  heartbeatAtMs: number | null;
+  heartbeatStatus: string | null;
+  ageMs: number | null;
+  stale: boolean;
+  note: string | null;
+}
+
+/**
+ * Stato della raccolta barre automatica letto dall'heartbeat dell'autofill.
+ * Serve a distinguere "nessuna decisione" da "nessuno aggiorna le barre": il
+ * report può dire che la raccolta è ferma invece di restare muto.
+ */
+export function assessLedgerCollection(input: {
+  nowMs: number;
+  enabled?: boolean;
+  heartbeat?: { runAtMs: number; status?: string | null } | null;
+  staleAfterMs?: number;
+}): AiDecisionLedgerCollection {
+  const enabled = input.enabled === true;
+  const runAtMs =
+    input.heartbeat && isFiniteNumber(input.heartbeat.runAtMs) ? input.heartbeat.runAtMs : null;
+  const ageMs = runAtMs === null ? null : Math.max(0, input.nowMs - runAtMs);
+  const heartbeatStatus = input.heartbeat?.status ?? null;
+  if (!enabled) {
+    return {
+      enabled,
+      heartbeatAtMs: runAtMs,
+      heartbeatStatus,
+      ageMs,
+      stale: false,
+      note: 'raccolta automatica spenta: `SHADOW_V1_LIVE_AUTOFILL` diverso da 1',
+    };
+  }
+  const staleAfterMs = input.staleAfterMs ?? AI_DECISION_LEDGER_AUTOFILL_STALE_MS;
+  if (runAtMs === null) {
+    return {
+      enabled,
+      heartbeatAtMs: null,
+      heartbeatStatus: null,
+      ageMs: null,
+      stale: true,
+      note: 'raccolta accesa ma nessun heartbeat: non ha mai girato',
+    };
+  }
+  const stale = ageMs !== null && ageMs > staleAfterMs;
+  return {
+    enabled,
+    heartbeatAtMs: runAtMs,
+    heartbeatStatus,
+    ageMs,
+    stale,
+    note: stale
+      ? `raccolta ferma: ultimo giro ${Math.round((ageMs ?? 0) / 60_000)} min fa, sopra la soglia ${Math.round(staleAfterMs / 60_000)} min`
+      : null,
+  };
+}
+
 export interface AiDecisionLedgerReport {
   version: string;
   decisions: number;
@@ -653,6 +715,7 @@ export interface AiDecisionLedgerReport {
     duplicates: number;
   };
   freshness: AiDecisionFreshness;
+  collection: AiDecisionLedgerCollection;
   verdict: AiDecisionVerdict;
   stop: AiDecisionStop;
 }
@@ -669,6 +732,8 @@ export function buildLedgerReport(input: {
   plannedDecisions?: number;
   costPerDecisionEur?: number | null;
   valuePerR_Eur?: number | null;
+  autofillEnabled?: boolean;
+  autofillHeartbeat?: { runAtMs: number; status?: string | null } | null;
 }): AiDecisionLedgerReport {
   const join = joinLedgerDecisions(input.decisions, input.resolutions);
   const pairing = pairLedgerDecisions(join.joined, {
@@ -676,6 +741,11 @@ export function buildLedgerReport(input: {
     invalidRows: join.invalidRows,
   });
   const freshness = assessLedgerFreshness({ lastBarTs: input.lastBarTs, nowMs: input.nowMs });
+  const collection = assessLedgerCollection({
+    nowMs: input.nowMs,
+    enabled: input.autofillEnabled,
+    heartbeat: input.autofillHeartbeat ?? null,
+  });
   const verdict = computeLedgerVerdict(pairing.pairs, { dataStale: freshness.stale });
   const totalRows = input.decisions.length;
   const invalidRate = totalRows > 0 ? join.invalidDecisions / totalRows : null;
@@ -703,6 +773,7 @@ export function buildLedgerReport(input: {
       duplicates: pairing.excluded.duplicates,
     },
     freshness,
+    collection,
     verdict,
     stop,
   };

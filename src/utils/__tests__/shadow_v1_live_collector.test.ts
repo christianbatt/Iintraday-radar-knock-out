@@ -78,9 +78,12 @@ import {
   SHADOW_V1_LIVE_AUTOFILL_PATH,
   isShadowV1LiveAutofillEnabled,
   loadShadowV1LiveAutofillHeartbeat,
+  defaultAutofillTargets,
   registerShadowV1LiveAutofillRoute,
   runShadowV1LiveAutofill,
 } from '../../server/shadowV1LiveAutofill';
+import { SHADOW_V1_NEAR_MISS_PATH } from '../../server/shadowV1LiveNearMiss';
+import { DEFAULT_TRADE_REPUBLIC_UNDERLYINGS } from '../../data/defaultUnderlyings';
 
 const BAR_MS = 5 * 60 * 1000;
 const D0 = Date.UTC(2026, 2, 16, 14, 0, 0); // lunedi'
@@ -2622,4 +2625,65 @@ test('autofill: due chiamate concorrenti, la seconda riceve 409', async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(first.code, 200);
   clearShadowV1LiveBarsForTest();
+});
+
+test('autofill: il perimetro di default unisce watchlist e registri fuori paniere', () => {
+  const root = autofillRoot();
+  const now = AUTOFILL_NOW;
+  const signalsPath = path.join(root, SHADOW_V1_LIVE_SIGNALS_PATH);
+  fs.mkdirSync(path.dirname(signalsPath), { recursive: true });
+  const seed = {
+    v: 1,
+    key: 'ZUR.MI|10|9|2026-12-01',
+    ticker: 'ZUR.MI',
+    market: 'EU',
+    direction: 'LONG',
+    entry: 10,
+    stop: 9,
+    target: 11,
+    decidedAtMs: now,
+    sessionCloseMs: now + 3_600_000,
+    firstSeenAtMs: now,
+    updatedAtMs: now,
+    status: 'OPEN',
+    r: null,
+    reason: null,
+    fillBarTs: null,
+    exitBarTs: null,
+    exitPrice: null,
+  };
+  fs.writeFileSync(
+    signalsPath,
+    [JSON.stringify(seed), JSON.stringify({ ...seed, key: 'ENI.MI|14|13|2026-12-01', ticker: 'ENI.MI' })].join('\n') + '\n'
+  );
+  const nearMissPath = path.join(root, SHADOW_V1_NEAR_MISS_PATH);
+  fs.mkdirSync(path.dirname(nearMissPath), { recursive: true });
+  fs.writeFileSync(
+    nearMissPath,
+    JSON.stringify({
+      id: 'nm-1',
+      ticker: 'TSM',
+      market: 'US',
+      direction: 'LONG',
+      decidedAtMs: now,
+      status: 'OPEN',
+      updatedAtMs: now,
+    }) + '\n'
+  );
+
+  const targets = defaultAutofillTargets(root);
+  const keys = new Set(targets.map((target) => `${target.ticker}|${target.market}`));
+  assert.ok(keys.has('ZUR.MI|EU'), 'ticker di signals fuori watchlist incluso');
+  assert.ok(keys.has('TSM|US'), 'ticker di near_miss fuori watchlist incluso');
+  assert.equal(
+    targets.filter((target) => target.ticker === 'ENI.MI').length,
+    1,
+    'nessun duplicato per ENI.MI (watchlist + signals)'
+  );
+  const expected = new Set(
+    DEFAULT_TRADE_REPUBLIC_UNDERLYINGS.map((u) => `${u.ticker}|${u.mercato}`)
+  );
+  expected.add('ZUR.MI|EU');
+  expected.add('TSM|US');
+  assert.equal(targets.length, expected.size);
 });

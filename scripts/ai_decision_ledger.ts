@@ -26,6 +26,11 @@ import {
   resolveLedger,
 } from '../src/server/aiDecisionLedgerStore';
 import { loadShadowV1LiveBarsByTicker } from '../src/server/aiTradeCostBars';
+import {
+  isShadowV1LiveAutofillEnabled,
+  loadShadowV1LiveAutofillHeartbeat,
+  SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH,
+} from '../src/server/shadowV1LiveAutofill';
 
 const ROOT = process.cwd();
 const BARS_PATH = path.join(ROOT, 'artifacts', 'shadow_v1_live', 'bars.json');
@@ -89,6 +94,8 @@ if (shouldResolve) {
 
 const resolutions = shouldResolve ? loadResolutions(resolutionsFile).rows : beforeResolve.rows;
 
+const autofillEnabled = isShadowV1LiveAutofillEnabled(process.env);
+const autofillHeartbeat = loadShadowV1LiveAutofillHeartbeat(ROOT);
 const report = buildLedgerReport({
   decisions: decisionsLoad.rows,
   resolutions,
@@ -97,6 +104,8 @@ const report = buildLedgerReport({
   plannedDecisions: numberArg('planned') ?? undefined,
   costPerDecisionEur: numberArg('cost-per-decision-eur'),
   valuePerR_Eur: numberArg('value-per-r-eur'),
+  autofillEnabled,
+  autofillHeartbeat,
 });
 
 const relative = (target: string) => path.relative(ROOT, target);
@@ -114,6 +123,7 @@ fs.writeFileSync(
         decisions: relative(decisionsFile),
         resolutions: relative(resolutionsFile),
         bars: relative(BARS_PATH),
+        autofillHeartbeat: relative(path.join(ROOT, SHADOW_V1_LIVE_AUTOFILL_HEARTBEAT_PATH)),
         dir: AI_DECISION_LEDGER_DIR,
       },
       files: {
@@ -142,4 +152,12 @@ console.log(
   `[AI Decision Ledger] righe: ${report.decisions} decisioni, ${report.resolutions} risoluzioni, ` +
     `${report.unresolved} non risolte, ${report.invalidDecisions} invalide, ${report.orphans} orfane`
 );
+if (report.collection.enabled) {
+  console.log(
+    `[AI Decision Ledger] raccolta barre: ${report.collection.stale ? 'FERMA' : 'attiva'}` +
+      `${report.collection.note ? ` — ${report.collection.note}` : ''}`
+  );
+} else if (report.collection.note) {
+  console.log(`[AI Decision Ledger] raccolta barre: ${report.collection.note}`);
+}
 console.log(`[AI Decision Ledger] report: ${relative(outPath)}`);
