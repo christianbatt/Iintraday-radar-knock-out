@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DeskPostMortemCard } from '../DeskPostMortemCard';
+import { DESK_CITATION_SKIP_REASON } from '../../server/aiDesk';
 import type { DeskEvidenceAnalysisPayload, DeskPostMortemReport } from '../../services/api';
 
 function report(partial: Partial<DeskPostMortemReport> = {}): DeskPostMortemReport {
@@ -264,7 +265,7 @@ describe('DeskPostMortemCard — analisi ancorata al fascicolo', () => {
             citationAudit: {
               ok: true,
               skipped: true,
-              reason: 'risposta generata dal server (llmUnavailable): nessuna citazione da verificare',
+              reason: DESK_CITATION_SKIP_REASON,
               checkedChars: 0,
               citedKeys: [],
               citedNumbers: [],

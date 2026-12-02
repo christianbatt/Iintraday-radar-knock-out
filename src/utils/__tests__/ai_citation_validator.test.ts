@@ -221,7 +221,7 @@ describe('aiCitationValidator — riepilogo deterministico del server', () => {
     } as TradeJournalEntry;
   }
 
-  it('il fallback con llmUnavailable passa il validatore contro il pack', () => {
+  it('il riepilogo deterministico passa il validatore contro il pack', () => {
     const pack = buildAiEvidencePack({
       generatedAtMs: T0,
       journal: {
@@ -252,7 +252,7 @@ describe('aiCitationValidator — riepilogo deterministico del server', () => {
       },
     });
 
-    assert.equal(report.llmUnavailable, true);
+    assert.equal('llmUnavailable' in report, false);
     assert.ok(report.summary.includes(`${journal.n} trade chiusi analizzati`));
     const audit = validateAiReplyCitations(deskPostMortemProse(report), pack);
     assert.equal(
@@ -326,29 +326,32 @@ describe('aiCitationValidator — riepilogo deterministico senza journal', () =>
     assert.ok(audit.violationsTotal > 0);
   });
 
-  it('lo skip regge anche quando la risposta del server non ha il campo llmUnavailable', () => {
-    // Nessun campo da leggere: la provenienza e' argomento, quindi lo skip
-    // resta anche se il riepilogo deterministico viene ripulito o serializzato.
+  it('il riepilogo deterministico non porta un campo che spenga l audit', () => {
+    // Lo skip non e' un campo della risposta: e' la provenienza passata dal
+    // chiamante, quindi il riepilogo non ha nulla da dichiarare.
     const pack = buildAiEvidencePack({ generatedAtMs: T0 });
     const report = buildDeterministicDeskPostMortem({
       market: 'EU',
       journal: null,
       totals: totals(),
     });
-    const withoutField: Record<string, unknown> = { ...report };
-    delete withoutField.llmUnavailable;
-    assert.equal('llmUnavailable' in withoutField, false);
+    assert.equal('llmUnavailable' in report, false);
 
-    const audit = auditDeskPostMortemCitations(pack, withoutField, 'server');
+    const audit = auditDeskPostMortemCitations(pack, report, 'server');
     assert.equal(audit.skipped, true);
     assert.equal(audit.ok, true);
     assert.equal(audit.violationsTotal, 0);
+
+    // Gli stessi numeri, attribuiti al modello, restano fuori fascicolo.
+    const asModel = auditDeskPostMortemCitations(pack, report);
+    assert.equal(asModel.skipped, false);
+    assert.equal(asModel.ok, false);
 
     // Il percorso completo (analyzeDeskEvidencePack) inoltra la provenienza.
     const result = analyzeDeskEvidencePack({
       pack,
       predicateIds: [],
-      response: withoutField,
+      response: report,
       responseOrigin: 'server',
     });
     assert.equal(result.citationAudit.skipped, true);

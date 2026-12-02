@@ -217,7 +217,6 @@ export interface DeterministicDeskPostMortem {
   failurePatterns: unknown[];
   tacticalAdvice: string;
   newDirectives: unknown[];
-  llmUnavailable: true;
 }
 
 /**
@@ -226,7 +225,8 @@ export interface DeterministicDeskPostMortem {
  * Esiste come funzione per una ragione precisa: e' una risposta generata dal
  * server, quindi l'avviso sulle citazioni non deve accendersi. I numeri vengono
  * dal fascicolo (sezione `journal`) o dai totali gia' calcolati, e restano
- * arrotondati alla precisione con cui il fascicolo li espone.
+ * arrotondati alla precisione con cui il fascicolo li espone. Non porta alcun
+ * campo che spenga l'audit: la provenienza la dichiara il chiamante.
  */
 export function buildDeterministicDeskPostMortem(args: {
   market: string;
@@ -261,7 +261,6 @@ export function buildDeterministicDeskPostMortem(args: {
     tacticalAdvice:
       'Rilanciare il post-mortem quando il modello AI e\' disponibile; nel frattempo attenersi esclusivamente alle metriche verificate dal diario e dai gate deterministici.',
     newDirectives: [],
-    llmUnavailable: true,
   };
 }
 
