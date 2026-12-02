@@ -1,0 +1,58 @@
+{
+  "generatedAt": "2026-12-02T18:00:00.000Z",
+  "sources": {
+    "decisions": "artifacts/ai_decision_ledger/decisions-2026-12.jsonl",
+    "resolutions": "artifacts/ai_decision_ledger/resolutions.jsonl",
+    "bars": "artifacts/shadow_v1_live/bars.json",
+    "dir": "artifacts/ai_decision_ledger"
+  },
+  "files": {
+    "decisionsSkippedLines": 0,
+    "decisionsInvalidRows": 0,
+    "decisionsChainBrokenAt": null,
+    "resolutionsSkippedLines": 0,
+    "resolutionsInvalidRows": 0
+  },
+  "resolutionEvents": 0,
+  "report": {
+    "version": "ai-decision-ledger@1",
+    "decisions": 0,
+    "resolutions": 0,
+    "invalidDecisions": 0,
+    "unresolved": 0,
+    "orphans": 0,
+    "conflicts": 0,
+    "invalidResolutions": 0,
+    "pairing": {
+      "pairs": 0,
+      "open": 0,
+      "invalid": 0,
+      "unpaired": 0,
+      "duplicates": 0
+    },
+    "freshness": {
+      "lastBarTs": 1796072400000,
+      "lagMs": 162000000,
+      "maxLagMs": 259200000,
+      "stale": false
+    },
+    "verdict": {
+      "n": 0,
+      "days": 0,
+      "meanDifference": null,
+      "meanAi": null,
+      "meanDet": null,
+      "ci95": null,
+      "minEffect": 0.1,
+      "observedMde": null,
+      "state": "non_valutabile",
+      "note": "nessuna coppia risolta: non c'è nulla da valutare"
+    },
+    "stop": {
+      "stop": true,
+      "code": "dati",
+      "action": "non_valutabile",
+      "note": "nessuna coppia risolta: non c'è nulla da valutare"
+    }
+  }
+}

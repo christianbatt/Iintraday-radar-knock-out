@@ -74,6 +74,8 @@
     "audit:v2-variants": "tsx scripts/audit_v2_variants.ts",
     "audit:v2-costs": "tsx scripts/audit_v2_costs.ts",
     "audit:v2-dependence": "tsx scripts/audit_v2_dependence.ts",
+    "ai:decision-ledger": "tsx scripts/ai_decision_ledger.ts",
+    "test:ai-decision-ledger": "tsx src/utils/__tests__/ai_decision_ledger.test.ts",
     "shadow:v1rejected-cleanup": "tsx scripts/shadow_v1_rejected_cleanup.ts",
     "shadow:v1live-bars": "tsx scripts/shadow_v1_live_backfill_bars.ts"
   },

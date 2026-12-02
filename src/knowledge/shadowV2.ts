@@ -1666,7 +1666,7 @@ export interface ShadowV2PairedSessionDifference {
  * funzione di bootstrap dei diagnostici di questo modulo: differenza appaiata e
  * intervallo di un singolo ramo non possono divergere.
  */
-function clusterMeanCi95(
+export function clusterMeanCi95(
   sessions: readonly (readonly number[])[],
   iterations: number,
   seed: number

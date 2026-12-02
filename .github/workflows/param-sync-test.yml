@@ -85,6 +85,8 @@ jobs:
         run: npm run test:validator-mc
       - name: AI desk contract tests
         run: npm run test:ai-desk
+      - name: AI decision ledger tests (misuratore forward)
+        run: npm run test:ai-decision-ledger
       - name: AI audit fixes tests
         run: npx tsx src/utils/__tests__/ai_audit_fixes.test.ts
       - name: AI P0/P1/P2 tests
