@@ -25,6 +25,11 @@ import {
   type AiResolvedDecision,
 } from '../../knowledge/aiDecisionLedger';
 import {
+  AI_DECISION_LEDGER_ENV,
+  recordScanDecisionsInLedger,
+  type ScanDecisionEntry,
+} from '../../server/aiDecisionLedgerWriter';
+import {
   appendDecisionRecord,
   appendResolutions,
   buildDecisionRecord,
@@ -544,5 +549,153 @@ describe('aiDecisionLedger — stop e report', () => {
     assert.equal(join.joined.length, 0);
     assert.equal(join.orphans, 1);
     assert.equal(join.unresolved, 1);
+  });
+});
+
+describe('aiDecisionLedger — scrittore dalla scansione', () => {
+  const root = path.join(process.cwd(), 'artifacts', '_tmp_ledger_root');
+  const nearMissPath = path.join(root, 'artifacts', 'shadow_v1_live', 'near_miss.jsonl');
+  const decisionsPath = path.join(root, 'artifacts', 'ai_decision_ledger', `decisions-${DAY.slice(0, 7)}.jsonl`);
+
+  function nearMiss(partial: Record<string, unknown> = {}) {
+    return {
+      id: 'n1',
+      ticker: 'ENI.MI',
+      market: 'EU',
+      sessionDate: DAY,
+      direction: 'LONG',
+      nearMissGate: 'G11',
+      gateDetail: 'score sotto soglia',
+      score: 45,
+      adxValue: null,
+      extensionPct: null,
+      entryLevel: 100,
+      stopLossLevel: 99,
+      target1Level: 101,
+      decidedAtMs: DECIDED,
+      sessionCloseMs: SESSION_CLOSE,
+      status: 'OPEN',
+      r: null,
+      fillBarTs: null,
+      exitBarTs: null,
+      exitPrice: null,
+      updatedAtMs: DECIDED,
+      ...partial,
+    };
+  }
+
+  function writeRoot(records: unknown[]): void {
+    fs.mkdirSync(path.dirname(nearMissPath), { recursive: true });
+    fs.writeFileSync(nearMissPath, records.map((row) => JSON.stringify(row)).join('\n') + '\n', 'utf8');
+  }
+
+  function cleanupRoot(): void {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  function entry(partial: Partial<ScanDecisionEntry> = {}): ScanDecisionEntry {
+    return {
+      ticker: 'ENI.MI',
+      market: 'EU',
+      direction: 'LONG',
+      decision: 'AZIONE',
+      aiOutcome: 'BUY: momentum con catalizzatore',
+      candidateKey: 'run-1:ENI.MI',
+      runId: 'run-1',
+      durationMs: 850,
+      promptVersion: 'ai-scan@test',
+      model: 'openrouter:test',
+      ...partial,
+    };
+  }
+
+  it('a flag spento non legge e non scrive nulla', () => {
+    writeRoot([nearMiss()]);
+    const result = recordScanDecisionsInLedger({
+      entries: [entry()],
+      runId: 'run-1',
+      nowMs: DECIDED + 3_600_000,
+      rootDir: root,
+      env: {},
+    });
+    assert.equal(result.enabled, false);
+    assert.equal(result.written, 0);
+    assert.equal(fs.existsSync(decisionsPath), false);
+    cleanupRoot();
+  });
+
+  it('registra i due bracci sullo stesso setup, scartando chi non ha setup', () => {
+    writeRoot([nearMiss()]);
+    const result = recordScanDecisionsInLedger({
+      entries: [entry(), entry({ ticker: 'ISP.MI', decision: 'SCARTO', candidateKey: 'run-1:ISP.MI' })],
+      runId: 'run-1',
+      nowMs: DECIDED + 3_600_000,
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_ENV]: '1' },
+    });
+    assert.equal(result.enabled, true);
+    assert.equal(result.written, 2);
+    assert.equal(result.skippedNoSetup, 1);
+
+    const loaded = loadDecisionRecords(decisionsPath);
+    assert.equal(loaded.rows.length, 2);
+    const ai = loaded.rows.find((row) => row.arm === 'ai');
+    const det = loaded.rows.find((row) => row.arm === 'det');
+    assert.ok(ai && det);
+    assert.equal(ai.action, 'TAKE');
+    assert.equal(ai.counterfactual, false);
+    assert.equal(det.action, 'SKIP');
+    assert.equal(det.abstainReason, 'gate');
+    assert.equal(det.counterfactual, true);
+    assert.equal(ai.setupId, det.setupId);
+    assert.equal(ai.entryLevel, 100);
+    assert.equal(ai.stopLossLevel, 99);
+    assert.equal(ai.target1Level, 101);
+    assert.equal(ai.sessionDate, DAY);
+    assert.equal(ai.promptVersion, 'ai-scan@test');
+    cleanupRoot();
+  });
+
+  it('due setup sullo stesso ticker sono ambigui e non entrano', () => {
+    writeRoot([nearMiss(), nearMiss({ id: 'n2', entryLevel: 100.5, stopLossLevel: 99.5 })]);
+    const result = recordScanDecisionsInLedger({
+      entries: [entry()],
+      runId: 'run-1',
+      nowMs: DECIDED + 3_600_000,
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_ENV]: '1' },
+    });
+    assert.equal(result.written, 0);
+    assert.equal(result.skippedAmbiguous, 1);
+    cleanupRoot();
+  });
+
+  it('le righe scritte escono da non valutabile una volta risolte', () => {
+    writeRoot([nearMiss()]);
+    recordScanDecisionsInLedger({
+      entries: [entry()],
+      runId: 'run-1',
+      nowMs: DECIDED + 3_600_000,
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_ENV]: '1' },
+    });
+    const decisions = loadDecisionRecords(decisionsPath).rows;
+    const bars = [
+      bar(DECIDED, 100, 100.4, 99.9, 100.2),
+      bar(DECIDED + 300_000, 100.2, 101.5, 100.1, 101.2),
+    ];
+    const resolutions = decisions.map((record) =>
+      resolveDecisionRecord({ record, bars, nowMs: AFTER_CLOSE })
+    );
+    const report = buildLedgerReport({
+      decisions,
+      resolutions,
+      nowMs: AFTER_CLOSE,
+      lastBarTs: DECIDED,
+    });
+    assert.equal(report.pairing.pairs, 1);
+    assert.notEqual(report.verdict.state, 'non_valutabile');
+    assert.equal(report.verdict.state, 'campione_insufficiente');
+    cleanupRoot();
   });
 });

@@ -191,6 +191,7 @@ import {
   type DeskEvidenceSources,
   type DeskResponseOrigin,
 } from './src/server/aiDesk';
+import { recordScanDecisionsInLedger } from './src/server/aiDecisionLedgerWriter';
 import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
 import { buildPredicateLift } from './src/server/aiPredicateLift';
 import {
@@ -3540,6 +3541,28 @@ async function logScanCandidateEvaluations(
           result.entries,
           path.join(process.cwd(), AI_SHADOW_LOG_RELATIVE_PATH)
         );
+        // ADDITIVO (ledger §11): la decisione di scansione diventa una riga
+        // risolvibile sulle barre, appaiata al setup deterministico dello stesso
+        // ticker. Flag `AI_DECISION_LEDGER=1`, spento di default: a flag spento
+        // questa chiamata non legge e non scrive nulla.
+        try {
+          const ledgerWrite = recordScanDecisionsInLedger({
+            entries: result.entries,
+            runId,
+            nowMs: Date.now(),
+            rootDir: process.cwd(),
+          });
+          if (ledgerWrite.enabled) {
+            console.info(
+              `[AI Decision Ledger] ${ledgerWrite.written} decisioni registrate ` +
+                `(${ledgerWrite.duplicates} duplicati, ${ledgerWrite.skippedNoSetup} senza setup, ` +
+                `${ledgerWrite.skippedAmbiguous} ambigue, ${ledgerWrite.invalid} invalide)`
+            );
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.warn('[AI Decision Ledger] scrittura non riuscita:', message);
+        }
       }
       if (trackedRunId && result.evaluated > 0) {
         markScanRunEvaluated(trackedRunId);
