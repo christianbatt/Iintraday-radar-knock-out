@@ -37,10 +37,17 @@ import {
   computeLevelsHash,
   loadDecisionRecords,
   loadResolutions,
+  resolutionLedgerPath,
   resolveDecisionRecord,
   resolveLedger,
   type AiDecisionRecordInput,
 } from '../../server/aiDecisionLedgerStore';
+import {
+  AI_DECISION_LEDGER_RESOLVE_ENV,
+  AI_DECISION_LEDGER_RESOLVE_INTERVAL_MS,
+  registerAiDecisionLedgerResolver,
+  resolveLedgerOnDisk,
+} from '../../server/aiDecisionLedgerResolver';
 import type { ShadowV1LiveBar } from '../../knowledge/shadowV1Live';
 
 const DAY = '2026-12-01';
@@ -811,5 +818,109 @@ describe('aiDecisionLedger — scrittore dalla scansione', () => {
     assert.equal(loaded.rows[0].sessionDate, '2026-11-30');
     assert.equal(loaded.rows[0].selectedLeverage, 5);
     cleanupRoot();
+  });
+});
+
+describe('aiDecisionLedger — risoluzione periodica nel server', () => {
+  const root = path.join(process.cwd(), 'artifacts', '_tmp_ledger_resolver');
+  const decisionsFile = path.join(
+    root,
+    'artifacts',
+    'ai_decision_ledger',
+    `decisions-${DAY.slice(0, 7)}.jsonl`
+  );
+  const barsFile = path.join(root, 'artifacts', 'shadow_v1_live', 'bars.json');
+
+  function seed(records: AiDecisionRecordInput[]): void {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(barsFile), { recursive: true });
+    fs.writeFileSync(
+      barsFile,
+      JSON.stringify({
+        entries: [
+          {
+            ticker: 'ENI.MI',
+            bars: [
+              bar(DECIDED, 100, 100.4, 99.9, 100.2),
+              bar(DECIDED + 300_000, 100.2, 101.5, 100.1, 101.2),
+            ],
+          },
+        ],
+      })
+    );
+    for (const record of records) {
+      appendDecisionRecord(decisionsFile, { record, createdAtMs: DECIDED });
+    }
+  }
+
+  function cleanup(): void {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  it('a flag spento non registra timer e non scrive risoluzioni', () => {
+    seed([input()]);
+    let scheduled = 0;
+    const handle = registerAiDecisionLedgerResolver({
+      rootDir: root,
+      env: {},
+      timers: {
+        setInterval: () => {
+          scheduled += 1;
+          return 1;
+        },
+        clearInterval: () => {},
+      },
+    });
+    assert.equal(handle, null);
+    assert.equal(scheduled, 0);
+    assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 0);
+    cleanup();
+  });
+
+  it('chiude le righe aperte del mese e non duplica al giro successivo', () => {
+    seed([input(), input({ arm: 'det' })]);
+    const first = resolveLedgerOnDisk({ rootDir: root, nowMs: AFTER_CLOSE });
+    assert.equal(first.error, null);
+    assert.deepEqual(first.months, [DAY.slice(0, 7), '2026-11']);
+    assert.equal(first.events, 2);
+    assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 2);
+
+    const second = resolveLedgerOnDisk({ rootDir: root, nowMs: AFTER_CLOSE });
+    assert.equal(second.events, 0);
+    assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 2);
+    cleanup();
+  });
+
+  it('il timer registrato esegue un giro e stop lo cancella', () => {
+    seed([input()]);
+    const seen: { tick: (() => void) | null; intervalMs: number } = {
+      tick: null,
+      intervalMs: 0,
+    };
+    let cleared = 0;
+    const handle = registerAiDecisionLedgerResolver({
+      rootDir: root,
+      env: { [AI_DECISION_LEDGER_RESOLVE_ENV]: '1' },
+      now: () => AFTER_CLOSE,
+      timers: {
+        setInterval: (fn, ms) => {
+          seen.tick = fn;
+          seen.intervalMs = ms;
+          return 7;
+        },
+        clearInterval: (id) => {
+          cleared += 1;
+          assert.equal(id, 7);
+        },
+      },
+    });
+    assert.ok(handle);
+    assert.equal(seen.intervalMs, AI_DECISION_LEDGER_RESOLVE_INTERVAL_MS);
+    assert.ok(seen.tick);
+    seen.tick?.();
+    assert.equal(loadResolutions(resolutionLedgerPath(root)).rows.length, 1);
+    handle.stop();
+    assert.equal(cleared, 1);
+    cleanup();
   });
 });

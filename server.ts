@@ -192,6 +192,7 @@ import {
   type DeskResponseOrigin,
 } from './src/server/aiDesk';
 import { recordScanDecisionsInLedger } from './src/server/aiDecisionLedgerWriter';
+import { registerAiDecisionLedgerResolver } from './src/server/aiDecisionLedgerResolver';
 import { buildEvidencePromptAddendum } from './src/knowledge/aiDeskContract';
 import { buildPredicateLift } from './src/server/aiPredicateLift';
 import {
@@ -5562,6 +5563,31 @@ async function startServer() {
   });
   registerShadowV1LiveViewRoute(app);
   flushShadowV1LiveBarsToDisk();
+  // ADDITIVO (ledger §11): risoluzione periodica delle righe sulle barre 5m,
+  // così non restano aperte finché qualcuno non lancia `--resolve` a mano.
+  // Flag `AI_DECISION_LEDGER_RESOLVE=1`, spento di default: a flag spento non
+  // viene registrato alcun timer.
+  try {
+    const decisionLedgerResolver = registerAiDecisionLedgerResolver({
+      rootDir: process.cwd(),
+      env: process.env as Record<string, string | undefined>,
+      onRun: (result) => {
+        if (result.error) {
+          console.warn('[AI Decision Ledger] risoluzione non riuscita:', result.error);
+        } else if (result.events > 0) {
+          console.info(
+            `[AI Decision Ledger] risoluzione: ${result.events} eventi, ${result.unresolved} aperte`
+          );
+        }
+      },
+    });
+    if (decisionLedgerResolver) {
+      console.info('[AI Decision Ledger] risoluzione periodica attiva (15m)');
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[AI Decision Ledger] timer di risoluzione non registrato:', message);
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
