@@ -459,6 +459,186 @@ test('archivio durevole barre: idratazione in RAM delle barre scritte da un\'alt
   }
 });
 
+test('archivio durevole barre: due istanze sovrapposte uniscono le barre per timestamp', async () => {
+  resetShadowFirestoreSyncForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  setShadowFirestoreAdapter(adapter);
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  const ts = (i: number) => now - (6 - i) * SHADOW_V1_LIVE_BAR_MS;
+  const bar = (i: number, c: number) => ({ t: ts(i), o: 100, h: 101, l: 99, c });
+  try {
+    // Istanza A: barre 0..2. Istanza B: ha idratato solo la barra 2 e scrive
+    // 2..4 (finestra parziale sovrapposta).
+    const wroteA = await syncShadowV1LiveBarsToFirestore([
+      {
+        ticker: 'ENI.MI',
+        market: 'EU',
+        updatedAt: now - 60_000,
+        bars: [bar(0, 100.1), bar(1, 100.2), bar(2, 100.3)],
+      },
+    ]);
+    assert.equal(wroteA, 1);
+
+    // Seconda istanza: diff cache freddo, stesso archivio durevole.
+    setShadowFirestoreAdapter(adapter);
+    const wroteB = await syncShadowV1LiveBarsToFirestore([
+      {
+        ticker: 'ENI.MI',
+        market: 'EU',
+        updatedAt: now,
+        bars: [bar(2, 200.3), bar(3, 200.4), bar(4, 200.5)],
+      },
+    ]);
+    assert.equal(wroteB, 1);
+
+    const doc = adapter.docs.get(shadowV1LiveBarsDocPath('ENI.MI', 'EU'));
+    const bars = doc?.bars as Array<{ t: number; c: number }>;
+    assert.deepEqual(
+      bars.map((b) => b.t),
+      [0, 1, 2, 3, 4].map(ts),
+      'le barre di A non vengono cancellate da B, e quelle di B entrano'
+    );
+    assert.equal(bars[2].c, 200.3, 'a parità di timestamp vince la barra del giro corrente');
+    assert.equal(doc?.updatedAt, now, 'updatedAt e\' il piu\' recente dei due, non quello di B' );
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: unione per timestamp tagliata al tetto del documento', async () => {
+  resetShadowFirestoreSyncForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  setShadowFirestoreAdapter(adapter);
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  const ts = (i: number) => now - (700 - i) * SHADOW_V1_LIVE_BAR_MS;
+  try {
+    // Documento pieno (600 barre, t = 0..599) scritto da un'altra istanza.
+    adapter.docs.set(shadowV1LiveBarsDocPath('NVDA', 'US'), {
+      version: 1,
+      ticker: 'NVDA',
+      market: 'US',
+      updatedAt: now - 600_000,
+      bars: Array.from({ length: 600 }, (_, i) => ({ t: ts(i), o: 1, h: 2, l: 0.5, c: 1.5 })),
+    });
+
+    // Istanza locale con sole 40 barre nuove: le unisce e la finestra resta 600.
+    const wrote = await syncShadowV1LiveBarsToFirestore([
+      {
+        ticker: 'NVDA',
+        market: 'US',
+        updatedAt: now,
+        bars: Array.from({ length: 40 }, (_, i) => ({ t: ts(600 + i), o: 1, h: 2, l: 0.5, c: 1.5 })),
+      },
+    ]);
+    assert.equal(wrote, 1);
+    const bars = adapter.docs.get(shadowV1LiveBarsDocPath('NVDA', 'US'))?.bars as Array<{ t: number }>;
+    assert.equal(bars.length, 600, 'la finestra durevole resta di 600 barre');
+    assert.equal(bars[0].t, ts(40), 'scartate le piu\' vecchie, tenute le 600 piu\' recenti');
+    assert.equal(bars.at(-1)?.t, ts(639));
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: con runTransaction il merge e\' atomico e il diff evita riscritture', async () => {
+  resetShadowFirestoreSyncForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  let transactions = 0;
+  const transactional = {
+    ...adapter,
+    async runTransaction<T>(
+      fn: (tx: {
+        get(docPath: string): Promise<Record<string, unknown> | null>;
+        set(docPath: string, data: Record<string, unknown>): void;
+      }) => Promise<T>
+    ): Promise<T> {
+      transactions += 1;
+      const staged: Array<{ path: string; data: Record<string, unknown> }> = [];
+      const out = await fn({
+        async get(docPath: string) {
+          const hit = adapter.docs.get(docPath);
+          return hit ? structuredClone(hit) : null;
+        },
+        set(docPath: string, data: Record<string, unknown>) {
+          staged.push({ path: docPath, data });
+        },
+      });
+      if (staged.length > 0) {
+        adapter.writeCalls += 1;
+        for (const item of staged) adapter.docs.set(item.path, structuredClone(item.data));
+      }
+      return out;
+    },
+  };
+  setShadowFirestoreAdapter(transactional);
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  const ts = (i: number) => now - (4 - i) * SHADOW_V1_LIVE_BAR_MS;
+  try {
+    adapter.docs.set(shadowV1LiveBarsDocPath('SAP.DE', 'EU'), {
+      version: 1,
+      ticker: 'SAP.DE',
+      market: 'EU',
+      updatedAt: now - 300_000,
+      bars: [{ t: ts(0), o: 200, h: 201, l: 199, c: 200.5 }],
+    });
+    const entries = [
+      {
+        ticker: 'SAP.DE',
+        market: 'EU' as const,
+        updatedAt: now,
+        bars: [
+          { t: ts(0), o: 200, h: 201, l: 199, c: 200.6 },
+          { t: ts(1), o: 200.6, h: 202, l: 200, c: 201.9 },
+        ],
+      },
+    ];
+    assert.equal(await syncShadowV1LiveBarsToFirestore(entries), 1);
+    assert.equal(transactions, 1, 'lettura e scrittura nella stessa transazione');
+    const doc = adapter.docs.get(shadowV1LiveBarsDocPath('SAP.DE', 'EU'));
+    assert.deepEqual(
+      (doc?.bars as Array<{ t: number }>).map((b) => b.t),
+      [ts(0), ts(1)],
+      'barra esistente unita a quella nuova'
+    );
+    assert.equal((doc?.bars as Array<{ c: number }>)[0].c, 200.6);
+
+    assert.equal(await syncShadowV1LiveBarsToFirestore(entries), 0, 'documento identico non riscritto');
+    assert.equal(adapter.writeCalls, 1);
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
+test('archivio durevole barre: se il documento non si legge non viene sovrascritto', async () => {
+  resetShadowFirestoreSyncForTest();
+  const adapter = createMemoryFirestoreAdapter();
+  let batches = 0;
+  setShadowFirestoreAdapter({
+    ...adapter,
+    async getDoc() {
+      throw new Error('lettura negata');
+    },
+    async batchSetDocs() {
+      batches += 1;
+    },
+  });
+  const now = Date.UTC(2026, 11, 1, 14, 0, 0);
+  try {
+    const wrote = await syncShadowV1LiveBarsToFirestore([
+      {
+        ticker: 'ZUR.MI',
+        market: 'EU',
+        updatedAt: now,
+        bars: [{ t: now - SHADOW_V1_LIVE_BAR_MS, o: 1, h: 2, l: 0.5, c: 1.5 }],
+      },
+    ]);
+    assert.equal(wrote, 0, 'nessuna conferma di scrittura senza aver letto il documento');
+    assert.equal(batches, 0, 'nessuna scrittura alla cieca: si ritenta al giro dopo');
+  } finally {
+    resetShadowFirestoreSyncForTest();
+  }
+});
+
 test('collector V1-live e collector V2 propagano le mutazioni su Firestore end-to-end', async () => {
   resetShadowFirestoreSyncForTest();
   clearShadowV1LiveBarsForTest();

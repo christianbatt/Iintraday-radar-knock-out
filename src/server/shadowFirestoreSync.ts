@@ -631,61 +631,200 @@ export function shadowV1LiveBarsDocPath(ticker: string, market: 'EU' | 'US'): st
   return `${SHADOW_V1_LIVE_BARS_COLLECTION}/${shadowDocIdForKey(`${ticker}|${market}`)}`;
 }
 
+export interface ShadowV1LiveBarDoc {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
+
+/**
+ * Barre di un documento `bars`, scartando le voci malformate.
+ *
+ * Serve a leggere sia il payload locale sia quello salvato da un'altra istanza
+ * (che può avere campi in più o valori non numerici) prima di unirli.
+ */
+function readStoredBars(raw: unknown): ShadowV1LiveBarDoc[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ShadowV1LiveBarDoc[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const bar = item as Record<string, unknown>;
+    const { t, o, h, l, c } = bar;
+    if (![t, o, h, l, c].every((v) => typeof v === 'number' && Number.isFinite(v))) continue;
+    out.push({ t: t as number, o: o as number, h: h as number, l: l as number, c: c as number });
+  }
+  return out;
+}
+
+/**
+ * Unione per timestamp di due archivi di barre dello stesso ticker.
+ *
+ * Due istanze che si sovrappongono raccolgono finestre diverse: sovrascrivere
+ * il documento con la propria finestra cancella le barre che l'altra ha già
+ * preso. Qui l'unione è per `t`, in ordine crescente e tagliata al tetto del
+ * documento; a parità di `t` vince la barra in arrivo (giro corrente, più
+ * recente del documento letto).
+ */
+export function mergeShadowV1LiveBarsByTimestamp(
+  stored: unknown,
+  incoming: readonly ShadowV1LiveBar[]
+): ShadowV1LiveBarDoc[] {
+  const byTs = new Map<number, ShadowV1LiveBarDoc>();
+  for (const bar of readStoredBars(stored)) byTs.set(bar.t, bar);
+  for (const bar of readStoredBars(incoming)) byTs.set(bar.t, bar);
+  return [...byTs.values()]
+    .sort((a, b) => a.t - b.t)
+    .slice(-SHADOW_V1_LIVE_BARS_DOC_MAX);
+}
+
+/** Hash delle sole barre: `updatedAt` diverso non giustifica una riscrittura. */
+function hashShadowV1LiveBars(bars: readonly ShadowV1LiveBarDoc[]): string {
+  return hashPayload(bars.map((b) => [b.t, b.o, b.h, b.l, b.c]));
+}
+
+interface PlannedBarsWrite {
+  path: string;
+  ticker: string;
+  market: 'EU' | 'US';
+  updatedAt: number;
+  bars: ShadowV1LiveBar[];
+}
+
+function planBarsWrites(entries: readonly ActiveBarsCacheEntry[]): PlannedBarsWrite[] {
+  const planned: PlannedBarsWrite[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry.ticker !== 'string' || !Array.isArray(entry.bars)) continue;
+    if (entry.market !== 'EU' && entry.market !== 'US') continue;
+    if (entry.bars.length === 0) continue;
+    planned.push({
+      path: shadowV1LiveBarsDocPath(entry.ticker, entry.market),
+      ticker: entry.ticker,
+      market: entry.market,
+      updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
+      bars: entry.bars,
+    });
+  }
+  return planned;
+}
+
+function buildBarsDocPayload(
+  item: PlannedBarsWrite,
+  bars: ShadowV1LiveBarDoc[],
+  storedUpdatedAt: unknown
+): Record<string, unknown> {
+  const remoteUpdatedAt =
+    typeof storedUpdatedAt === 'number' && Number.isFinite(storedUpdatedAt) ? storedUpdatedAt : 0;
+  return {
+    version: 1,
+    ticker: item.ticker,
+    market: item.market,
+    updatedAt: Math.max(remoteUpdatedAt, item.updatedAt),
+    bars,
+  };
+}
+
 /**
  * Scrive l'archivio durevole delle barre (un documento per ticker/mercato).
  *
  * L'autofill la chiama dopo l'unico flush del giro, sui soli ticker per cui
  * sono arrivate barre nuove: senza questo, le barre raccolte restano su un
  * disco effimero e non sopravvivono né a un riavvio né a un'altra istanza.
- * Il diff cache evita di riscrivere un documento già identico. Ritorna il
- * numero di documenti scritti; su timeout o errore non lancia.
+ *
+ * Due istanze possono scrivere lo stesso ticker nello stesso momento: per
+ * questo il documento non viene mai sovrascritto con la sola finestra locale,
+ * ma si legge quello corrente e si uniscono le barre per `t` (vedi
+ * `mergeShadowV1LiveBarsByTimestamp`). Con `runTransaction` la lettura e la
+ * scrittura sono atomiche; senza, restano un read-modify-write (meno sicuro
+ * sotto concorrenza stretta, ma non più distruttivo di prima). Un documento
+ * identico non viene riscritto, e un documento che non si riesce a leggere non
+ * viene scritto alla cieca. Ritorna il numero di documenti scritti; su timeout
+ * o errore non lancia.
  */
 export async function syncShadowV1LiveBarsToFirestore(
   entries: readonly ActiveBarsCacheEntry[]
 ): Promise<number> {
   const adapter = activeAdapter;
   if (!adapter || entries.length === 0) return 0;
-
-  const toWrite: Array<{ path: string; data: Record<string, unknown>; hash: string }> = [];
-  for (const entry of entries) {
-    if (!entry || typeof entry.ticker !== 'string' || !Array.isArray(entry.bars)) continue;
-    if (entry.market !== 'EU' && entry.market !== 'US') continue;
-    if (entry.bars.length === 0) continue;
-    const docPath = shadowV1LiveBarsDocPath(entry.ticker, entry.market);
-    const payload = {
-      version: 1,
-      ticker: entry.ticker,
-      market: entry.market,
-      updatedAt: entry.updatedAt,
-      bars: entry.bars
-        .slice(-SHADOW_V1_LIVE_BARS_DOC_MAX)
-        .map((bar) => ({ t: bar.t, o: bar.o, h: bar.h, l: bar.l, c: bar.c })),
-    };
-    const hash = hashPayload(payload);
-    if (syncedHashByPath.get(docPath) === hash) continue;
-    toWrite.push({ path: docPath, data: payload, hash });
-  }
-  if (toWrite.length === 0) return 0;
+  const planned = planBarsWrites(entries);
+  if (planned.length === 0) return 0;
 
   let written = 0;
   await enqueueFirestoreWrite(async () => {
     try {
-      const ok = await withTimeout(
-        adapter
-          .batchSetDocs(toWrite.map((item) => ({ path: item.path, data: item.data })))
-          .then(() => true),
-        'sync V1 bars'
-      );
-      if (ok) {
-        for (const item of toWrite) syncedHashByPath.set(item.path, item.hash);
-        written = toWrite.length;
-      }
+      const count = adapter.runTransaction
+        ? await withTimeout(syncBarsTransactional(adapter, planned), 'sync V1 bars')
+        : await withTimeout(syncBarsReadMergeWrite(adapter, planned), 'sync V1 bars');
+      written = count ?? 0;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[Shadow Firestore] sync V1 bars non riuscito: ${msg}`);
     }
   });
   return written;
+}
+
+/** Percorso atomico: lettura e scrittura nella stessa transazione. */
+async function syncBarsTransactional(
+  adapter: ShadowFirestoreAdapter,
+  planned: readonly PlannedBarsWrite[]
+): Promise<number> {
+  if (!adapter.runTransaction) return 0;
+  // `bind`: gli adapter possono usare `this`, ma il tipo generico va conservato.
+  const runTransaction: NonNullable<ShadowFirestoreAdapter['runTransaction']> =
+    adapter.runTransaction.bind(adapter);
+  const applied = await runTransaction(async (tx) => {
+    const pending: Array<{ path: string; hash: string }> = [];
+    for (const item of planned) {
+      const stored = await tx.get(item.path);
+      const merged = mergeShadowV1LiveBarsByTimestamp(stored?.bars, item.bars);
+      if (merged.length === 0) continue;
+      const hash = hashShadowV1LiveBars(merged);
+      if (stored && hashShadowV1LiveBars(readStoredBars(stored.bars)) === hash) continue;
+      tx.set(item.path, buildBarsDocPayload(item, merged, stored?.updatedAt));
+      pending.push({ path: item.path, hash });
+    }
+    return pending;
+  });
+  for (const item of applied) syncedHashByPath.set(item.path, item.hash);
+  return applied.length;
+}
+
+/**
+ * Ripiego senza transazioni (adapter che non le espongono, es. quello in-memory
+ * dei test): stesso merge, ma il documento viene letto prima di scriverlo. Se la
+ * lettura fallisce il ticker salta il giro, così la propria finestra non
+ * sovrascrive quella di un'altra istanza.
+ */
+async function syncBarsReadMergeWrite(
+  adapter: ShadowFirestoreAdapter,
+  planned: readonly PlannedBarsWrite[]
+): Promise<number> {
+  const writes: Array<{ path: string; data: Record<string, unknown> }> = [];
+  const hashes: Array<{ path: string; hash: string }> = [];
+  for (const item of planned) {
+    let stored: Record<string, unknown> | null;
+    try {
+      stored = await adapter.getDoc(item.path);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[Shadow Firestore] sync V1 bars ${item.ticker}|${item.market} saltato: lettura non riuscita (${msg})`
+      );
+      continue;
+    }
+    const merged = mergeShadowV1LiveBarsByTimestamp(stored?.bars, item.bars);
+    if (merged.length === 0) continue;
+    const hash = hashShadowV1LiveBars(merged);
+    if (stored && hashShadowV1LiveBars(readStoredBars(stored.bars)) === hash) continue;
+    writes.push({ path: item.path, data: buildBarsDocPayload(item, merged, stored?.updatedAt) });
+    hashes.push({ path: item.path, hash });
+  }
+  if (writes.length === 0) return 0;
+  await adapter.batchSetDocs(writes);
+  for (const item of hashes) syncedHashByPath.set(item.path, item.hash);
+  return writes.length;
 }
 
 /**
