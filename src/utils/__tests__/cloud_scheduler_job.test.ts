@@ -491,6 +491,26 @@ test('diagnostica: la deadline è confrontata in secondi, non come stringa', () 
   assert.ok(!/DIVERGE/.test(run.stdout), '3m e 180s sono la stessa deadline');
 });
 
+test('diagnostica: una deadline in un formato inatteso non rompe nulla e non pareggia', () => {
+  const iso = [
+    'ENABLED',
+    '*/10 * * * *',
+    'https://svc.run.app/api/shadow/v1-live/collect',
+    'PT3M',
+    '2026-12-03T00:50:00Z',
+    '0',
+  ].join('\t');
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: iso,
+  });
+
+  assert.match(run.stdout, /attemptDeadline: PT3M — DIVERGE dalla definizione \(180s\)/);
+  assert.ok(!/attemptDeadline: PT3M \(come la definizione\)/.test(run.stdout));
+});
+
 test('diagnostica: un heartbeat fermo oltre i 20 minuti viene detto esplicitamente', () => {
   const run = runScript(DIAGNOSE_SCRIPT_PATH, {
     PROJECT_ID: 'proj',

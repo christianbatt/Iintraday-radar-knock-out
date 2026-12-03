@@ -48,27 +48,40 @@ DEF_SCHEDULE="$(read_def schedule)"
 DEF_DEADLINE="$(read_def attemptDeadline)"
 DRIFT=0
 
-# Durata in secondi (`180s`, `3m`, `1h30m`) per confrontare la deadline senza
-# dipendere da come gcloud la scrive.
+# Durata in secondi (`180s`, `3m`, `1h30m`, `180`): la REST API scrive
+# attemptDeadline come "durata in secondi che finisce con s" ("180s"). Esce 1
+# se il formato è un altro, così nessuno lo confonde con zero secondi.
 duration_to_seconds() {
-  local v="${1:-0}" total=0 n unit
+  local v="${1:-}" total=0 n unit
   while [[ "$v" =~ ^([0-9]+)([smh])(.*)$ ]]; do
     n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}" v="${BASH_REMATCH[3]}"
     case "$unit" in
-      s) total=$((total + n)) ;;
-      m) total=$((total + n * 60)) ;;
-      h) total=$((total + n * 3600)) ;;
+      s) total=$((total + 10#$n)) ;;
+      m) total=$((total + 10#$n * 60)) ;;
+      h) total=$((total + 10#$n * 3600)) ;;
     esac
   done
-  echo $((total + ${v:-0}))
+  case "$v" in
+    '') echo "$total" ;;
+    *[!0-9]*) return 1 ;;
+    *) echo $((total + 10#$v)) ;;
+  esac
 }
 
 # Confronta un campo del job con la definizione e dice esplicitamente se diverge.
 # Con `seconds` confronta le durate in secondi: `3m` e `180s` sono la stessa.
 compare_field() {
-  local label="$1" expected="$2" actual="$3" mode="${4:-exact}" same=0
+  local label="$1" expected="$2" actual="$3" mode="${4:-exact}" same=0 ea aa
   if [ "$mode" = "seconds" ]; then
-    [ "$(duration_to_seconds "$expected")" = "$(duration_to_seconds "$actual")" ] && same=1
+    ea="$(duration_to_seconds "$expected" || echo '')"
+    aa="$(duration_to_seconds "$actual" || echo '')"
+    if [ -n "$ea" ] && [ -n "$aa" ]; then
+      [ "$ea" = "$aa" ] && same=1
+    else
+      # Formato inatteso da una delle due parti: decidono le stringhe, mai un
+      # pareggio inventato.
+      [ "$actual" = "$expected" ] && same=1
+    fi
   else
     [ "$actual" = "$expected" ] && same=1
   fi
