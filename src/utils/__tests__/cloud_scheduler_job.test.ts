@@ -20,6 +20,7 @@ import {
   SHADOW_V1_LIVE_AUTOFILL_PATH,
 } from '../../server/shadowV1LiveAutofill';
 
+const LIB_PATH = path.join(process.cwd(), 'scripts', 'lib', 'cloud_scheduler_definition.sh');
 const DEFINITION_DIR = path.join(process.cwd(), 'deploy', 'cloud-scheduler');
 const DEFINITION_PATH = path.join(DEFINITION_DIR, 'shadow-v1-live-collect.json');
 const SCRIPT_PATH = path.join(process.cwd(), 'scripts', 'create_cloud_scheduler_autofill.sh');
@@ -188,10 +189,9 @@ test('job scheduler: lo script legge tutto dalla definizione e non ripete i valo
   assert.ok(!script.includes('--http-method=POST'), 'nessun metodo HTTP hardcoded');
 
   // E li legge davvero, invece di inventarli.
-  assert.match(script, /JOB_ID="\$\(read_def name\)"/);
+  assert.match(script, /JOB_ID="\$\(read_def_job_id\)"/);
   assert.match(script, /SCHEDULE="\$\(read_def schedule\)"/);
-  assert.match(script, /URI_TEMPLATE="\$\(read_def httpTarget\.uri\)"/);
-  assert.match(script, /URI="\$\{URI_TEMPLATE\//, "l'uri sostituisce solo ${APP_URL}");
+  assert.match(script, /URI="\$\(read_def_uri\)"/, "l'uri sostituisce solo ${APP_URL}");
   assert.match(script, /HTTP_METHOD="\$\(read_def httpTarget\.httpMethod\)"/);
   assert.match(script, /DEADLINE="\$\(read_def attemptDeadline\)"/);
   assert.match(script, /DESCRIPTION="\$\(read_def description\)"/);
@@ -204,6 +204,32 @@ test('job scheduler: lo script legge tutto dalla definizione e non ripete i valo
   // Retry: i campi di `retryConfig` tradotti nei flag di gcloud.
   assert.match(script, /def\.retryConfig/);
   assert.match(script, /retryCount: "--max-retry-attempts"/);
+});
+
+test('job scheduler: il parser della definizione esiste in un solo posto condiviso', () => {
+  const lib = fs.readFileSync(LIB_PATH, 'utf8');
+  const scripts = {
+    create: readScript(),
+    diagnose: fs.readFileSync(DIAGNOSE_SCRIPT_PATH, 'utf8'),
+  };
+
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.ok(
+      script.includes('lib/cloud_scheduler_definition.sh'),
+      `${name}: carica l'helper condiviso`
+    );
+    assert.ok(!script.includes('read_def() {'), `${name}: non ridefinisce read_def`);
+    assert.ok(
+      !script.includes('split(".")'),
+      `${name}: nessuna copia del parser della definizione`
+    );
+  }
+
+  assert.equal((lib.match(/read_def\(\) \{/g) ?? []).length, 1, 'un solo parser');
+  assert.equal((lib.match(/split\("\."\)/g) ?? []).length, 1);
+  assert.match(lib, /read_def_job_id\(\)/);
+  assert.match(lib, /read_def_uri\(\)/);
+  assert.match(lib, /cloud_scheduler_definition_path\(\)/);
 });
 
 test('job scheduler: la chiave arriva da Secret Manager e il dry-run non la stampa', () => {

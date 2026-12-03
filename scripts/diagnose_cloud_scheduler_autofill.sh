@@ -25,7 +25,9 @@
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFINITION="${DEFINITION:-$ROOT_DIR/deploy/cloud-scheduler/shadow-v1-live-collect.json}"
+# Definizione e parser arrivano da un solo posto: `scripts/lib/`.
+. "$ROOT_DIR/scripts/lib/cloud_scheduler_definition.sh"
+DEFINITION="${DEFINITION:-$(cloud_scheduler_definition_path "$ROOT_DIR")}"
 
 : "${PROJECT_ID:?PROJECT_ID mancante}"
 : "${LOCATION:?LOCATION mancante (la regione del servizio, es. europe-west2)}"
@@ -39,21 +41,8 @@ if [ ! -f "$DEFINITION" ]; then
   exit 1
 fi
 
-read_def() {
-  node -e '
-    const def = require(process.argv[1]);
-    const value = process.argv[2]
-      .split(".")
-      .reduce((node, key) => (node == null ? undefined : node[key]), def);
-    if (value === undefined || value === null) process.exit(1);
-    process.stdout.write(String(value));
-  ' "$DEFINITION" "$1"
-}
-
-JOB_ID="$(read_def name)"
-JOB_ID="${JOB_ID##*/}"
-URI_TEMPLATE="$(read_def httpTarget.uri)"
-URI="${URI_TEMPLATE/\$\{APP_URL\}/${APP_URL%/}}"
+JOB_ID="$(read_def_job_id)"
+URI="$(read_def_uri)"
 
 # POST e ritorna codice e body in HTTP_STATUS / HTTP_BODY.
 http_post() {
