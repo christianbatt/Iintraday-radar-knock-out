@@ -1,0 +1,19 @@
+{
+  "name": "projects/${PROJECT_ID}/locations/${LOCATION}/jobs/shadow-v1-live-collect",
+  "description": "Raccolta on-demand delle barre Shadow V1-live (una ogni 10 minuti)",
+  "schedule": "*/10 * * * *",
+  "timeZone": "UTC",
+  "attemptDeadline": "180s",
+  "retryConfig": {
+    "retryCount": 0
+  },
+  "httpTarget": {
+    "uri": "${APP_URL}/api/shadow/v1-live/collect",
+    "httpMethod": "POST",
+    "headers": {
+      "Content-Type": "application/json",
+      "x-api-key": "${SHADOW_V1_LIVE_API_KEY}"
+    },
+    "body": "e30="
+  }
+}
