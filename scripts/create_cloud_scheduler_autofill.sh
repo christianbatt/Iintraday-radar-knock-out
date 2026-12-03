@@ -6,12 +6,13 @@
 # raggiunge la route di raccolta: le barre restano ferme all'ultima raccolta
 # (25 novembre), anche con l'archivio durevole attivo.
 #
-# Nome del job, schedule, uri, deadline, body e header stanno in un solo posto:
-# `deploy/cloud-scheduler/shadow-v1-live-collect.json` (risorsa REST
-# `projects.locations.jobs`). Questo script non li ripete: li legge da lì e
-# sostituisce solo le parti d'ambiente (`${PROJECT_ID}`, `${LOCATION}`,
-# `${APP_URL}`) e la chiave (`${SHADOW_V1_LIVE_API_KEY}`), che arriva da Secret
-# Manager e non dal repository.
+# Nome del job, schedule, uri, header, retry, deadline, body e descrizione
+# stanno in un solo posto: `deploy/cloud-scheduler/shadow-v1-live-collect.json`
+# (risorsa REST `projects.locations.jobs`). Questo script non li ripete: li
+# legge da lì, traduce i nomi dei campi nei flag di `gcloud` e sostituisce solo
+# le parti d'ambiente (`${PROJECT_ID}`, `${LOCATION}`, `${APP_URL}`) e la chiave
+# (`${SHADOW_V1_LIVE_API_KEY}`), che arriva da Secret Manager e non dal
+# repository.
 #
 # Prerequisiti sul servizio: `SHADOW_V1_LIVE_AUTOFILL=1` (a flag spento la
 # route non esiste: 404) e la chiave del secret presente anche in
@@ -59,12 +60,13 @@ SCHEDULE="$(read_def schedule)"
 TIME_ZONE="$(read_def timeZone)"
 URI_TEMPLATE="$(read_def httpTarget.uri)"
 URI="${URI_TEMPLATE/\$\{APP_URL\}/${APP_URL%/}}"
+HTTP_METHOD="$(read_def httpTarget.httpMethod)"
 BODY="$(read_def httpTarget.body)"
 DEADLINE="$(read_def attemptDeadline)"
 DESCRIPTION="$(read_def description)"
 
 if [ "$DRY_RUN" = "1" ]; then
-  API_KEY="<x-api-key dal secret>"
+  API_KEY="<x-api-key-dal-secret>"
 else
   API_KEY="$(gcloud secrets versions access latest --secret="$SECRET_NAME" --project="$PROJECT_ID")"
   if [ -z "$API_KEY" ]; then
@@ -72,6 +74,42 @@ else
     exit 1
   fi
 fi
+
+# Header: dalla definizione, con il solo riferimento al secret risolto. La
+# sostituzione usa una funzione, così `$&` o `$1` dentro la chiave restano
+# letterali.
+HEADERS="$(DEFINITION="$DEFINITION" API_KEY="$API_KEY" node -e '
+  const def = require(process.env.DEFINITION);
+  const headers = (def.httpTarget && def.httpTarget.headers) || {};
+  const key = process.env.API_KEY;
+  const pairs = Object.entries(headers).map(([name, value]) =>
+    name + "=" + String(value).replace("${SHADOW_V1_LIVE_API_KEY}", () => key)
+  );
+  process.stdout.write(pairs.join(","));
+')"
+
+# Retry: i campi di `retryConfig` diventano i flag di `gcloud` con lo stesso
+# nome tradotto, e solo quelli presenti nella definizione.
+RETRY_ARGS=()
+# `mapfile`: una riga per flag, e l'ultima riga senza newline non si perde.
+mapfile -t RETRY_ARGS < <(DEFINITION="$DEFINITION" node -e '
+  const def = require(process.env.DEFINITION);
+  const retry = def.retryConfig || {};
+  const flags = {
+    retryCount: "--max-retry-attempts",
+    minBackoff: "--min-backoff",
+    maxBackoff: "--max-backoff",
+    maxDoublings: "--max-doublings",
+    maxRetryDuration: "--max-retry-duration",
+  };
+  const args = [];
+  for (const [field, flag] of Object.entries(flags)) {
+    if (retry[field] !== undefined && retry[field] !== null) {
+      args.push(flag + "=" + retry[field]);
+    }
+  }
+  process.stdout.write(args.join("\n"));
+')
 
 if gcloud scheduler jobs describe "$JOB_ID" --location="$LOCATION" --project="$PROJECT_ID" >/dev/null 2>&1; then
   VERB=update
@@ -86,11 +124,12 @@ ARGS=(
   --schedule="$SCHEDULE"
   --time-zone="$TIME_ZONE"
   --uri="$URI"
-  --http-method=POST
-  --headers="Content-Type=application/json,x-api-key=${API_KEY}"
+  --http-method="$HTTP_METHOD"
+  --headers="$HEADERS"
   --message-body="$BODY"
   --attempt-deadline="$DEADLINE"
   --description="$DESCRIPTION"
+  ${RETRY_ARGS[@]+"${RETRY_ARGS[@]}"}
 )
 
 if [ "$DRY_RUN" = "1" ]; then
