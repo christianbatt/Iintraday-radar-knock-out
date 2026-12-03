@@ -119,12 +119,8 @@ print_round() {
 echo "== Job Cloud Scheduler =="
 if read_job_fields; then
   echo "job: esiste (stato ${JOB_STATE:-n/d})"
-  DIFFERS=0
-  compare_job_fields || DIFFERS=1
+  compare_job_fields || echo "  ATTENZIONE: il job non corrisponde alla definizione — rilancia scripts/create_cloud_scheduler_autofill.sh per allinearlo"
   echo "  ultimo tentativo: ${JOB_TIME:-—} (esito codice ${JOB_CODE:-n/d})"
-  if [ "$DIFFERS" = "1" ]; then
-    echo "  ATTENZIONE: il job non corrisponde alla definizione — rilancia scripts/create_cloud_scheduler_autofill.sh per allinearlo"
-  fi
 else
   echo "job: NON esiste (crealo con scripts/create_cloud_scheduler_autofill.sh)"
 fi

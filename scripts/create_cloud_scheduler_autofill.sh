@@ -199,7 +199,9 @@ mapfile -t RETRY_ARGS < <(DEFINITION="$DEFINITION" node -e '
   process.stdout.write(args.join("\n"));
 ')
 
-if gcloud scheduler jobs describe "$JOB_ID" --location="$LOCATION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+# Il job c'è già? Lo dice la stessa `read_job_fields` che serve dopo la
+# creazione: un solo formato di campi, nessuna seconda `describe` a mano.
+if read_job_fields >/dev/null 2>&1; then
   VERB=update
 else
   VERB=create
@@ -233,16 +235,14 @@ gcloud "${ARGS[@]}"
 echo "Job $JOB_ID $VERB in $LOCATION."
 
 # Rilettura: lo stesso confronto della diagnostica, così uno scarto si vede qui
-# e non al primo giro fermo. Se il job riletto non è quello della definizione lo
-# script esce con errore: meglio un fallimento rumoroso di un job sbagliato.
-if ! read_job_fields; then
+# e non al primo giro fermo.
+read_job_fields || {
   echo "Job $JOB_ID $VERB, ma la rilettura non riesce: controlla con scripts/diagnose_cloud_scheduler_autofill.sh." >&2
   exit 1
-fi
-if compare_job_fields; then
-  echo "Riletto dal vivo: schedule, uri e attemptDeadline come la definizione."
-else
+}
+compare_job_fields || {
   echo "ATTENZIONE: il job riletto non corrisponde alla definizione (righe sopra): allinealo o correggi la definizione." >&2
   exit 1
-fi
+}
+echo "Riletto dal vivo: schedule, uri e attemptDeadline come la definizione."
 echo "Prima chiamata manuale: curl -sS -X POST -H \"x-api-key: ***\" \"$URI\""

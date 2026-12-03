@@ -107,12 +107,14 @@ read_job_fields() {
 
 # Confronta schedule, uri e attemptDeadline del job (già riletto con
 # `read_job_fields`) con la definizione: una riga per campo, esce 0 se
-# corrispondono tutti e 1 se almeno uno diverge.
+# corrispondono tutti e 1 se almeno uno diverge. La definizione è già stata
+# letta e validata dai chiamanti: un campo mancante resta vuoto e si vede come
+# divergenza.
 compare_job_fields() {
   local expected_schedule expected_uri expected_deadline drift=0
-  expected_schedule="$(read_def schedule)" || expected_schedule=""
-  expected_uri="$(read_def_uri)" || expected_uri=""
-  expected_deadline="$(read_def attemptDeadline)" || expected_deadline=""
+  expected_schedule="$(read_def schedule)"
+  expected_uri="$(read_def_uri)"
+  expected_deadline="$(read_def attemptDeadline)"
   compare_field schedule "$expected_schedule" "$JOB_SCHEDULE" || drift=1
   compare_field uri "$expected_uri" "$JOB_URI" || drift=1
   compare_field attemptDeadline "$expected_deadline" "$JOB_DEADLINE" seconds || drift=1

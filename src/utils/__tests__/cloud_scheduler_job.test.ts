@@ -252,6 +252,10 @@ test('job scheduler: il parser della definizione esiste in un solo posto condivi
       !/value\(state,schedule,/.test(script),
       `${name}: i campi letti stanno in un solo posto`
     );
+    assert.ok(
+      !script.includes('scheduler jobs describe'),
+      `${name}: la describe è solo nella lib`
+    );
   }
 });
 
