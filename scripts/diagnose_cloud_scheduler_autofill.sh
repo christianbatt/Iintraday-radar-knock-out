@@ -19,6 +19,8 @@
 #   PROJECT_ID=... LOCATION=europe-west2 APP_URL=https://... \
 #     ./scripts/diagnose_cloud_scheduler_autofill.sh
 #
+#   CUTOFF_DATE=2026-11-25 ... # soglia del controllo «oltre il …» sull'ultima barra
+#
 # `LOCATION` è obbligatorio come nello script di creazione. Non stampa mai il
 # valore della chiave: solo la lunghezza. Exit 0 anche quando qualcosa è rotto:
 # l'output è il risultato, non il codice di uscita.
@@ -36,6 +38,9 @@ DEFINITION="${DEFINITION:-$(cloud_scheduler_definition_path "$ROOT_DIR")}"
 SECRET_NAME="${SECRET_NAME:-shadow-v1-live-api-key}"
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-180}"
 SKIP_KEY="${SKIP_KEY:-0}"
+# Data che le barre devono superare (la raccolta riparte da lì). Sovrascrivibile:
+# con un default fisso il controllo invecchia insieme al calendario.
+CUTOFF_DATE="${CUTOFF_DATE:-2026-11-25}"
 
 if [ ! -f "$DEFINITION" ]; then
   echo "Definizione mancante: $DEFINITION" >&2
@@ -64,6 +69,7 @@ print_round() {
     process.stdin.on("data", (d) => (raw += d));
     process.stdin.on("end", () => {
       const now = Number(process.argv[1]);
+      const cutoffDate = process.argv[2];
       let r;
       try {
         r = JSON.parse(raw);
@@ -108,12 +114,16 @@ print_round() {
       }
       console.log("  ultima barra: " + stamp(r.lastBarAtMs));
       if (typeof r.lastBarAtMs === "number") {
-        // Soglia della verifica: le barre devono superare il 25 novembre 2026.
-        const cutoff = Date.UTC(2026, 10, 25);
-        console.log("  oltre il 25/11: " + (r.lastBarAtMs > cutoff ? "sì" : "NO"));
+        // Soglia della verifica: `CUTOFF_DATE` (default 2026-11-25).
+        const cutoff = Date.parse(cutoffDate + "T00:00:00Z");
+        if (Number.isNaN(cutoff)) {
+          console.log("  oltre il " + cutoffDate + ": data non valida (CUTOFF_DATE)");
+        } else {
+          console.log("  oltre il " + cutoffDate + ": " + (r.lastBarAtMs > cutoff ? "sì" : "NO"));
+        }
       }
     });
-  ' "$(date +%s%3N)"
+  ' "$(date +%s%3N)" "$CUTOFF_DATE"
 }
 
 echo "== Job Cloud Scheduler =="

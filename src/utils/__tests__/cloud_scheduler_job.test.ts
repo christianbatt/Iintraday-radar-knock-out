@@ -524,7 +524,7 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   assert.match(run.stdout, /barre=24/);
   assert.match(run.stdout, /heartbeat precedente: 12 min fa/);
   assert.match(run.stdout, /ultima barra: 2026-11-28/);
-  assert.match(run.stdout, /oltre il 25\/11: sì/);
+  assert.match(run.stdout, /oltre il 2026-11-25: sì/);
   assert.ok(!/FERMO/.test(run.stdout), 'a 12 minuti non è un allarme');
 });
 
@@ -618,6 +618,32 @@ test('diagnostica: una deadline in un formato inatteso non rompe nulla e non par
 
   assert.equal(run.status, 0, 'un formato inatteso non deve far esplodere lo script');
   assert.match(run.stdout, /attemptDeadline: circa tre minuti — DIVERGE dalla definizione \(180s\)/);
+});
+
+test('diagnostica: la soglia delle barre si sposta con CUTOFF_DATE', () => {
+  const body = JSON.stringify({
+    status: 'ok',
+    heartbeatAgeMs: 60_000,
+    lastBarAtMs: 1795900000000, // 28 novembre 2026
+  });
+  const later = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    CUTOFF_DATE: '2027-01-01',
+    FAKE_KEY_BODY: body,
+  });
+  assert.match(later.stdout, /oltre il 2027-01-01: NO/, 'una soglia futura non è superata');
+
+  const invalid = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    CUTOFF_DATE: 'domani',
+    FAKE_KEY_BODY: body,
+  });
+  assert.equal(invalid.status, 0, 'una data non valida non fa esplodere lo script');
+  assert.match(invalid.stdout, /oltre il domani: data non valida/);
 });
 
 test('diagnostica: un heartbeat fermo oltre i 20 minuti viene detto esplicitamente', () => {
