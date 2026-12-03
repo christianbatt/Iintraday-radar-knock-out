@@ -83,8 +83,12 @@ function runScriptWithFakes(env: Record<string, string>): RunResult {
     '#!/usr/bin/env bash',
     'printf "curl %s\\n" "$*" >> "$FAKE_LOG"',
     'case "$*" in',
-    '  *"x-api-key:"*) printf "%s" "${FAKE_KEY_CURL_STATUS:-200}";;',
-    '  *) printf "%s" "${FAKE_CURL_STATUS:-401}";;',
+    '  *"x-api-key:"*)',
+    '    printf "%s" "${FAKE_KEY_CURL_STATUS:-200}"',
+    '    exit "${FAKE_KEY_CURL_EXIT:-0}";;',
+    '  *)',
+    '    printf "%s" "${FAKE_CURL_STATUS:-401}"',
+    '    exit "${FAKE_CURL_EXIT:-0}";;',
     'esac',
     '',
   ].join('\n');
@@ -94,9 +98,10 @@ function runScriptWithFakes(env: Record<string, string>): RunResult {
   const result = spawnSync('bash', [SCRIPT_PATH], {
     env: {
       ...process.env,
-      PATH: `${dir}:${process.env.PATH ?? ''}`,
-      FAKE_LOG: logPath,
-      ...env,
+              PATH: `${dir}:${process.env.PATH ?? ''}`,
+        FAKE_LOG: logPath,
+        LOCATION: 'europe-west1',
+        ...env,
     },
     encoding: 'utf8',
   });
@@ -259,6 +264,17 @@ test('job scheduler: gli argomenti reali di creazione vengono dalla definizione'
   assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs update')));
 });
 
+test('job scheduler: senza LOCATION lo script si ferma subito', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    LOCATION: '',
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /LOCATION mancante/);
+  assert.deepEqual(calls, [], 'niente gcloud né curl senza la regione');
+});
+
 test('job scheduler: la prova della chiave è opt-in', () => {
   const { status, calls } = runScriptWithFakes({
     PROJECT_ID: 'proj',
@@ -299,6 +315,19 @@ test('job scheduler: con la chiave rifiutata non crea il job', () => {
   assert.notEqual(status, 0);
   assert.match(stderr, /VALID_API_KEYS/);
   assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs')));
+});
+
+test('job scheduler: un timeout nella prova della chiave avvisa e non blocca la creazione', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    VERIFY_KEY: '1',
+    FAKE_KEY_CURL_STATUS: '000',
+    FAKE_KEY_CURL_EXIT: '28',
+  });
+  assert.equal(status, 0, 'un giro lento non impedisce di creare il job');
+  assert.match(stderr, /nessuna risposta entro 180s/);
+  assert.ok(calls.some((line) => line.startsWith('gcloud scheduler jobs create')));
 });
 
 test('job scheduler: se la chiave passa ma il giro fallisce avvisa e crea lo stesso', () => {

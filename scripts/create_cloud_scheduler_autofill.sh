@@ -29,10 +29,15 @@
 # barre, scrive `bars.json`/archivio e l'heartbeat): serve come prova una volta,
 # non a ogni creazione. Un 200 o un 409 (giro già in corso, quindi auth passata)
 # significano chiave accettata; 401/403 la chiave è sbagliata e lo script si
-# ferma; un 500 dice che la chiave è passata ma il giro è fallito.
+# ferma; un 500 dice che la chiave è passata ma il giro è fallito. Un timeout
+# (`curl` 28 o status 000) avvisa e prosegue: un giro lento non deve impedire la
+# creazione, e il timeout non dice nulla sulla chiave.
+#
+# `LOCATION` è obbligatorio (regione del servizio): niente default, un job
+# creato nella regione sbagliata non chiamerebbe mai il servizio giusto.
 #
 # Uso:
-#   PROJECT_ID=... APP_URL=https://... ./scripts/create_cloud_scheduler_autofill.sh
+#   PROJECT_ID=... LOCATION=europe-west2 APP_URL=https://... ./scripts/create_cloud_scheduler_autofill.sh
 #   DRY_RUN=1 ...        # stampa il comando senza leggere il secret né creare nulla
 #   SKIP_PREFLIGHT=1 ... # salta il controllo HTTP della route (offline)
 #   VERIFY_KEY=1 ...     # prova la chiave con una POST autenticata (esegue un giro reale)
@@ -47,8 +52,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFINITION="${DEFINITION:-$ROOT_DIR/deploy/cloud-scheduler/shadow-v1-live-collect.json}"
 
 : "${PROJECT_ID:?PROJECT_ID mancante}"
+: "${LOCATION:?LOCATION mancante (la regione del servizio, es. europe-west2)}"
 : "${APP_URL:?APP_URL mancante (es. https://servizio.run.app)}"
-LOCATION="${LOCATION:-europe-west1}"
 SECRET_NAME="${SECRET_NAME:-shadow-v1-live-api-key}"
 DRY_RUN="${DRY_RUN:-0}"
 
@@ -78,6 +83,8 @@ URI="${URI_TEMPLATE/\$\{APP_URL\}/${APP_URL%/}}"
 HTTP_METHOD="$(read_def httpTarget.httpMethod)"
 BODY="$(read_def httpTarget.body)"
 DEADLINE="$(read_def attemptDeadline)"
+# Stesso budget del job: la prova della chiave non aspetta più della deadline.
+PROBE_TIMEOUT="${DEADLINE%s}"
 DESCRIPTION="$(read_def description)"
 
 # Controlli preventivi: meglio scoprirli qui, una volta, che da un job che
@@ -132,9 +139,17 @@ if [ "${VERIFY_KEY:-0}" = "1" ]; then
   if [ "$DRY_RUN" = "1" ]; then
     echo "VERIFY_KEY=1 ignorato in dry-run: senza leggere il secret non c'è una chiave da provare." >&2
   else
-    KEY_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 180 \
-      -X POST -H "x-api-key: $API_KEY" -d '{}' "$URI" || true)"
+    KEY_CURL_EXIT=0
+    KEY_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
+      -X POST -H "x-api-key: $API_KEY" -d '{}' "$URI")" || KEY_CURL_EXIT=$?
+    if [ "$KEY_CURL_EXIT" = "28" ] || [ "$KEY_STATUS" = "000" ]; then
+      # Giro lento o servizio irraggiungibile: il timeout non dice se la chiave
+      # è buona, quindi non blocca la creazione. Lo dice l'heartbeat dopo.
+      echo "Prova della chiave: nessuna risposta entro $DEADLINE (curl $KEY_CURL_EXIT, status $KEY_STATUS). Il job viene creato lo stesso: verifica il primo giro dall'heartbeat." >&2
+      KEY_STATUS="timeout"
+    fi
     case "$KEY_STATUS" in
+      timeout) ;;
       200 | 409) ;;
       500)
         echo "Chiave accettata, ma il giro è fallito (500): controlla l'heartbeat e la risposta dell'endpoint." >&2
@@ -147,10 +162,7 @@ if [ "${VERIFY_KEY:-0}" = "1" ]; then
         echo "La route $URI non esiste (404): manca SHADOW_V1_LIVE_AUTOFILL=1 sul servizio." >&2
         exit 1
         ;;
-      000)
-        echo "Nessuna risposta da $URI durante la prova della chiave: rete o servizio non raggiungibile." >&2
-        exit 1
-        ;;
+
       *)
         echo "Risposta inattesa $KEY_STATUS dalla prova della chiave su $URI." >&2
         exit 1
