@@ -18,9 +18,15 @@
 # route non esiste: 404) e la chiave del secret presente anche in
 # `VALID_API_KEYS`.
 #
+# Controlli preventivi, prima di creare il job: il secret esiste ed è leggibile
+# e non vuoto, e la route risponde 401 a una POST senza chiave. Un flag spento
+# (404), un URL sbagliato o un secret assente fermano lo script subito, invece
+# di lasciare un job che fallisce ogni dieci minuti.
+#
 # Uso:
 #   PROJECT_ID=... APP_URL=https://... ./scripts/create_cloud_scheduler_autofill.sh
-#   DRY_RUN=1 ...   # stampa il comando senza leggere il secret né creare nulla
+#   DRY_RUN=1 ...      # stampa il comando senza leggere il secret né creare nulla
+#   SKIP_PREFLIGHT=1 ... # salta il controllo HTTP della route (offline)
 #
 # Nota: il giro risponde 409 se una raccolta è ancora in corso. La cadenza
 # scritta nella definizione è quella attesa dall'autofill
@@ -65,9 +71,44 @@ BODY="$(read_def httpTarget.body)"
 DEADLINE="$(read_def attemptDeadline)"
 DESCRIPTION="$(read_def description)"
 
+# Controlli preventivi: meglio scoprirli qui, una volta, che da un job che
+# fallisce ogni dieci minuti. `SKIP_PREFLIGHT=1` salta il solo controllo HTTP
+# (per stampare il comando offline); il secret si controlla comunque appena lo
+# script lo legge, tranne in dry-run dove non viene letto affatto.
+if [ "${SKIP_PREFLIGHT:-0}" != "1" ]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "curl non disponibile: serve per il controllo della route (oppure SKIP_PREFLIGHT=1)." >&2
+    exit 1
+  fi
+  # Senza chiave la route deve rispondere 401. 404 = flag spento (la route non
+  # esiste), 200/302 = URL o servizio diverso da quello del desk, 000 = niente
+  # rete: in tutti e tre i casi il job sarebbe inutile o rotto.
+  ROUTE_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+    -X POST -d '{}' "$URI" || true)"
+  case "$ROUTE_STATUS" in
+    401) ;;
+    404)
+      echo "La route $URI non esiste (404): manca SHADOW_V1_LIVE_AUTOFILL=1 sul servizio." >&2
+      exit 1
+      ;;
+    000)
+      echo "Nessuna risposta da $URI: rete, URL o servizio non raggiungibile." >&2
+      exit 1
+      ;;
+    *)
+      echo "Atteso 401 senza chiave da $URI, ricevuto $ROUTE_STATUS: controlla APP_URL e l'auth della route." >&2
+      exit 1
+      ;;
+  esac
+fi
+
 if [ "$DRY_RUN" = "1" ]; then
   API_KEY="<x-api-key-dal-secret>"
 else
+  if ! gcloud secrets describe "$SECRET_NAME" --project="$PROJECT_ID" >/dev/null 2>&1; then
+    echo "Secret $SECRET_NAME non trovato nel progetto $PROJECT_ID (o non leggibile)." >&2
+    exit 1
+  fi
   API_KEY="$(gcloud secrets versions access latest --secret="$SECRET_NAME" --project="$PROJECT_ID")"
   if [ -z "$API_KEY" ]; then
     echo "Secret $SECRET_NAME vuoto: il job non verrebbe autenticato." >&2

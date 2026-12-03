@@ -1,10 +1,12 @@
 /**
  * Test della definizione del job Cloud Scheduler della raccolta barre.
  *
- * Nessuna chiamata reale a GCP: un `gcloud` finto nel PATH registra gli
- * argomenti, e i test controllano che nome, schedule, uri, header, retry,
- * deadline e body vivano solo in `deploy/cloud-scheduler/*.json`, che lo
- * script li legga da lì invece di ripeterli e che la chiave non sia nel repo.
+ * Nessuna chiamata reale a GCP o al servizio: `gcloud` e `curl` finti nel PATH
+ * registrano gli argomenti. I test controllano che nome, schedule, uri, header,
+ * retry, deadline e body vivano solo in `deploy/cloud-scheduler/*.json`, che lo
+ * script li legga da lì invece di ripeterli, che i controlli preventivi
+ * (secret e route) fermino lo script prima di creare il job, e che la chiave
+ * non sia nel repo.
  */
 
 import test from 'node:test';
@@ -38,6 +40,12 @@ interface JobDefinition {
   };
 }
 
+interface RunResult {
+  status: number;
+  stderr: string;
+  calls: string[];
+}
+
 function readDefinition(): JobDefinition {
   return JSON.parse(fs.readFileSync(DEFINITION_PATH, 'utf8')) as JobDefinition;
 }
@@ -46,41 +54,64 @@ function readScript(): string {
   return fs.readFileSync(SCRIPT_PATH, 'utf8');
 }
 
-/** Esegue lo script con un `gcloud` finto e ritorna le righe di chiamata. */
-function runScriptWithFakeGcloud(env: Record<string, string>): string[] {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scheduler-gcloud-'));
+/**
+ * Esegue lo script con `gcloud` e `curl` finti.
+ *
+ * `FAKE_CURL_STATUS` decide la risposta della route (401 di default, cioè
+ * quello che deve vedere un controllo superato), `FAKE_DESCRIBE_EXIT` il
+ * risultato di `jobs describe`, `FAKE_SECRET_DESCRIBE_EXIT` quello del secret.
+ */
+function runScriptWithFakes(env: Record<string, string>): RunResult {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scheduler-fakes-'));
   const logPath = path.join(dir, 'calls.log');
   const fakeGcloud = [
     '#!/usr/bin/env bash',
-    'printf "%s\\n" "$*" >> "$GCLOUD_LOG"',
-    'if [ "$1 $2 $3 $4" = "secrets versions access latest" ]; then',
-    '  printf "fake-key-123\\n"',
-    '  exit 0',
-    'fi',
-    'if [ "$1 $2 $3" = "scheduler jobs describe" ]; then',
-    '  exit "${GCLOUD_DESCRIBE_EXIT:-1}"',
-    'fi',
+    'printf "gcloud %s\\n" "$*" >> "$FAKE_LOG"',
+    'case "$1 $2 $3 $4" in',
+    '  "secrets versions access latest") printf "fake-key-123\\n"; exit 0;;',
+    'esac',
+    'case "$1 $2 $3" in',
+    '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
+    '  "scheduler jobs describe") exit "${FAKE_DESCRIBE_EXIT:-1}";;',
+    'esac',
     'exit 0',
     '',
   ].join('\n');
+  const fakeCurl = [
+    '#!/usr/bin/env bash',
+    'printf "curl %s\\n" "$*" >> "$FAKE_LOG"',
+    'printf "%s" "${FAKE_CURL_STATUS:-401}"',
+    '',
+  ].join('\n');
   fs.writeFileSync(path.join(dir, 'gcloud'), fakeGcloud, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'curl'), fakeCurl, { mode: 0o755 });
+
+  let status = 0;
+  let stderr = '';
   try {
     execFileSync('bash', [SCRIPT_PATH], {
       env: {
         ...process.env,
         PATH: `${dir}:${process.env.PATH ?? ''}`,
-        GCLOUD_LOG: logPath,
+        FAKE_LOG: logPath,
         ...env,
       },
       encoding: 'utf8',
+      stdio: 'pipe',
     });
-    return fs
-      .readFileSync(logPath, 'utf8')
-      .split('\n')
-      .filter((line) => line.length > 0);
+  } catch (err) {
+    const failure = err as { status?: number; stderr?: string };
+    status = typeof failure.status === 'number' && failure.status !== 0 ? failure.status : 1;
+    stderr = String(failure.stderr ?? '');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    // niente: la cartella viene rimossa dopo aver letto il log
   }
+
+  const calls = fs.existsSync(logPath)
+    ? fs.readFileSync(logPath, 'utf8').split('\n').filter((line) => line.length > 0)
+    : [];
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { status, stderr, calls };
 }
 
 test('job scheduler: una sola definizione, ogni 10 minuti sulla route di raccolta', () => {
@@ -151,6 +182,7 @@ test('job scheduler: lo script legge tutto dalla definizione e non ripete i valo
 
 test('job scheduler: la chiave arriva da Secret Manager e il dry-run non la stampa', () => {
   const script = readScript();
+  assert.match(script, /gcloud secrets describe "\$SECRET_NAME"/);
   assert.match(script, /gcloud secrets versions access latest --secret="\$SECRET_NAME"/);
   assert.match(script, /DRY_RUN="\$\{DRY_RUN:-0\}"/);
   assert.match(
@@ -160,13 +192,62 @@ test('job scheduler: la chiave arriva da Secret Manager e il dry-run non la stam
   );
 });
 
-test('job scheduler: gli argomenti reali di creazione vengono dalla definizione', () => {
-  const calls = runScriptWithFakeGcloud({ PROJECT_ID: 'proj', APP_URL: 'https://svc.run.app' });
+test('job scheduler: la route viene controllata prima di creare il job (401, non 404)', () => {
+  const script = readScript();
+  assert.match(script, /SKIP_PREFLIGHT/);
+  assert.match(script, /SHADOW_V1_LIVE_AUTOFILL=1/, 'il 404 indica il flag spento');
 
-  assert.equal(calls[0].startsWith('secrets versions access latest'), true);
-  const create = calls.find((line) => line.startsWith('scheduler jobs create'));
+  const { status, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+  });
+  assert.equal(status, 0);
+  const probe = calls.find((line) => line.startsWith('curl '));
+  assert.ok(probe, 'la route viene interrogata prima della creazione');
+  assert.match(probe, /-X POST/);
+  assert.match(probe, /https:\/\/svc\.run\.app\/api\/shadow\/v1-live\/collect$/);
+  assert.ok(
+    calls.indexOf(probe) < calls.findIndex((line) => line.startsWith('gcloud scheduler jobs create')),
+    'prima il controllo, poi la creazione'
+  );
+});
+
+test('job scheduler: se la route risponde 404 lo script si ferma e non crea nulla', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_CURL_STATUS: '404',
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /SHADOW_V1_LIVE_AUTOFILL=1/);
+  assert.ok(
+    !calls.some((line) => line.startsWith('gcloud scheduler jobs')),
+    'nessun job creato con il flag spento'
+  );
+});
+
+test('job scheduler: se il secret manca lo script si ferma e non crea nulla', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_SECRET_DESCRIBE_EXIT: '1',
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /shadow-v1-live-api-key non trovato/);
+  assert.ok(!calls.some((line) => line.startsWith('gcloud secrets versions access')));
+  assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs')));
+});
+
+test('job scheduler: gli argomenti reali di creazione vengono dalla definizione', () => {
+  const { status, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+  });
+  assert.equal(status, 0);
+
+  const create = calls.find((line) => line.startsWith('gcloud scheduler jobs create'));
   assert.ok(create, 'senza job esistente lo script crea');
-  assert.match(create, /^scheduler jobs create http shadow-v1-live-collect /);
+  assert.match(create, /^gcloud scheduler jobs create http shadow-v1-live-collect /);
   assert.match(create, /--project=proj /);
   assert.match(create, /--location=europe-west1 /);
   assert.match(create, /--schedule=\*\/10 \* \* \* \* /);
@@ -178,16 +259,17 @@ test('job scheduler: gli argomenti reali di creazione vengono dalla definizione'
   assert.match(create, /--attempt-deadline=180s /);
   assert.match(create, /--max-retry-attempts=0/);
   assert.ok(!create.includes('--min-backoff'), 'solo i retry dichiarati nella definizione');
-  assert.ok(!calls.some((line) => line.startsWith('scheduler jobs update')));
+  assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs update')));
 });
 
 test('job scheduler: se il job esiste lo aggiorna invece di ricrearlo', () => {
-  const calls = runScriptWithFakeGcloud({
+  const { status, calls } = runScriptWithFakes({
     PROJECT_ID: 'proj',
     APP_URL: 'https://svc.run.app',
-    GCLOUD_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_EXIT: '0',
   });
-  const update = calls.find((line) => line.startsWith('scheduler jobs update'));
+  assert.equal(status, 0);
+  const update = calls.find((line) => line.startsWith('gcloud scheduler jobs update'));
   assert.ok(update, 'con il job esistente lo script aggiorna');
   assert.match(update, /http shadow-v1-live-collect /);
   assert.match(update, /--headers=Content-Type=application\/json,x-api-key=fake-key-123 /);
