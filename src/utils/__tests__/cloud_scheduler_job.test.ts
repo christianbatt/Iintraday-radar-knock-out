@@ -573,12 +573,39 @@ test('diagnostica: la deadline è confrontata in secondi, non come stringa', () 
   assert.ok(!/DIVERGE/.test(run.stdout), '3m e 180s sono la stessa deadline');
 });
 
+test('diagnostica: la deadline in ISO 8601 è la stessa deadline', () => {
+  const jobLine = (deadline: string) =>
+    [
+      'ENABLED',
+      '*/10 * * * *',
+      'https://svc.run.app/api/shadow/v1-live/collect',
+      deadline,
+      '2026-12-03T00:50:00Z',
+      '0',
+    ].join('\t');
+
+  for (const iso of ['PT3M', 'PT180S', 'PT2M60S']) {
+    const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      FAKE_DESCRIBE_EXIT: '0',
+      FAKE_DESCRIBE_LINE: jobLine(iso),
+    });
+    assert.match(
+      run.stdout,
+      new RegExp(`attemptDeadline: ${iso} \\(come la definizione\\)`),
+      `${iso} sono i 180s della definizione`
+    );
+    assert.ok(!/DIVERGE/.test(run.stdout), `${iso} non deve allarmare`);
+  }
+});
+
 test('diagnostica: una deadline in un formato inatteso non rompe nulla e non pareggia', () => {
-  const iso = [
+  const odd = [
     'ENABLED',
     '*/10 * * * *',
     'https://svc.run.app/api/shadow/v1-live/collect',
-    'PT3M',
+    'circa tre minuti',
     '2026-12-03T00:50:00Z',
     '0',
   ].join('\t');
@@ -586,11 +613,11 @@ test('diagnostica: una deadline in un formato inatteso non rompe nulla e non par
     PROJECT_ID: 'proj',
     APP_URL: 'https://svc.run.app',
     FAKE_DESCRIBE_EXIT: '0',
-    FAKE_DESCRIBE_LINE: iso,
+    FAKE_DESCRIBE_LINE: odd,
   });
 
-  assert.match(run.stdout, /attemptDeadline: PT3M — DIVERGE dalla definizione \(180s\)/);
-  assert.ok(!/attemptDeadline: PT3M \(come la definizione\)/.test(run.stdout));
+  assert.equal(run.status, 0, 'un formato inatteso non deve far esplodere lo script');
+  assert.match(run.stdout, /attemptDeadline: circa tre minuti — DIVERGE dalla definizione \(180s\)/);
 });
 
 test('diagnostica: un heartbeat fermo oltre i 20 minuti viene detto esplicitamente', () => {

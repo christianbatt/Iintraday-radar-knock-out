@@ -49,11 +49,31 @@ read_def_uri() {
 # `read_job_fields`.
 JOB_FIELDS_FORMAT='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,status.code)'
 
-# Durata in secondi (`180s`, `3m`, `1h30m`, `180`): la REST API scrive
-# attemptDeadline come "durata in secondi che finisce con s" ("180s"). Esce 1
-# se il formato è un altro, così nessuno lo confonde con zero secondi.
+# Durata in secondi nei due formati che possono arrivare: quello della REST API
+# (`180s`, o `3m`/`1h30m` scritti a mano) e quello ISO 8601 che `gcloud` produce se
+# applica il transform sulle durate (`PT3M`). Esce 1 su qualunque altro formato,
+# così nessuno lo confonde con zero secondi.
 duration_to_seconds() {
   local v="${1:-}" total=0 n unit
+  case "$v" in
+    P*)
+      # Solo la parte tempo: una deadline è in secondi o minuti, mai in giorni.
+      case "$v" in
+        *T*) v="${v#*T}" ;;
+        *) return 1 ;;
+      esac
+      while [[ "$v" =~ ^([0-9]+)(\.[0-9]+)?([HMS])(.*)$ ]]; do
+        n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[3]}" v="${BASH_REMATCH[4]}"
+        case "$unit" in
+          H) total=$((total + 10#$n * 3600)) ;;
+          M) total=$((total + 10#$n * 60)) ;;
+          S) total=$((total + 10#$n)) ;;
+        esac
+      done
+      if [ -n "$v" ]; then return 1; fi
+      echo "$total"
+      return 0 ;;
+  esac
   while [[ "$v" =~ ^([0-9]+)([smh])(.*)$ ]]; do
     n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}" v="${BASH_REMATCH[3]}"
     case "$unit" in
