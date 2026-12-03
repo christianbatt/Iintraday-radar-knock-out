@@ -37,6 +37,7 @@ import {
   fetchYahooMissingBarsForShadowV1Live,
   getShadowV1LiveBarsEntry,
   isShadowV1LiveCollectEnabled,
+  latestShadowV1LiveBarMs,
   recordBarsForShadowV1Live,
   saveShadowV1LiveBarsToDisk,
   SHADOW_V1_LIVE_BAR_MS,
@@ -99,6 +100,14 @@ export interface AutofillRunResult {
   failed: number;
   errors: string[];
   error: string | null;
+  /**
+   * Età dell'heartbeat precedente all'inizio del giro, `null` se non c'era.
+   * Diagnostica: dice se i giri si stavano susseguendo, non solo che l'ultimo
+   * è andato bene.
+   */
+  heartbeatAgeMs: number | null;
+  /** Barra più recente in archivio al termine del giro, `null` se è vuoto. */
+  lastBarAtMs: number | null;
 }
 
 /**
@@ -155,6 +164,8 @@ function writeHeartbeat(rootDir: string, result: AutofillRunResult): void {
           failed: result.failed,
           errors: result.errors,
           error: result.error,
+          heartbeatAgeMs: result.heartbeatAgeMs,
+          lastBarAtMs: result.lastBarAtMs,
         },
         null,
         2
@@ -210,9 +221,17 @@ export async function runShadowV1LiveAutofill(input: {
     failed: 0,
     errors: [],
     error: null,
+    heartbeatAgeMs: null,
+    lastBarAtMs: null,
   };
 
+  const previousHeartbeat = loadShadowV1LiveAutofillHeartbeat(input.rootDir);
+  if (previousHeartbeat) {
+    result.heartbeatAgeMs = Math.max(0, input.nowMs - previousHeartbeat.runAtMs);
+  }
+
   if (markets.length === 0) {
+    result.lastBarAtMs = latestShadowV1LiveBarMs();
     writeHeartbeat(input.rootDir, result);
     return result;
   }
@@ -314,6 +333,7 @@ export async function runShadowV1LiveAutofill(input: {
   }
 
   if (result.failed > 0 && result.fetched === 0) result.status = 'failed';
+  result.lastBarAtMs = latestShadowV1LiveBarMs();
   writeHeartbeat(input.rootDir, result);
   return result;
 }

@@ -23,6 +23,11 @@ import {
 const DEFINITION_DIR = path.join(process.cwd(), 'deploy', 'cloud-scheduler');
 const DEFINITION_PATH = path.join(DEFINITION_DIR, 'shadow-v1-live-collect.json');
 const SCRIPT_PATH = path.join(process.cwd(), 'scripts', 'create_cloud_scheduler_autofill.sh');
+const DIAGNOSE_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'diagnose_cloud_scheduler_autofill.sh'
+);
 const CI_PATH = path.join(process.cwd(), '.github', 'workflows', 'param-sync-test.yml');
 
 interface JobDefinition {
@@ -42,6 +47,7 @@ interface JobDefinition {
 
 interface RunResult {
   status: number;
+  stdout: string;
   stderr: string;
   calls: string[];
 }
@@ -62,6 +68,10 @@ function readScript(): string {
  * risultato di `jobs describe`, `FAKE_SECRET_DESCRIBE_EXIT` quello del secret.
  */
 function runScriptWithFakes(env: Record<string, string>): RunResult {
+  return runScript(SCRIPT_PATH, env);
+}
+
+function runScript(scriptPath: string, env: Record<string, string>): RunResult {
   // Ordine: sonda senza chiave (401 atteso) e, se richiesto, prova della chiave
   // (`FAKE_KEY_CURL_STATUS`, 200 di default cioè chiave accettata).
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scheduler-fakes-'));
@@ -74,28 +84,42 @@ function runScriptWithFakes(env: Record<string, string>): RunResult {
     'esac',
     'case "$1 $2 $3" in',
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
-    '  "scheduler jobs describe") exit "${FAKE_DESCRIBE_EXIT:-1}";;',
+    '  "scheduler jobs describe")',
+    '    if [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
+    '      printf "ENABLED,*/10 * * * *,2026-12-03T00:50:00Z,success\\n"',
+    '    fi',
+    '    exit "${FAKE_DESCRIBE_EXIT:-1}";;',
     'esac',
     'exit 0',
     '',
   ].join('\n');
+  // Supporta entrambi i protocolli usati dagli script: solo status, oppure
+  // body + `__STATUS__<codice>` (diagnostica).
   const fakeCurl = [
     '#!/usr/bin/env bash',
     'printf "curl %s\\n" "$*" >> "$FAKE_LOG"',
     'case "$*" in',
     '  *"x-api-key:"*)',
-    '    printf "%s" "${FAKE_KEY_CURL_STATUS:-200}"',
-    '    exit "${FAKE_KEY_CURL_EXIT:-0}";;',
+    '    status="${FAKE_KEY_CURL_STATUS:-200}"',
+    '    body="${FAKE_KEY_BODY:-}"',
+    '    exit_code="${FAKE_KEY_CURL_EXIT:-0}";;',
     '  *)',
-    '    printf "%s" "${FAKE_CURL_STATUS:-401}"',
-    '    exit "${FAKE_CURL_EXIT:-0}";;',
+    '    status="${FAKE_CURL_STATUS:-401}"',
+    '    body=""',
+    '    exit_code="${FAKE_CURL_EXIT:-0}";;',
     'esac',
+    'if [[ "$*" == *__STATUS__* ]]; then',
+    '  printf "%s\\n__STATUS__%s" "$body" "$status"',
+    'else',
+    '  printf "%s" "$status"',
+    'fi',
+    'exit "$exit_code"',
     '',
   ].join('\n');
   fs.writeFileSync(path.join(dir, 'gcloud'), fakeGcloud, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'curl'), fakeCurl, { mode: 0o755 });
 
-  const result = spawnSync('bash', [SCRIPT_PATH], {
+  const result = spawnSync('bash', [scriptPath], {
     env: {
       ...process.env,
               PATH: `${dir}:${process.env.PATH ?? ''}`,
@@ -106,13 +130,14 @@ function runScriptWithFakes(env: Record<string, string>): RunResult {
     encoding: 'utf8',
   });
   const status = result.status ?? 1;
+  const stdout = result.stdout ?? '';
   const stderr = result.stderr ?? '';
 
   const calls = fs.existsSync(logPath)
     ? fs.readFileSync(logPath, 'utf8').split('\n').filter((line) => line.length > 0)
     : [];
   fs.rmSync(dir, { recursive: true, force: true });
-  return { status, stderr, calls };
+  return { status, stdout, stderr, calls };
 }
 
 test('job scheduler: una sola definizione, ogni 10 minuti sulla route di raccolta', () => {
@@ -354,6 +379,71 @@ test('job scheduler: se il job esiste lo aggiorna invece di ricrearlo', () => {
   assert.match(update, /http shadow-v1-live-collect /);
   assert.match(update, /--headers=Content-Type=application\/json,x-api-key=fake-key-123 /);
   assert.match(update, /--max-retry-attempts=0/);
+});
+
+test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', () => {
+  // 2026-11-28 circa: oltre il 25 novembre, come deve essere.
+  const lastBarAtMs = 1795900000000;
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_KEY_BODY: JSON.stringify({
+      status: 'ok',
+      markets: ['EU'],
+      tickers: 2,
+      fetched: 2,
+      bars: 24,
+      skippedFresh: 1,
+      restored: 3,
+      persisted: 2,
+      failed: 0,
+      heartbeatAgeMs: 720_000,
+      lastBarAtMs,
+    }),
+  });
+
+  assert.equal(run.status, 0, 'la diagnostica non fallisce: riporta');
+  assert.match(run.stdout, /job: esiste/);
+  assert.match(run.stdout, /ultimo tentativo: ENABLED,\*\/10 \* \* \* \*,2026-12-03T00:50:00Z,success/);
+  assert.match(run.stdout, /secret: presente e leggibile/);
+  assert.match(run.stdout, /senza chiave: 401/);
+  assert.match(run.stdout, /chiave: accettata \(200\)/);
+  assert.match(run.stdout, /barre=24/);
+  assert.match(run.stdout, /heartbeat precedente: 12 min fa/);
+  assert.match(run.stdout, /ultima barra: 2026-11-28/);
+  assert.match(run.stdout, /oltre il 25\/11: sì/);
+});
+
+test('diagnostica: dice quando il job manca o la chiave è rifiutata', () => {
+  const missing = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '1',
+  });
+  assert.match(missing.stdout, /job: NON esiste/);
+
+  const rejected = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_KEY_CURL_STATUS: '401',
+  });
+  assert.match(rejected.stdout, /chiave: RIFIUTATA \(401\)/);
+  assert.match(rejected.stdout, /VALID_API_KEYS/);
+});
+
+test('diagnostica: con SKIP_KEY=1 resta in sola lettura', () => {
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    SKIP_KEY: '1',
+  });
+  assert.match(run.stdout, /chiave: non provata \(SKIP_KEY=1\)/);
+  assert.ok(
+    !run.calls.some((line) => line.includes('x-api-key:')),
+    'nessuna chiamata autenticata: niente giro reale'
+  );
 });
 
 test('job scheduler: nessun deploy o CI lo crea, resta spento finché non lo si lancia', () => {

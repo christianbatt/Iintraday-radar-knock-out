@@ -2755,3 +2755,47 @@ test("autofill: se l'archivio durevole non si scrive il giro risulta failed", as
   assert.equal(loadShadowV1LiveAutofillHeartbeat(root)?.status, 'failed');
   clearShadowV1LiveBarsForTest();
 });
+
+test("autofill: il risultato dice età dell'heartbeat precedente e ultima barra", async () => {
+  clearShadowV1LiveBarsForTest();
+  const root = autofillRoot();
+  const barTs = AUTOFILL_NOW - SHADOW_V1_LIVE_BAR_MS;
+  try {
+    await runShadowV1LiveAutofill({
+      rootDir: root,
+      nowMs: AUTOFILL_NOW,
+      env: {},
+      targets: [{ ticker: 'ISP.MI', market: 'EU' }],
+      hydrateBars: async () => 0,
+      fetchBars: async () => ({ bars: [{ t: barTs, o: 1, h: 1, l: 1, c: 1 }] }),
+      saveBars: () => {},
+      persistBars: async () => 1,
+    });
+
+    const second = await runShadowV1LiveAutofill({
+      rootDir: root,
+      nowMs: AUTOFILL_NOW + 60_000,
+      env: {},
+      targets: [{ ticker: 'ISP.MI', market: 'EU' }],
+      hydrateBars: async () => 0,
+      fetchBars: async () => {
+        throw new Error('non deve scaricare: la barra è fresca');
+      },
+      saveBars: () => {},
+      persistBars: async () => 0,
+    });
+
+    assert.equal(second.heartbeatAgeMs, 60_000, "l'età è quella del giro precedente");
+    assert.equal(second.lastBarAtMs, barTs, "l'ultima barra è quella in archivio");
+    assert.equal(second.skippedFresh, 1);
+    assert.equal(second.status, 'ok');
+    assert.equal(
+      loadShadowV1LiveAutofillHeartbeat(root)?.runAtMs,
+      AUTOFILL_NOW + 60_000,
+      'il nuovo heartbeat porta i nuovi campi senza rompere la lettura'
+    );
+  } finally {
+    clearShadowV1LiveBarsForTest();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

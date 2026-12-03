@@ -309,6 +309,23 @@ export function recordBarsForShadowV1Live(
   }
 }
 
+/**
+ * Barra più recente presente in RAM, o `null` se l'archivio è vuoto.
+ *
+ * Serve alla diagnostica: dice a che punto sono le barre senza scorrere i
+ * singoli ticker. All'avvio l'idratazione riempie la RAM dall'archivio durevole,
+ * quindi su un'istanza viva questo valore riflette anche le barre di altre
+ * istanze.
+ */
+export function latestShadowV1LiveBarMs(): number | null {
+  let latest: number | null = null;
+  for (const entry of barsByTicker.values()) {
+    const last = entry.bars.at(-1);
+    if (last && (latest === null || last.t > latest)) latest = last.t;
+  }
+  return latest;
+}
+
 /** Barre chiuse disponibili per ticker e mercato (copia difensiva). */
 export function barsForShadowV1Live(ticker: string, market: Market): ShadowV1LiveBar[] {
   const entry = barsByTicker.get(barsKey(ticker, market));
