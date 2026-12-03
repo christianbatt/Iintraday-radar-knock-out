@@ -2,7 +2,8 @@
 # Diagnostica della raccolta barre Shadow V1-live, in un colpo solo.
 #
 # Risponde a cinque domande, in ordine:
-# 1. il job Cloud Scheduler esiste (e quando/come è partito l'ultima volta)?
+# 1. il job Cloud Scheduler esiste, quando è partito l'ultimo tentativo e se
+#    schedule, uri e attemptDeadline sono quelli della definizione JSON?
 # 2. il secret c'è ed è leggibile?
 # 3. la route di raccolta risponde 401 senza chiave (cioè esiste, flag acceso)?
 # 4. la chiave del secret è accettata dal servizio?
@@ -47,34 +48,36 @@ DEF_SCHEDULE="$(read_def schedule)"
 DEF_DEADLINE="$(read_def attemptDeadline)"
 DRIFT=0
 
-# Durata in secondi (`180s`, `3m`, `1h`) per confrontare la deadline senza
+# Durata in secondi (`180s`, `3m`, `1h30m`) per confrontare la deadline senza
 # dipendere da come gcloud la scrive.
 duration_to_seconds() {
-  printf '%s' "${1:-0}" | awk '
-    {
-      v = $0; total = 0;
-      while (match(v, /[0-9]+(\.[0-9]+)?[smh]/)) {
-        tok = substr(v, RSTART, RLENGTH);
-        num = tok + 0;
-        unit = substr(tok, length(tok), 1);
-        if (unit == "s") total += num;
-        else if (unit == "m") total += num * 60;
-        else total += num * 3600;
-        v = substr(v, RSTART + RLENGTH);
-      }
-      printf "%d", total;
-    }'
+  local v="${1:-0}" total=0 n unit
+  while [[ "$v" =~ ^([0-9]+)([smh])(.*)$ ]]; do
+    n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}" v="${BASH_REMATCH[3]}"
+    case "$unit" in
+      s) total=$((total + n)) ;;
+      m) total=$((total + n * 60)) ;;
+      h) total=$((total + n * 3600)) ;;
+    esac
+  done
+  echo $((total + ${v:-0}))
 }
 
 # Confronta un campo del job con la definizione e dice esplicitamente se diverge.
+# Con `seconds` confronta le durate in secondi: `3m` e `180s` sono la stessa.
 compare_field() {
-  local label="$1" expected="$2" actual="$3"
-  if [ "$actual" = "$expected" ]; then
-    printf '  %s: %s (come la definizione)\n' "$label" "$actual"
+  local label="$1" expected="$2" actual="$3" mode="${4:-exact}" same=0
+  if [ "$mode" = "seconds" ]; then
+    [ "$(duration_to_seconds "$expected")" = "$(duration_to_seconds "$actual")" ] && same=1
   else
-    DRIFT=1
-    printf '  %s: %s — DIVERGE dalla definizione (%s)\n' "$label" "$actual" "$expected"
+    [ "$actual" = "$expected" ] && same=1
   fi
+  if [ "$same" = "1" ]; then
+    printf '  %s: %s (come la definizione)\n' "$label" "${actual:-n/d}"
+    return 0
+  fi
+  DRIFT=1
+  printf '  %s: %s — DIVERGE dalla definizione (%s)\n' "$label" "${actual:-n/d}" "$expected"
 }
 
 # POST e ritorna codice e body in HTTP_STATUS / HTTP_BODY.
@@ -151,19 +154,13 @@ print_round() {
 echo "== Job Cloud Scheduler =="
 if JOB_INFO="$(gcloud scheduler jobs describe "$JOB_ID" \
   --location="$LOCATION" --project="$PROJECT_ID" \
-  --format='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,lastAttemptStatus)' 2>/dev/null)"; then
-  JOB_STATE=""; JOB_SCHEDULE=""; JOB_URI=""; JOB_DEADLINE=""; JOB_TIME=""; JOB_STATUS=""
-  IFS=$'\t' read -r JOB_STATE JOB_SCHEDULE JOB_URI JOB_DEADLINE JOB_TIME JOB_STATUS <<< "$JOB_INFO"
+  --format='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,status.code)' 2>/dev/null)"; then
+  IFS=$'\t' read -r JOB_STATE JOB_SCHEDULE JOB_URI JOB_DEADLINE JOB_TIME JOB_CODE <<< "$JOB_INFO"
   echo "job: esiste (stato ${JOB_STATE:-n/d})"
   compare_field schedule "$DEF_SCHEDULE" "$JOB_SCHEDULE"
   compare_field uri "$URI" "$JOB_URI"
-  if [ "$(duration_to_seconds "$DEF_DEADLINE")" = "$(duration_to_seconds "$JOB_DEADLINE")" ]; then
-    printf '  attemptDeadline: %s (come la definizione)\n' "${JOB_DEADLINE:-n/d}"
-  else
-    DRIFT=1
-    printf '  attemptDeadline: %s — DIVERGE dalla definizione (%s)\n' "${JOB_DEADLINE:-n/d}" "$DEF_DEADLINE"
-  fi
-  echo "  ultimo tentativo: ${JOB_TIME:-—} ${JOB_STATUS:-}"
+  compare_field attemptDeadline "$DEF_DEADLINE" "$JOB_DEADLINE" seconds
+  echo "  ultimo tentativo: ${JOB_TIME:-—} (esito codice ${JOB_CODE:-n/d})"
   if [ "$DRIFT" = "1" ]; then
     echo "  ATTENZIONE: il job non corrisponde alla definizione — rilancia scripts/create_cloud_scheduler_autofill.sh per allinearlo"
   fi

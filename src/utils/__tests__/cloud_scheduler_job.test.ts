@@ -87,7 +87,7 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
     '  "scheduler jobs describe")',
     '    if [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
-    '      printf "%b\\n" "${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\tsuccess}"',
+    '      printf "%b\\n" "${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\t0}"',
     '    fi',
     '    exit "${FAKE_DESCRIBE_EXIT:-1}";;',
     'esac',
@@ -434,7 +434,7 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   assert.match(run.stdout, /schedule: \*\/10 \* \* \* \* \(come la definizione\)/);
   assert.match(run.stdout, /uri: https:\/\/svc\.run\.app\/api\/shadow\/v1-live\/collect \(come la definizione\)/);
   assert.match(run.stdout, /attemptDeadline: 180s \(come la definizione\)/);
-  assert.match(run.stdout, /ultimo tentativo: 2026-12-03T00:50:00Z success/);
+  assert.match(run.stdout, /ultimo tentativo: 2026-12-03T00:50:00Z \(esito codice 0\)/);
   assert.ok(!/DIVERGE/.test(run.stdout), 'un job uguale alla definizione non deve allarmare');
   assert.match(run.stdout, /secret: presente e leggibile/);
   assert.match(run.stdout, /senza chiave: 401/);
@@ -453,7 +453,7 @@ test('diagnostica: schedule, uri e attemptDeadline divergenti sono segnalati', (
     'https://altro.run.app/api/shadow/v1-live/collect',
     '300s',
     '2026-12-03T00:50:00Z',
-    'success',
+    '0',
   ].join('\t');
   const run = runScript(DIAGNOSE_SCRIPT_PATH, {
     PROJECT_ID: 'proj',
@@ -478,7 +478,7 @@ test('diagnostica: la deadline è confrontata in secondi, non come stringa', () 
     'https://svc.run.app/api/shadow/v1-live/collect',
     '3m',
     '2026-12-03T00:50:00Z',
-    'success',
+    '0',
   ].join('\t');
   const run = runScript(DIAGNOSE_SCRIPT_PATH, {
     PROJECT_ID: 'proj',
