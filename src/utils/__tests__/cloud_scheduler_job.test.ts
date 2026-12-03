@@ -11,7 +11,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,6 +62,8 @@ function readScript(): string {
  * risultato di `jobs describe`, `FAKE_SECRET_DESCRIBE_EXIT` quello del secret.
  */
 function runScriptWithFakes(env: Record<string, string>): RunResult {
+  // Ordine: sonda senza chiave (401 atteso) e, se richiesto, prova della chiave
+  // (`FAKE_KEY_CURL_STATUS`, 200 di default cioè chiave accettata).
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scheduler-fakes-'));
   const logPath = path.join(dir, 'calls.log');
   const fakeGcloud = [
@@ -80,32 +82,26 @@ function runScriptWithFakes(env: Record<string, string>): RunResult {
   const fakeCurl = [
     '#!/usr/bin/env bash',
     'printf "curl %s\\n" "$*" >> "$FAKE_LOG"',
-    'printf "%s" "${FAKE_CURL_STATUS:-401}"',
+    'case "$*" in',
+    '  *"x-api-key:"*) printf "%s" "${FAKE_KEY_CURL_STATUS:-200}";;',
+    '  *) printf "%s" "${FAKE_CURL_STATUS:-401}";;',
+    'esac',
     '',
   ].join('\n');
   fs.writeFileSync(path.join(dir, 'gcloud'), fakeGcloud, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'curl'), fakeCurl, { mode: 0o755 });
 
-  let status = 0;
-  let stderr = '';
-  try {
-    execFileSync('bash', [SCRIPT_PATH], {
-      env: {
-        ...process.env,
-        PATH: `${dir}:${process.env.PATH ?? ''}`,
-        FAKE_LOG: logPath,
-        ...env,
-      },
-      encoding: 'utf8',
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    const failure = err as { status?: number; stderr?: string };
-    status = typeof failure.status === 'number' && failure.status !== 0 ? failure.status : 1;
-    stderr = String(failure.stderr ?? '');
-  } finally {
-    // niente: la cartella viene rimossa dopo aver letto il log
-  }
+  const result = spawnSync('bash', [SCRIPT_PATH], {
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH ?? ''}`,
+      FAKE_LOG: logPath,
+      ...env,
+    },
+    encoding: 'utf8',
+  });
+  const status = result.status ?? 1;
+  const stderr = result.stderr ?? '';
 
   const calls = fs.existsSync(logPath)
     ? fs.readFileSync(logPath, 'utf8').split('\n').filter((line) => line.length > 0)
@@ -182,6 +178,7 @@ test('job scheduler: lo script legge tutto dalla definizione e non ripete i valo
 
 test('job scheduler: la chiave arriva da Secret Manager e il dry-run non la stampa', () => {
   const script = readScript();
+  assert.match(script, /VERIFY_KEY="\$\{VERIFY_KEY:-0\}"|VERIFY_KEY:-0/, 'prova chiave opt-in');
   assert.match(script, /gcloud secrets describe "\$SECRET_NAME"/);
   assert.match(script, /gcloud secrets versions access latest --secret="\$SECRET_NAME"/);
   assert.match(script, /DRY_RUN="\$\{DRY_RUN:-0\}"/);
@@ -260,6 +257,60 @@ test('job scheduler: gli argomenti reali di creazione vengono dalla definizione'
   assert.match(create, /--max-retry-attempts=0/);
   assert.ok(!create.includes('--min-backoff'), 'solo i retry dichiarati nella definizione');
   assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs update')));
+});
+
+test('job scheduler: la prova della chiave è opt-in', () => {
+  const { status, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+  });
+  assert.equal(status, 0);
+  const probes = calls.filter((line) => line.startsWith('curl '));
+  assert.equal(probes.length, 1, 'senza VERIFY_KEY nessuna chiamata autenticata');
+  assert.ok(!probes[0].includes('x-api-key'), 'la sonda preventiva non porta la chiave');
+});
+
+test('job scheduler: VERIFY_KEY=1 prova la chiave con una POST autenticata', () => {
+  const { status, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    VERIFY_KEY: '1',
+  });
+  assert.equal(status, 0);
+  const probes = calls.filter((line) => line.startsWith('curl '));
+  assert.equal(probes.length, 2, 'sonda senza chiave e prova con chiave');
+  const keyProbe = probes[1];
+  assert.match(keyProbe, /-X POST/);
+  assert.match(keyProbe, /x-api-key: fake-key-123/);
+  assert.ok(
+    calls.indexOf(keyProbe) <
+      calls.findIndex((line) => line.startsWith('gcloud scheduler jobs create')),
+    'la chiave si prova prima di creare il job'
+  );
+});
+
+test('job scheduler: con la chiave rifiutata non crea il job', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    VERIFY_KEY: '1',
+    FAKE_KEY_CURL_STATUS: '401',
+  });
+  assert.notEqual(status, 0);
+  assert.match(stderr, /VALID_API_KEYS/);
+  assert.ok(!calls.some((line) => line.startsWith('gcloud scheduler jobs')));
+});
+
+test('job scheduler: se la chiave passa ma il giro fallisce avvisa e crea lo stesso', () => {
+  const { status, stderr, calls } = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    VERIFY_KEY: '1',
+    FAKE_KEY_CURL_STATUS: '500',
+  });
+  assert.equal(status, 0);
+  assert.match(stderr, /giro è fallito/);
+  assert.ok(calls.some((line) => line.startsWith('gcloud scheduler jobs create')));
 });
 
 test('job scheduler: se il job esiste lo aggiorna invece di ricrearlo', () => {

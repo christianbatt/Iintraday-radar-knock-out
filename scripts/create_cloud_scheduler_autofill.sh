@@ -23,10 +23,19 @@
 # (404), un URL sbagliato o un secret assente fermano lo script subito, invece
 # di lasciare un job che fallisce ogni dieci minuti.
 #
+# Controllo facoltativo `VERIFY_KEY=1`: dopo aver letto il secret fa una POST
+# autenticata alla route per vedere se la chiave è davvero accettata. Non è
+# attivo di default perché quella chiamata **esegue un giro reale** (scarica le
+# barre, scrive `bars.json`/archivio e l'heartbeat): serve come prova una volta,
+# non a ogni creazione. Un 200 o un 409 (giro già in corso, quindi auth passata)
+# significano chiave accettata; 401/403 la chiave è sbagliata e lo script si
+# ferma; un 500 dice che la chiave è passata ma il giro è fallito.
+#
 # Uso:
 #   PROJECT_ID=... APP_URL=https://... ./scripts/create_cloud_scheduler_autofill.sh
-#   DRY_RUN=1 ...      # stampa il comando senza leggere il secret né creare nulla
+#   DRY_RUN=1 ...        # stampa il comando senza leggere il secret né creare nulla
 #   SKIP_PREFLIGHT=1 ... # salta il controllo HTTP della route (offline)
+#   VERIFY_KEY=1 ...     # prova la chiave con una POST autenticata (esegue un giro reale)
 #
 # Nota: il giro risponde 409 se una raccolta è ancora in corso. La cadenza
 # scritta nella definizione è quella attesa dall'autofill
@@ -113,6 +122,40 @@ else
   if [ -z "$API_KEY" ]; then
     echo "Secret $SECRET_NAME vuoto: il job non verrebbe autenticato." >&2
     exit 1
+  fi
+fi
+
+# Facoltativo: la chiave è accettata? La route di raccolta è l'unica che la usa
+# e non ha una modalità dry, quindi questa prova esegue un giro vero. Per
+# questo è opt-in (`VERIFY_KEY=1`) e non un passaggio automatico.
+if [ "${VERIFY_KEY:-0}" = "1" ]; then
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "VERIFY_KEY=1 ignorato in dry-run: senza leggere il secret non c'è una chiave da provare." >&2
+  else
+    KEY_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 180 \
+      -X POST -H "x-api-key: $API_KEY" -d '{}' "$URI" || true)"
+    case "$KEY_STATUS" in
+      200 | 409) ;;
+      500)
+        echo "Chiave accettata, ma il giro è fallito (500): controlla l'heartbeat e la risposta dell'endpoint." >&2
+        ;;
+      401 | 403)
+        echo "La chiave del secret $SECRET_NAME è rifiutata dal servizio ($KEY_STATUS): allineala a VALID_API_KEYS." >&2
+        exit 1
+        ;;
+      404)
+        echo "La route $URI non esiste (404): manca SHADOW_V1_LIVE_AUTOFILL=1 sul servizio." >&2
+        exit 1
+        ;;
+      000)
+        echo "Nessuna risposta da $URI durante la prova della chiave: rete o servizio non raggiungibile." >&2
+        exit 1
+        ;;
+      *)
+        echo "Risposta inattesa $KEY_STATUS dalla prova della chiave su $URI." >&2
+        exit 1
+        ;;
+    esac
   fi
 fi
 
