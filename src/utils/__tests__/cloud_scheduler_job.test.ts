@@ -85,11 +85,18 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     'esac',
     'case "$1 $2 $3" in',
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
+    // `create`/`update` lasciano un segno: da lì in poi il job esiste davvero.
+    '  "scheduler jobs create"* | "scheduler jobs update"*) touch "$FAKE_LOG.job"; exit 0;;',
     '  "scheduler jobs describe")',
-    '    if [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
+    '    count=$(( $(cat "$FAKE_LOG.describe" 2>/dev/null || echo 0) + 1 ))',
+    '    printf "%s" "$count" > "$FAKE_LOG.describe"',
+    // `FAKE_REREAD_EXIT` fa fallire la rilettura dopo la creazione.
+    '    if [ "$count" -gt 1 ] && [ -n "${FAKE_REREAD_EXIT:-}" ]; then exit "$FAKE_REREAD_EXIT"; fi',
+    '    if [ -f "$FAKE_LOG.job" ] || [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
     '      printf "%b\\n" "${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\t0}"',
+    '      exit 0',
     '    fi',
-    '    exit "${FAKE_DESCRIBE_EXIT:-1}";;',
+    '    exit 1;;',
     'esac',
     'exit 0',
     '',
@@ -230,6 +237,22 @@ test('job scheduler: il parser della definizione esiste in un solo posto condivi
   assert.match(lib, /read_def_job_id\(\)/);
   assert.match(lib, /read_def_uri\(\)/);
   assert.match(lib, /cloud_scheduler_definition_path\(\)/);
+
+  // Il confronto del job vive solo qui: creazione e diagnostica lo chiamano.
+  assert.match(lib, /read_job_fields\(\) \{/);
+  assert.match(lib, /compare_job_fields\(\) \{/);
+  assert.match(lib, /compare_field\(\) \{/);
+  assert.match(lib, /JOB_FIELDS_FORMAT=/);
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.ok(
+      !script.includes('compare_field() {') && !script.includes('compare_job_fields() {'),
+      `${name}: nessuna copia del confronto`
+    );
+    assert.ok(
+      !/value\(state,schedule,/.test(script),
+      `${name}: i campi letti stanno in un solo posto`
+    );
+  }
 });
 
 test('job scheduler: la chiave arriva da Secret Manager e il dry-run non la stampa', () => {
@@ -405,6 +428,61 @@ test('job scheduler: se il job esiste lo aggiorna invece di ricrearlo', () => {
   assert.match(update, /http shadow-v1-live-collect /);
   assert.match(update, /--headers=Content-Type=application\/json,x-api-key=fake-key-123 /);
   assert.match(update, /--max-retry-attempts=0/);
+});
+
+test('job scheduler: dopo la creazione rilegge il job e dichiara il confronto', () => {
+  const run = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+  });
+  assert.equal(run.status, 0);
+
+  const describe = run.calls.filter((line) => line.startsWith('gcloud scheduler jobs describe'));
+  assert.equal(describe.length, 2, 'una describe per scegliere create/update, una per rileggere');
+  assert.match(describe[1], /value\(state,schedule,httpTarget\.uri,attemptDeadline,lastAttemptTime,status\.code\)/);
+  assert.match(run.stdout, /schedule: \*\/10 \* \* \* \* \(come la definizione\)/);
+  assert.match(run.stdout, /attemptDeadline: 180s \(come la definizione\)/);
+  assert.match(
+    run.stdout,
+    /Riletto dal vivo: schedule, uri e attemptDeadline come la definizione/
+  );
+  assert.ok(!/DIVERGE/.test(run.stdout), 'un job appena creato non deve allarmare');
+});
+
+test('job scheduler: se il job riletto non corrisponde alla definizione esce con errore', () => {
+  const drifted = [
+    'ENABLED',
+    '*/15 * * * *',
+    'https://altro.run.app/api/shadow/v1-live/collect',
+    '300s',
+    '2026-12-03T00:50:00Z',
+    '0',
+  ].join('\t');
+  const run = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_LINE: drifted,
+  });
+
+  assert.notEqual(run.status, 0, 'un job diverso dalla definizione è un errore');
+  assert.match(run.stdout, /schedule: \*\/15 \* \* \* \* — DIVERGE dalla definizione/);
+  assert.match(run.stdout, /attemptDeadline: 300s — DIVERGE dalla definizione \(180s\)/);
+  assert.match(run.stderr, /il job riletto non corrisponde alla definizione/);
+  assert.ok(
+    run.calls.some((line) => line.startsWith('gcloud scheduler jobs create')),
+    'il job viene creato: è la rilettura a dire che non è allineato'
+  );
+});
+
+test('job scheduler: se il job creato non si rilegge esce con errore', () => {
+  const run = runScriptWithFakes({
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_REREAD_EXIT: '1',
+  });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /la rilettura non riesce/);
+  assert.match(run.stderr, /diagnose_cloud_scheduler_autofill/);
 });
 
 test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', () => {

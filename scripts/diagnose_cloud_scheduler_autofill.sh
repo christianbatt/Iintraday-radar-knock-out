@@ -26,7 +26,7 @@
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Definizione e parser arrivano da un solo posto: `scripts/lib/`.
+# Definizione, parser e confronto del job arrivano da un solo posto: `scripts/lib/`.
 . "$ROOT_DIR/scripts/lib/cloud_scheduler_definition.sh"
 DEFINITION="${DEFINITION:-$(cloud_scheduler_definition_path "$ROOT_DIR")}"
 
@@ -44,54 +44,6 @@ fi
 
 JOB_ID="$(read_def_job_id)"
 URI="$(read_def_uri)"
-DEF_SCHEDULE="$(read_def schedule)"
-DEF_DEADLINE="$(read_def attemptDeadline)"
-DRIFT=0
-
-# Durata in secondi (`180s`, `3m`, `1h30m`, `180`): la REST API scrive
-# attemptDeadline come "durata in secondi che finisce con s" ("180s"). Esce 1
-# se il formato è un altro, così nessuno lo confonde con zero secondi.
-duration_to_seconds() {
-  local v="${1:-}" total=0 n unit
-  while [[ "$v" =~ ^([0-9]+)([smh])(.*)$ ]]; do
-    n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}" v="${BASH_REMATCH[3]}"
-    case "$unit" in
-      s) total=$((total + 10#$n)) ;;
-      m) total=$((total + 10#$n * 60)) ;;
-      h) total=$((total + 10#$n * 3600)) ;;
-    esac
-  done
-  case "$v" in
-    '') echo "$total" ;;
-    *[!0-9]*) return 1 ;;
-    *) echo $((total + 10#$v)) ;;
-  esac
-}
-
-# Confronta un campo del job con la definizione e dice esplicitamente se diverge.
-# Con `seconds` confronta le durate in secondi: `3m` e `180s` sono la stessa.
-compare_field() {
-  local label="$1" expected="$2" actual="$3" mode="${4:-exact}" same=0 ea aa
-  if [ "$mode" = "seconds" ]; then
-    ea="$(duration_to_seconds "$expected" || echo '')"
-    aa="$(duration_to_seconds "$actual" || echo '')"
-    if [ -n "$ea" ] && [ -n "$aa" ]; then
-      [ "$ea" = "$aa" ] && same=1
-    else
-      # Formato inatteso da una delle due parti: decidono le stringhe, mai un
-      # pareggio inventato.
-      [ "$actual" = "$expected" ] && same=1
-    fi
-  else
-    [ "$actual" = "$expected" ] && same=1
-  fi
-  if [ "$same" = "1" ]; then
-    printf '  %s: %s (come la definizione)\n' "$label" "${actual:-n/d}"
-    return 0
-  fi
-  DRIFT=1
-  printf '  %s: %s — DIVERGE dalla definizione (%s)\n' "$label" "${actual:-n/d}" "$expected"
-}
 
 # POST e ritorna codice e body in HTTP_STATUS / HTTP_BODY.
 http_post() {
@@ -165,16 +117,12 @@ print_round() {
 }
 
 echo "== Job Cloud Scheduler =="
-if JOB_INFO="$(gcloud scheduler jobs describe "$JOB_ID" \
-  --location="$LOCATION" --project="$PROJECT_ID" \
-  --format='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,status.code)' 2>/dev/null)"; then
-  IFS=$'\t' read -r JOB_STATE JOB_SCHEDULE JOB_URI JOB_DEADLINE JOB_TIME JOB_CODE <<< "$JOB_INFO"
+if read_job_fields; then
   echo "job: esiste (stato ${JOB_STATE:-n/d})"
-  compare_field schedule "$DEF_SCHEDULE" "$JOB_SCHEDULE"
-  compare_field uri "$URI" "$JOB_URI"
-  compare_field attemptDeadline "$DEF_DEADLINE" "$JOB_DEADLINE" seconds
+  DIFFERS=0
+  compare_job_fields || DIFFERS=1
   echo "  ultimo tentativo: ${JOB_TIME:-—} (esito codice ${JOB_CODE:-n/d})"
-  if [ "$DRIFT" = "1" ]; then
+  if [ "$DIFFERS" = "1" ]; then
     echo "  ATTENZIONE: il job non corrisponde alla definizione — rilancia scripts/create_cloud_scheduler_autofill.sh per allinearlo"
   fi
 else

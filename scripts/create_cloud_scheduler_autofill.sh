@@ -36,6 +36,10 @@
 # `LOCATION` è obbligatorio (regione del servizio): niente default, un job
 # creato nella regione sbagliata non chiamerebbe mai il servizio giusto.
 #
+# Dopo aver creato o aggiornato il job, lo script lo rilegge e usa lo stesso
+# confronto della diagnostica: `schedule`, `uri` e `attemptDeadline` devono
+# essere quelli della definizione, altrimenti esce con errore.
+#
 # Uso:
 #   PROJECT_ID=... LOCATION=europe-west2 APP_URL=https://... ./scripts/create_cloud_scheduler_autofill.sh
 #   DRY_RUN=1 ...        # stampa il comando senza leggere il secret né creare nulla
@@ -227,4 +231,18 @@ fi
 
 gcloud "${ARGS[@]}"
 echo "Job $JOB_ID $VERB in $LOCATION."
+
+# Rilettura: lo stesso confronto della diagnostica, così uno scarto si vede qui
+# e non al primo giro fermo. Se il job riletto non è quello della definizione lo
+# script esce con errore: meglio un fallimento rumoroso di un job sbagliato.
+if ! read_job_fields; then
+  echo "Job $JOB_ID $VERB, ma la rilettura non riesce: controlla con scripts/diagnose_cloud_scheduler_autofill.sh." >&2
+  exit 1
+fi
+if compare_job_fields; then
+  echo "Riletto dal vivo: schedule, uri e attemptDeadline come la definizione."
+else
+  echo "ATTENZIONE: il job riletto non corrisponde alla definizione (righe sopra): allinealo o correggi la definizione." >&2
+  exit 1
+fi
 echo "Prima chiamata manuale: curl -sS -X POST -H \"x-api-key: ***\" \"$URI\""

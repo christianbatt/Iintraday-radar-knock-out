@@ -3,9 +3,11 @@
 #
 # Sostituisce le copie che stavano in `create_cloud_scheduler_autofill.sh` e
 # `diagnose_cloud_scheduler_autofill.sh`: percorso della definizione, parser dei
-# campi, id del job e URI con `${APP_URL}` risolto vivono solo qui.
+# campi, id del job, URI con `${APP_URL}` risolto e confronto del job dal vivo
+# con la definizione vivono solo qui.
 #
-# Chi lo usa imposta `DEFINITION` (e `APP_URL` per l'URI) e lo carica con
+# Chi lo usa imposta `DEFINITION` (e `APP_URL` per l'URI) e, per il confronto,
+# `JOB_ID`, `PROJECT_ID` e `LOCATION`; poi lo carica con
 # `. "$ROOT_DIR/scripts/lib/cloud_scheduler_definition.sh"`.
 
 # Percorso della definizione dentro il repository.
@@ -39,4 +41,80 @@ read_def_uri() {
   local template
   template="$(read_def httpTarget.uri)" || return 1
   printf '%s' "${template/\$\{APP_URL\}/${APP_URL%/}}"
+}
+
+# --- Confronto del job dal vivo con la definizione ---------------------------
+
+# Campi riletti dal vivo: una riga con separatore tab, nello stesso ordine di
+# `read_job_fields`.
+JOB_FIELDS_FORMAT='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,status.code)'
+
+# Durata in secondi (`180s`, `3m`, `1h30m`, `180`): la REST API scrive
+# attemptDeadline come "durata in secondi che finisce con s" ("180s"). Esce 1
+# se il formato è un altro, così nessuno lo confonde con zero secondi.
+duration_to_seconds() {
+  local v="${1:-}" total=0 n unit
+  while [[ "$v" =~ ^([0-9]+)([smh])(.*)$ ]]; do
+    n="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}" v="${BASH_REMATCH[3]}"
+    case "$unit" in
+      s) total=$((total + 10#$n)) ;;
+      m) total=$((total + 10#$n * 60)) ;;
+      h) total=$((total + 10#$n * 3600)) ;;
+    esac
+  done
+  case "$v" in
+    '') echo "$total" ;;
+    *[!0-9]*) return 1 ;;
+    *) echo $((total + 10#$v)) ;;
+  esac
+}
+
+# Confronta un campo del job con la definizione e dice se diverge. Con
+# `seconds` confronta le durate in secondi: `3m` e `180s` sono la stessa. Esce 1
+# quando i valori non corrispondono.
+compare_field() {
+  local label="$1" expected="$2" actual="$3" mode="${4:-exact}" same=0 ea aa
+  if [ "$mode" = "seconds" ]; then
+    ea="$(duration_to_seconds "$expected" || echo '')"
+    aa="$(duration_to_seconds "$actual" || echo '')"
+    if [ -n "$ea" ] && [ -n "$aa" ]; then
+      [ "$ea" = "$aa" ] && same=1
+    else
+      # Formato inatteso da una delle due parti: decidono le stringhe, mai un
+      # pareggio inventato.
+      [ "$actual" = "$expected" ] && same=1
+    fi
+  else
+    [ "$actual" = "$expected" ] && same=1
+  fi
+  if [ "$same" = "1" ]; then
+    printf '  %s: %s (come la definizione)\n' "$label" "${actual:-n/d}"
+    return 0
+  fi
+  printf '  %s: %s — DIVERGE dalla definizione (%s)\n' "$label" "${actual:-n/d}" "$expected"
+  return 1
+}
+
+# Rilegge dal vivo i campi del job in JOB_STATE, JOB_SCHEDULE, JOB_URI,
+# JOB_DEADLINE, JOB_TIME, JOB_CODE. Esce 1 se il job non si legge.
+read_job_fields() {
+  local info
+  info="$(gcloud scheduler jobs describe "$JOB_ID" --location="$LOCATION" \
+    --project="$PROJECT_ID" --format="$JOB_FIELDS_FORMAT" 2>/dev/null)" || return 1
+  IFS=$'\t' read -r JOB_STATE JOB_SCHEDULE JOB_URI JOB_DEADLINE JOB_TIME JOB_CODE <<< "$info"
+  return 0
+}
+
+# Confronta schedule, uri e attemptDeadline del job (già riletto con
+# `read_job_fields`) con la definizione: una riga per campo, esce 0 se
+# corrispondono tutti e 1 se almeno uno diverge.
+compare_job_fields() {
+  local expected_schedule expected_uri expected_deadline drift=0
+  expected_schedule="$(read_def schedule)" || expected_schedule=""
+  expected_uri="$(read_def_uri)" || expected_uri=""
+  expected_deadline="$(read_def attemptDeadline)" || expected_deadline=""
+  compare_field schedule "$expected_schedule" "$JOB_SCHEDULE" || drift=1
+  compare_field uri "$expected_uri" "$JOB_URI" || drift=1
+  compare_field attemptDeadline "$expected_deadline" "$JOB_DEADLINE" seconds || drift=1
+  return "$drift"
 }
