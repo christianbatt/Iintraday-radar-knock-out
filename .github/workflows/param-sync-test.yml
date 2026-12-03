@@ -37,6 +37,8 @@ jobs:
         run: npm run test:shadowv1livestore
       - name: Shadow V1-live collector tests
         run: npm run test:shadowv1livecollector
+      - name: Cloud Scheduler job definition tests
+        run: npm run test:cloud-scheduler
       - name: Shadow V1-live bridge tests
         run: npm run test:shadowv1livebridge
       - name: Shadow V1-live view tests

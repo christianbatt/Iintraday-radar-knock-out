@@ -30,6 +30,7 @@
     "test:sessionclose": "tsx src/utils/__tests__/session_close.test.ts",
     "test:shadowv1livestore": "tsx src/utils/__tests__/shadow_v1_live_store.test.ts",
     "test:shadowv1livecollector": "tsx src/utils/__tests__/shadow_v1_live_collector.test.ts",
+    "test:cloud-scheduler": "tsx src/utils/__tests__/cloud_scheduler_job.test.ts",
     "test:api-auth": "tsx src/utils/__tests__/api_auth.test.ts",
     "test:shadowv1livebridge": "tsx src/utils/__tests__/shadow_v1_live_bridge.test.ts && tsx src/utils/__tests__/shadow_v1_live_decision_vector.test.ts",
     "test:shadowv1liveview": "tsx src/utils/__tests__/shadow_v1_live_view.test.ts",
