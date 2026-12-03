@@ -87,7 +87,7 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
     '  "scheduler jobs describe")',
     '    if [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
-    '      printf "ENABLED,*/10 * * * *,2026-12-03T00:50:00Z,success\\n"',
+    '      printf "%b\\n" "${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\tsuccess}"',
     '    fi',
     '    exit "${FAKE_DESCRIBE_EXIT:-1}";;',
     'esac',
@@ -430,8 +430,12 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   });
 
   assert.equal(run.status, 0, 'la diagnostica non fallisce: riporta');
-  assert.match(run.stdout, /job: esiste/);
-  assert.match(run.stdout, /ultimo tentativo: ENABLED,\*\/10 \* \* \* \*,2026-12-03T00:50:00Z,success/);
+  assert.match(run.stdout, /job: esiste \(stato ENABLED\)/);
+  assert.match(run.stdout, /schedule: \*\/10 \* \* \* \* \(come la definizione\)/);
+  assert.match(run.stdout, /uri: https:\/\/svc\.run\.app\/api\/shadow\/v1-live\/collect \(come la definizione\)/);
+  assert.match(run.stdout, /attemptDeadline: 180s \(come la definizione\)/);
+  assert.match(run.stdout, /ultimo tentativo: 2026-12-03T00:50:00Z success/);
+  assert.ok(!/DIVERGE/.test(run.stdout), 'un job uguale alla definizione non deve allarmare');
   assert.match(run.stdout, /secret: presente e leggibile/);
   assert.match(run.stdout, /senza chiave: 401/);
   assert.match(run.stdout, /chiave: accettata \(200\)/);
@@ -440,6 +444,51 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   assert.match(run.stdout, /ultima barra: 2026-11-28/);
   assert.match(run.stdout, /oltre il 25\/11: sì/);
   assert.ok(!/FERMO/.test(run.stdout), 'a 12 minuti non è un allarme');
+});
+
+test('diagnostica: schedule, uri e attemptDeadline divergenti sono segnalati', () => {
+  const drifted = [
+    'ENABLED',
+    '*/15 * * * *',
+    'https://altro.run.app/api/shadow/v1-live/collect',
+    '300s',
+    '2026-12-03T00:50:00Z',
+    'success',
+  ].join('\t');
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: drifted,
+  });
+
+  assert.match(run.stdout, /schedule: \*\/15 \* \* \* \* — DIVERGE dalla definizione \(\*\/10 \* \* \* \*\)/);
+  assert.match(
+    run.stdout,
+    /uri: https:\/\/altro\.run\.app\/api\/shadow\/v1-live\/collect — DIVERGE dalla definizione \(https:\/\/svc\.run\.app\/api\/shadow\/v1-live\/collect\)/
+  );
+  assert.match(run.stdout, /attemptDeadline: 300s — DIVERGE dalla definizione \(180s\)/);
+  assert.match(run.stdout, /il job non corrisponde alla definizione/);
+});
+
+test('diagnostica: la deadline è confrontata in secondi, non come stringa', () => {
+  const same = [
+    'ENABLED',
+    '*/10 * * * *',
+    'https://svc.run.app/api/shadow/v1-live/collect',
+    '3m',
+    '2026-12-03T00:50:00Z',
+    'success',
+  ].join('\t');
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: same,
+  });
+
+  assert.match(run.stdout, /attemptDeadline: 3m \(come la definizione\)/);
+  assert.ok(!/DIVERGE/.test(run.stdout), '3m e 180s sono la stessa deadline');
 });
 
 test('diagnostica: un heartbeat fermo oltre i 20 minuti viene detto esplicitamente', () => {

@@ -43,6 +43,39 @@ fi
 
 JOB_ID="$(read_def_job_id)"
 URI="$(read_def_uri)"
+DEF_SCHEDULE="$(read_def schedule)"
+DEF_DEADLINE="$(read_def attemptDeadline)"
+DRIFT=0
+
+# Durata in secondi (`180s`, `3m`, `1h`) per confrontare la deadline senza
+# dipendere da come gcloud la scrive.
+duration_to_seconds() {
+  printf '%s' "${1:-0}" | awk '
+    {
+      v = $0; total = 0;
+      while (match(v, /[0-9]+(\.[0-9]+)?[smh]/)) {
+        tok = substr(v, RSTART, RLENGTH);
+        num = tok + 0;
+        unit = substr(tok, length(tok), 1);
+        if (unit == "s") total += num;
+        else if (unit == "m") total += num * 60;
+        else total += num * 3600;
+        v = substr(v, RSTART + RLENGTH);
+      }
+      printf "%d", total;
+    }'
+}
+
+# Confronta un campo del job con la definizione e dice esplicitamente se diverge.
+compare_field() {
+  local label="$1" expected="$2" actual="$3"
+  if [ "$actual" = "$expected" ]; then
+    printf '  %s: %s (come la definizione)\n' "$label" "$actual"
+  else
+    DRIFT=1
+    printf '  %s: %s — DIVERGE dalla definizione (%s)\n' "$label" "$actual" "$expected"
+  fi
+}
 
 # POST e ritorna codice e body in HTTP_STATUS / HTTP_BODY.
 http_post() {
@@ -118,10 +151,22 @@ print_round() {
 echo "== Job Cloud Scheduler =="
 if JOB_INFO="$(gcloud scheduler jobs describe "$JOB_ID" \
   --location="$LOCATION" --project="$PROJECT_ID" \
-  --format='value(state,schedule,lastAttemptTime,lastAttemptStatus)' 2>/dev/null)"; then
-  echo "job: esiste"
-  echo "  stato/schedule/ultimo tentativo: $JOB_INFO"
-  echo "  uri: $URI"
+  --format='value(state,schedule,httpTarget.uri,attemptDeadline,lastAttemptTime,lastAttemptStatus)' 2>/dev/null)"; then
+  JOB_STATE=""; JOB_SCHEDULE=""; JOB_URI=""; JOB_DEADLINE=""; JOB_TIME=""; JOB_STATUS=""
+  IFS=$'\t' read -r JOB_STATE JOB_SCHEDULE JOB_URI JOB_DEADLINE JOB_TIME JOB_STATUS <<< "$JOB_INFO"
+  echo "job: esiste (stato ${JOB_STATE:-n/d})"
+  compare_field schedule "$DEF_SCHEDULE" "$JOB_SCHEDULE"
+  compare_field uri "$URI" "$JOB_URI"
+  if [ "$(duration_to_seconds "$DEF_DEADLINE")" = "$(duration_to_seconds "$JOB_DEADLINE")" ]; then
+    printf '  attemptDeadline: %s (come la definizione)\n' "${JOB_DEADLINE:-n/d}"
+  else
+    DRIFT=1
+    printf '  attemptDeadline: %s — DIVERGE dalla definizione (%s)\n' "${JOB_DEADLINE:-n/d}" "$DEF_DEADLINE"
+  fi
+  echo "  ultimo tentativo: ${JOB_TIME:-—} ${JOB_STATUS:-}"
+  if [ "$DRIFT" = "1" ]; then
+    echo "  ATTENZIONE: il job non corrisponde alla definizione — rilancia scripts/create_cloud_scheduler_autofill.sh per allinearlo"
+  fi
 else
   echo "job: NON esiste (crealo con scripts/create_cloud_scheduler_autofill.sh)"
 fi
