@@ -97,6 +97,14 @@ print_round() {
           ? Math.round(r.heartbeatAgeMs / 60000) + " min fa"
           : "n/d (nessun heartbeat precedente)";
       console.log("  heartbeat precedente: " + heartbeat);
+      if (typeof r.heartbeatAgeMs === "number" && r.heartbeatAgeMs > 20 * 60000) {
+        // Cadenza 10 min: oltre 20 minuti sono due giri saltati.
+        console.log(
+          "  ATTENZIONE: heartbeat FERMO da " +
+            Math.round(r.heartbeatAgeMs / 60000) +
+            " min (oltre i 20 minuti: due giri saltati a cadenza 10 min)"
+        );
+      }
       console.log("  ultima barra: " + stamp(r.lastBarAtMs));
       if (typeof r.lastBarAtMs === "number") {
         // Soglia della verifica: le barre devono superare il 25 novembre 2026.

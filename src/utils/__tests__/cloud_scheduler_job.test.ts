@@ -439,6 +439,23 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   assert.match(run.stdout, /heartbeat precedente: 12 min fa/);
   assert.match(run.stdout, /ultima barra: 2026-11-28/);
   assert.match(run.stdout, /oltre il 25\/11: sì/);
+  assert.ok(!/FERMO/.test(run.stdout), 'a 12 minuti non è un allarme');
+});
+
+test('diagnostica: un heartbeat fermo oltre i 20 minuti viene detto esplicitamente', () => {
+  const run = runScript(DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_KEY_BODY: JSON.stringify({
+      status: 'ok',
+      heartbeatAgeMs: 25 * 60_000,
+      lastBarAtMs: 1795900000000,
+    }),
+  });
+
+  assert.match(run.stdout, /heartbeat FERMO da 25 min/);
+  assert.match(run.stdout, /oltre i 20 minuti: due giri saltati/);
 });
 
 test('diagnostica: dice quando il job manca o la chiave è rifiutata', () => {
