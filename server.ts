@@ -179,6 +179,7 @@ import {
 } from './src/server/newsStore';
 import { createMemoryClassifierCache } from './src/server/newsClassifier';
 import { createNewsClassification } from './src/server/newsLlm';
+import { openNewsJobBudget } from './src/server/newsBudget';
 import {
   AI_CATALYST_NEWS_RULES,
   AI_CATALYST_OUTPUT_CONTRACT,
@@ -5605,9 +5606,10 @@ async function startServer() {
   })();
   const newsClassification = createNewsClassification({
     cache: createMemoryClassifierCache(),
-    // P10: un budget per giro, come gli altri endpoint AI. Senza utente si usa
-    // il solo tetto per richiesta; il tetto per giro lo dichiara `newsLlm`.
-    openBudget: () => openPersistentAiLlmRequest(null),
+    // P10: il budget si apre per ogni giro con una finestra oraria condivisa
+    // (`newsBudget`), così ripetere il refresh a mano non brucia quota. Il tetto
+    // per singolo giro lo applica `newsLlm`.
+    openBudget: () => openNewsJobBudget(),
   });
   const newsRoutes = registerNewsRoutes(app, {
     rootDir: process.cwd(),

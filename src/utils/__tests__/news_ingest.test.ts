@@ -33,6 +33,16 @@ import {
   type StoredNewsItem,
 } from '../../server/newsStore';
 import { createNewsClassification } from '../../server/newsLlm';
+import {
+  NEWS_JOB_BUDGET_UID,
+  NEWS_LLM_MAX_CALLS_PER_HOUR,
+  newsLlmMaxCallsPerHour,
+  openNewsJobBudget,
+} from '../../server/newsBudget';
+import {
+  createPersistentAiLlmBudgetLedger,
+  openPersistentAiLlmRequest,
+} from '../../server/aiLlmBudgetStore';
 import { AI_LLM_ENDPOINT_MAX_TOKENS, type AiLlmRequestBudget } from '../../server/aiLlmBudget';
 import {
   classifyNewsItems,
@@ -628,5 +638,96 @@ describe('classificazione AI — budget e tetto per giro', () => {
     assert.equal(llm.bodies.length, 2, 'la terza chiamata la nega il budget');
     assert.equal(verdicts.size, 20);
     assert.equal(budget.used(), 2);
+  });
+});
+
+describe('budget orario del giro notizie', () => {
+  const items = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      key: `h${index}`,
+      ticker: 'ISP.MI',
+      title: `Notizia ${index}`,
+      summary: '',
+      publishedAt: '2026-12-09T09:00:00.000Z',
+    }));
+
+  function countingLlm() {
+    const calls: string[] = [];
+    return {
+      calls,
+      impl: async (_url: string, init?: RequestInit): Promise<Response> => {
+        const body = JSON.parse(String(init?.body));
+        calls.push(String(body.messages?.[0]?.content ?? ''));
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: JSON.stringify({ results: [] }) } }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      },
+    };
+  }
+
+  /** Ledger locale in una cartella temporanea: nessuno store condiviso nei test. */
+  function localLedger() {
+    return createPersistentAiLlmBudgetLedger(path.join(tempRoot(), 'budget.json'), {
+      now: () => NOW,
+      nowMs: NOW,
+      maxCallsPerUser: 100,
+    });
+  }
+
+  function localOpener(ledger: ReturnType<typeof localLedger>) {
+    return (uid: string | null, options: Parameters<typeof openPersistentAiLlmRequest>[1] = {}) =>
+      openPersistentAiLlmRequest(uid, {
+        ...options,
+        localLedger: ledger,
+        env: { AI_LLM_BUDGET_SHARED: '0' },
+        now: () => NOW,
+      });
+  }
+
+  it('la finestra è del job (uid fisso) e legge il tetto dall\'ambiente', () => {
+    assert.equal(NEWS_LLM_MAX_CALLS_PER_HOUR, 12);
+    assert.equal(newsLlmMaxCallsPerHour({}), NEWS_LLM_MAX_CALLS_PER_HOUR);
+    assert.equal(newsLlmMaxCallsPerHour({ NEWS_LLM_MAX_CALLS_PER_HOUR: '5' }), 5);
+    assert.equal(newsLlmMaxCallsPerHour({ NEWS_LLM_MAX_CALLS_PER_HOUR: '0' }), NEWS_LLM_MAX_CALLS_PER_HOUR);
+    assert.equal(newsLlmMaxCallsPerHour({ NEWS_LLM_MAX_CALLS_PER_HOUR: 'tanti' }), NEWS_LLM_MAX_CALLS_PER_HOUR);
+
+    const budget = openNewsJobBudget({
+      env: { NEWS_LLM_MAX_CALLS_PER_HOUR: '5' },
+      openRequest: (uid) => {
+        assert.equal(uid, NEWS_JOB_BUDGET_UID, 'uid fisso: la finestra è del job, non della richiesta');
+        return {
+          uid,
+          tryConsume: () => ({ ok: true }),
+          tryReserve: async () => ({ ok: true }),
+          peek: () => ({ ok: true }),
+          used: () => 0,
+        };
+      },
+    });
+    assert.equal(budget.uid, NEWS_JOB_BUDGET_UID);
+  });
+
+  it('ripetere il refresh a mano chiude la finestra oraria, anche con posti nel giro', async () => {
+    const ledger = localLedger();
+    const llm = countingLlm();
+    const classify = createNewsClassification({
+      apiKey: 'chiave-di-prova',
+      fetchImpl: llm.impl,
+      maxCallsPerRun: 4,
+      // Due chiamate all'ora: ogni giro apre un budget nuovo, la finestra è la
+      // stessa perché l'uid è fisso.
+      openBudget: () =>
+        openNewsJobBudget({ env: { NEWS_LLM_MAX_CALLS_PER_HOUR: '2' }, openRequest: localOpener(ledger) }),
+    });
+    assert.ok(classify);
+
+    await classify!(items(10));
+    await classify!(items(10));
+    const third = await classify!(items(10));
+
+    assert.equal(llm.calls.length, 2, 'la terza chiamata non parte: l\'ora è chiusa');
+    assert.equal(third.size, 0, 'senza AI resta l\'etichetta deterministica');
+    assert.equal(ledger.userCallsInWindow(NEWS_JOB_BUDGET_UID), 2, 'la finestra è la stessa per ogni giro');
   });
 });

@@ -101,8 +101,17 @@ export interface AiLlmRequestBudget {
   used(): number;
 }
 
+export interface AiLlmRequestOpenOptions {
+  /**
+   * Tetto per utente più stretto del globale, valido solo per questa richiesta.
+   * Serve ai percorsi automatici (il giro notizie) che devono limitare la
+   * propria finestra senza cambiare quella degli utenti.
+   */
+  maxCallsPerUser?: number;
+}
+
 export interface AiLlmBudgetLedger {
-  openRequest(uid: string | null): AiLlmRequestBudget;
+  openRequest(uid: string | null, options?: AiLlmRequestOpenOptions): AiLlmRequestBudget;
   /** Chiamate registrate per l'utente nella finestra corrente. */
   userCallsInWindow(uid: string): number;
   /**
@@ -159,14 +168,14 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
     return kept;
   };
 
-  const peek = (uid: string | null, used: number): AiLlmBudgetDecision => {
+  const peek = (uid: string | null, used: number, cap: number): AiLlmBudgetDecision => {
     if (used >= maxPerRequest) {
       return { ok: false, scope: 'request', limit: maxPerRequest };
     }
     if (uid === null) return { ok: true };
     const calls = pruneAndRead(uid, now());
-    if (calls.length >= maxPerUser) {
-      return { ok: false, scope: 'user', limit: maxPerUser };
+    if (calls.length >= cap) {
+      return { ok: false, scope: 'user', limit: cap };
     }
     return { ok: true };
   };
@@ -184,7 +193,8 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
   };
 
   return {
-    openRequest(uid: string | null): AiLlmRequestBudget {
+    openRequest(uid: string | null, requestOptions: AiLlmRequestOpenOptions = {}): AiLlmRequestBudget {
+      const cap = positive(requestOptions.maxCallsPerUser, maxPerUser);
       let used = 0;
       const consumeLocally = (): AiLlmBudgetDecision => {
         if (used >= maxPerRequest) {
@@ -193,8 +203,8 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
         if (uid !== null) {
           const at = now();
           const calls = pruneAndRead(uid, at);
-          if (calls.length >= maxPerUser) {
-            return { ok: false, scope: 'user', limit: maxPerUser };
+          if (calls.length >= cap) {
+            return { ok: false, scope: 'user', limit: cap };
           }
           calls.push(at);
           userCalls.set(uid, calls);
@@ -206,7 +216,7 @@ export function createAiLlmBudgetLedger(options: AiLlmBudgetOptions = {}): AiLlm
       return {
         uid,
         used: () => used,
-        peek: (): AiLlmBudgetDecision => peek(uid, used),
+        peek: (): AiLlmBudgetDecision => peek(uid, used, cap),
         tryConsume: consumeLocally,
         tryReserve: async (): Promise<AiLlmBudgetDecision> => consumeLocally(),
       };

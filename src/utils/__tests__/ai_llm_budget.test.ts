@@ -70,6 +70,29 @@ test('P10 peek: non consuma e riflette il tetto per richiesta', () => {
   assert.equal(after.ok === false && after.scope, 'request');
 });
 
+test('P10 tetto per utente della singola richiesta: vale anche sul registro locale', () => {
+  // Il giro notizie apre un budget con uid fisso e tetto orario. Se quel tetto
+  // vivesse solo nello store condiviso, in ripiego locale (senza Firestore o
+  // con lo store che non risponde) non limiterebbe nulla.
+  let now = 1_000_000;
+  const ledger = createAiLlmBudgetLedger({ maxCallsPerUser: 100, now: () => now });
+  const job = ledger.openRequest('news-refresh-job', { maxCallsPerUser: 2 });
+  assert.equal(job.tryConsume().ok, true);
+  assert.equal(job.tryConsume().ok, true);
+  const denied = job.peek();
+  assert.deepEqual(denied, { ok: false, scope: 'user', limit: 2 });
+  assert.equal(job.tryConsume().ok, false);
+
+  // Il tetto stretto è di quella richiesta: un utente normale resta a 100.
+  const user = ledger.openRequest('u1');
+  assert.equal(user.peek().ok, true);
+  assert.equal(ledger.userCallsInWindow('news-refresh-job'), 2);
+
+  // Passata la finestra, il job riparte.
+  now += 60 * 60 * 1000 + 1;
+  assert.equal(ledger.openRequest('news-refresh-job', { maxCallsPerUser: 2 }).peek().ok, true);
+});
+
 test('P10 due richieste distinte non condividono il tetto per richiesta', () => {
   const ledger = createAiLlmBudgetLedger({ maxCallsPerRequest: 1, maxCallsPerUser: 100 });
   assert.equal(ledger.openRequest('u1').tryConsume().ok, true);

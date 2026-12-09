@@ -377,5 +377,12 @@ export function openPersistentAiLlmRequest(
   options: AiLlmBudgetRuntimeOptions = {}
 ): AiLlmRequestBudget {
   const ledger = options.localLedger ?? processAiLlmBudgetLedger();
-  return createSharedAwareRequestBudget(ledger.openRequest(uid), uid, options);
+  // Lo stesso tetto per utente vale sul registro locale e sullo store
+  // condiviso: senza questo, un tetto stretto (il giro notizie) si applicherebbe
+  // solo quando Firestore risponde, e in ripiego locale non limiterebbe nulla.
+  const local = ledger.openRequest(
+    uid,
+    typeof options.maxCallsPerUser === 'number' ? { maxCallsPerUser: options.maxCallsPerUser } : {}
+  );
+  return createSharedAwareRequestBudget(local, uid, options);
 }
