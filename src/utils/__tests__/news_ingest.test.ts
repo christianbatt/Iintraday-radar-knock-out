@@ -418,4 +418,14 @@ describe('job notizie — definizione e script', () => {
     const ci = fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', 'param-sync-test.yml'), 'utf8');
     assert.ok(!ci.includes('create_cloud_scheduler_news'), 'la CI non crea il job');
   });
+
+  it('la rotta generica /api/news/:ticker lascia passare /api/news/feed', () => {
+    // Senza questa guardia Express servirebbe il feed come notizie del ticker
+    // "feed": la rotta specifica è registrata dopo quella generica.
+    const server = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
+    assert.ok(
+      /req\.params\.ticker === 'feed'/.test(server),
+      'manca la guardia: /api/news/feed verrebbe letto come ticker'
+    );
+  });
 });

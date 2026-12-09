@@ -2938,7 +2938,13 @@ app.post('/api/market-data', async (req: Request, res: Response) => {
 });
 
 // Fetch news for candidate
-app.get('/api/news/:ticker', async (req: Request, res: Response) => {
+app.get('/api/news/:ticker', async (req: Request, res: Response, next: NextFunction) => {
+  // `/api/news/feed` è una rotta sua, registrata più avanti: questa rotta
+  // generica la catturerebbe e tratterebbe "feed" come un ticker.
+  if (req.params.ticker === 'feed') {
+    next();
+    return;
+  }
   try {
     const { ticker } = req.params;
     const name = (req.query.name as string) || ticker;
