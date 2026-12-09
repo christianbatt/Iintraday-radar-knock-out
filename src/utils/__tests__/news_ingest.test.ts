@@ -416,6 +416,11 @@ describe('job notizie — definizione e script', () => {
     assert.match(def.httpTarget.uri, /\/api\/news\/refresh$/);
     assert.equal(def.timeZone, 'Europe/Rome');
     assert.ok(def.attemptDeadline);
+    // Il body arriva al server così com'è e con `Content-Type: application/json`:
+    // se non è JSON valido il parser globale risponde 400 prima della route, e
+    // il job fallirebbe a ogni giro. `e30=` (base64 di `{}`) NON è JSON.
+    assert.doesNotThrow(() => JSON.parse(def.httpTarget.body), 'httpTarget.body deve essere JSON valido');
+    assert.equal(def.httpTarget.headers['Content-Type'], 'application/json');
   });
 
   it('gli script sono sintatticamente validi e nessuna CI crea il job', () => {
