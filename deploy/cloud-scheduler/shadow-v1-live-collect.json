@@ -14,6 +14,6 @@
       "Content-Type": "application/json",
       "x-api-key": "${SHADOW_V1_LIVE_API_KEY}"
     },
-    "body": "e30="
+    "body": "{}"
   }
 }

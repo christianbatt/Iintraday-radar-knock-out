@@ -188,8 +188,23 @@ test('job scheduler: una sola definizione, ogni 10 minuti sulla route di raccolt
   // Il valore della chiave non può stare nel repo: solo il riferimento al
   // secret, che lo script risolve al momento della creazione.
   assert.equal(definition.httpTarget.headers['x-api-key'], '${SHADOW_V1_LIVE_API_KEY}');
-  assert.equal(definition.httpTarget.body, 'e30=', 'base64 di {}');
+  assert.equal(definition.httpTarget.body, '{}', 'body JSON vuoto, non la sua base64');
   assert.equal(definition.retryConfig.retryCount, 0, 'i retry stanno nella definizione');
+});
+
+test('job scheduler: il body di ogni job è JSON valido, non base64', () => {
+  // Cloud Scheduler manda il body così com'è e l'app lo interpreta come JSON:
+  // con `e30=` (base64 di `{}`) il parser globale risponde 400 prima della
+  // route, quindi il job fallirebbe a ogni giro. Vale per tutti i job, non solo
+  // per quello delle barre.
+  for (const file of fs.readdirSync(DEFINITION_DIR).sort()) {
+    const parsed = JSON.parse(fs.readFileSync(path.join(DEFINITION_DIR, file), 'utf8'));
+    const body = String(parsed.httpTarget?.body ?? '');
+    const contentType = parsed.httpTarget?.headers?.['Content-Type'];
+    assert.equal(contentType, 'application/json', `${file}: la route legge JSON`);
+    assert.notEqual(body, 'e30=', `${file}: il body non è la base64 di {}`);
+    assert.doesNotThrow(() => JSON.parse(body), `${file}: httpTarget.body deve essere JSON valido`);
+  }
 });
 
 test('job scheduler: lo script legge tutto dalla definizione e non ripete i valori', () => {
@@ -354,7 +369,7 @@ test('job scheduler: gli argomenti reali di creazione vengono dalla definizione'
   assert.match(create, /--uri=https:\/\/svc\.run\.app\/api\/shadow\/v1-live\/collect /);
   assert.match(create, /--http-method=POST /);
   assert.match(create, /--headers=Content-Type=application\/json,x-api-key=fake-key-123 /);
-  assert.match(create, /--message-body=e30= /);
+  assert.match(create, /--message-body=\{\} /, 'lo script passa il body JSON della definizione, non la sua base64');
   assert.match(create, /--attempt-deadline=180s /);
   assert.match(create, /--max-retry-attempts=0/);
   assert.ok(!create.includes('--min-backoff'), 'solo i retry dichiarati nella definizione');
