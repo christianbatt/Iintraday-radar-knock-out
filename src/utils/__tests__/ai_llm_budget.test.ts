@@ -37,6 +37,7 @@ test('P10 maxTokens: un valore dichiarato per ogni endpoint, uguale a quello sto
     'ai-desk-post-mortem': 2500,
     'ai-catalyst': 2500,
     'ai-scan-batch': 2800,
+    'ai-news-classifier': 900,
     'ai-test-openrouter': 300,
   });
   for (const value of Object.values(AI_LLM_ENDPOINT_MAX_TOKENS)) {
