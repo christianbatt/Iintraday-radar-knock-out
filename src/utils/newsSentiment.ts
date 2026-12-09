@@ -53,7 +53,9 @@ interface WeightedPattern {
  */
 const BULLISH_PATTERNS: readonly WeightedPattern[] = [
   { pattern: /\bupgrade\b|\bporta\s+a\s+(?:buy|comprare)\b|\boutperform\b/i, weight: 3, label: 'bullish', name: 'upgrade' },
-  { pattern: /\balza(?:to|no)?\s+(?:il\s+)?(?:prezzo\s+obiettivo|target)\b|\bprice\s+target\s+(?:raised|hiked)\b|\btarget\s+price\s+(?:raised|hiked)\b/i, weight: 3, label: 'bullish', name: 'target_alzato' },
+  // Il giro italiano più comune è "prezzo obiettivo alzato": il participio
+  // segue il sostantivo, quindi servono tutte e due le forme.
+  { pattern: /\balza(?:to|no|ta)?\s+(?:il\s+|la\s+)?(?:prezzo\s+obiettivo|target)\b|\b(?:prezzo\s+obiettivo|target\s+price|target)\s+(?:alzato|aumentato|rivisto\s+al\s+rialzo|raised|hiked)\b/i, weight: 3, label: 'bullish', name: 'target_alzato' },
   { pattern: /\bguidance\s+(?:alzata|aumentata|rivista\s+al\s+rialzo)\b|\braises?\s+(?:its\s+)?(?:guidance|outlook|forecast)\b|\bguidance\s+raise\b/i, weight: 3, label: 'bullish', name: 'guidance_alzata' },
   { pattern: /\b(?:utile|utili|profitto)\s+(?:in\s+)?(?:forte\s+)?(?:crescita|aumento|rialzo)\b|\bprofit\s+(?:jump|surge|soar\w*)\b|\brecord\s+(?:profit|utile)\b/i, weight: 3, label: 'bullish', name: 'utili_in_crescita' },
   { pattern: /\bsupera\s+le\s+stime\b|\bbeats?\s+(?:the\s+)?(?:estimates|expectations)\b|\babove\s+expectations\b/i, weight: 3, label: 'bullish', name: 'sopra_stime' },
@@ -72,7 +74,7 @@ const BULLISH_PATTERNS: readonly WeightedPattern[] = [
  */
 const BEARISH_PATTERNS: readonly WeightedPattern[] = [
   { pattern: /\bdowngrade\b|\bporta\s+a\s+(?:sell|vendere)\b|\bunderperform\b/i, weight: 3, label: 'bearish', name: 'downgrade' },
-  { pattern: /\btaglia(?:to|no)?\s+(?:il\s+)?(?:prezzo\s+obiettivo|target)\b|\bprice\s+target\s+(?:cut|lowered)\b|\btarget\s+price\s+(?:cut|lowered)\b/i, weight: 3, label: 'bearish', name: 'target_tagliato' },
+  { pattern: /\btaglia(?:to|no|ta)?\s+(?:il\s+|la\s+)?(?:prezzo\s+obiettivo|target)\b|\b(?:prezzo\s+obiettivo|target\s+price|target)\s+(?:tagliato|ridotto|rivisto\s+al\s+ribasso|cut|lowered)\b/i, weight: 3, label: 'bearish', name: 'target_tagliato' },
   { pattern: /\bprofit\s+warning\b|\bguidance\s+(?:tagliata|ridotta|rivista\s+al\s+ribasso)\b|\bcuts?\s+(?:its\s+)?(?:guidance|outlook|forecast)\b/i, weight: 3, label: 'bearish', name: 'guidance_tagliata' },
   { pattern: /\b(?:utile|utili|profitto)\s+(?:in\s+)?(?:calo|flessione|contrazione)\b|\bprofit\s+(?:fall|drop|plunge|slump)\w*\b|\bperdita\s+(?:netta|trimestrale|record)\b/i, weight: 3, label: 'bearish', name: 'utili_in_calo' },
   { pattern: /\bsotto\s+le\s+stime\b|\bmisses?\s+(?:the\s+)?(?:estimates|expectations)\b|\bbelow\s+expectations\b/i, weight: 3, label: 'bearish', name: 'sotto_stime' },
