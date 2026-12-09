@@ -19,7 +19,9 @@
 #   PROJECT_ID=... LOCATION=europe-west2 APP_URL=https://... \
 #     ./scripts/diagnose_cloud_scheduler_autofill.sh
 #
-#   CUTOFF_DATE=2026-11-25 ... # soglia del controllo «oltre il …» sull'ultima barra
+#
+#   BAR_MAX_AGE_DAYS=7 ... # l'ultima barra deve essere entro N giorni (default 7)
+#   CUTOFF_DATE=2026-11-25 ... # alternativa a data fissa: barra oltre quel giorno
 #
 # `LOCATION` è obbligatorio come nello script di creazione. Non stampa mai il
 # valore della chiave: solo la lunghezza. Exit 0 anche quando qualcosa è rotto:
@@ -38,9 +40,11 @@ DEFINITION="${DEFINITION:-$(cloud_scheduler_definition_path "$ROOT_DIR")}"
 SECRET_NAME="${SECRET_NAME:-shadow-v1-live-api-key}"
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-180}"
 SKIP_KEY="${SKIP_KEY:-0}"
-# Data che le barre devono superare (la raccolta riparte da lì). Sovrascrivibile:
-# con un default fisso il controllo invecchia insieme al calendario.
-CUTOFF_DATE="${CUTOFF_DATE:-2026-11-25}"
+# Soglia sull'ultima barra: finestra mobile `BAR_MAX_AGE_DAYS` giorni verso oggi,
+# così il controllo non invecchia insieme al calendario. Con `CUTOFF_DATE`
+# impostata si torna a una data fissa, per le verifiche puntuali.
+BAR_MAX_AGE_DAYS="${BAR_MAX_AGE_DAYS:-7}"
+CUTOFF_DATE="${CUTOFF_DATE:-}"
 
 if [ ! -f "$DEFINITION" ]; then
   echo "Definizione mancante: $DEFINITION" >&2
@@ -69,7 +73,8 @@ print_round() {
     process.stdin.on("data", (d) => (raw += d));
     process.stdin.on("end", () => {
       const now = Number(process.argv[1]);
-      const cutoffDate = process.argv[2];
+      const cutoffDate = process.argv[2] || "";
+      const maxAgeDays = process.argv[3] || "";
       let r;
       try {
         r = JSON.parse(raw);
@@ -114,16 +119,27 @@ print_round() {
       }
       console.log("  ultima barra: " + stamp(r.lastBarAtMs));
       if (typeof r.lastBarAtMs === "number") {
-        // Soglia della verifica: `CUTOFF_DATE` (default 2026-11-25).
-        const cutoff = Date.parse(cutoffDate + "T00:00:00Z");
-        if (Number.isNaN(cutoff)) {
-          console.log("  oltre il " + cutoffDate + ": data non valida (CUTOFF_DATE)");
+        // Data fissa se `CUTOFF_DATE` è impostata, altrimenti finestra mobile.
+        if (cutoffDate) {
+          const cutoff = Date.parse(cutoffDate + "T00:00:00Z");
+          if (Number.isNaN(cutoff)) {
+            console.log("  oltre il " + cutoffDate + ": data non valida (CUTOFF_DATE)");
+          } else {
+            console.log("  oltre il " + cutoffDate + ": " + (r.lastBarAtMs > cutoff ? "sì" : "NO"));
+          }
+        } else if (/^[1-9][0-9]*$/.test(maxAgeDays)) {
+          const ageDays = Math.floor((now - r.lastBarAtMs) / 86400000);
+          const age = ageDays === 1 ? "1 giorno fa" : ageDays + " giorni fa";
+          console.log(
+            "  ultima barra entro " + maxAgeDays + " giorni: " +
+              (ageDays <= Number(maxAgeDays) ? "sì (" + age + ")" : "NO (" + age + ")")
+          );
         } else {
-          console.log("  oltre il " + cutoffDate + ": " + (r.lastBarAtMs > cutoff ? "sì" : "NO"));
+          console.log("  entro " + maxAgeDays + " giorni: valore non valido (BAR_MAX_AGE_DAYS)");
         }
       }
     });
-  ' "$(date +%s%3N)" "$CUTOFF_DATE"
+  ' "$(date +%s%3N)" "$CUTOFF_DATE" "$BAR_MAX_AGE_DAYS"
 }
 
 echo "== Job Cloud Scheduler =="

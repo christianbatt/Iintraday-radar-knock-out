@@ -124,8 +124,17 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     'exit "$exit_code"',
     '',
   ].join('\n');
+  // Orologio fermo: la finestra mobile sull'ultima barra non deve dipendere dal
+  // giorno in cui gira la CI. Default: 29 novembre 2026.
+  const fakeDate = [
+    '#!/usr/bin/env bash',
+    'if [ "$1" = "+%s%3N" ]; then printf "%s" "${FAKE_NOW_MS:-1796000000000}"; exit 0; fi',
+    'exec /bin/date "$@"',
+    '',
+  ].join('\n');
   fs.writeFileSync(path.join(dir, 'gcloud'), fakeGcloud, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'curl'), fakeCurl, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'date'), fakeDate, { mode: 0o755 });
 
   const result = spawnSync('bash', [scriptPath], {
     env: {
@@ -524,7 +533,7 @@ test('diagnostica: job, secret, 401, chiave e ultima barra in un colpo solo', ()
   assert.match(run.stdout, /barre=24/);
   assert.match(run.stdout, /heartbeat precedente: 12 min fa/);
   assert.match(run.stdout, /ultima barra: 2026-11-28/);
-  assert.match(run.stdout, /oltre il 2026-11-25: sì/);
+  assert.match(run.stdout, /ultima barra entro 7 giorni: sì \(1 giorno fa\)/);
   assert.ok(!/FERMO/.test(run.stdout), 'a 12 minuti non è un allarme');
 });
 
@@ -620,7 +629,32 @@ test('diagnostica: una deadline in un formato inatteso non rompe nulla e non par
   assert.match(run.stdout, /attemptDeadline: circa tre minuti — DIVERGE dalla definizione \(180s\)/);
 });
 
-test('diagnostica: la soglia delle barre si sposta con CUTOFF_DATE', () => {
+test('diagnostica: la finestra sull\'ultima barra si muove con BAR_MAX_AGE_DAYS', () => {
+  const body = JSON.stringify({
+    status: 'ok',
+    heartbeatAgeMs: 60_000,
+    lastBarAtMs: 1795900000000, // 28 novembre 2026
+  });
+  const base = {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_KEY_BODY: body,
+    FAKE_NOW_MS: String(1795900000000 + 18 * 86_400_000), // la barra ha 18 giorni
+  };
+
+  const stale = runScript(DIAGNOSE_SCRIPT_PATH, base);
+  assert.match(stale.stdout, /ultima barra entro 7 giorni: NO \(18 giorni fa\)/, 'oltre la finestra');
+
+  const wide = runScript(DIAGNOSE_SCRIPT_PATH, { ...base, BAR_MAX_AGE_DAYS: '30' });
+  assert.match(wide.stdout, /ultima barra entro 30 giorni: sì \(18 giorni fa\)/);
+
+  const invalid = runScript(DIAGNOSE_SCRIPT_PATH, { ...base, BAR_MAX_AGE_DAYS: 'sette' });
+  assert.equal(invalid.status, 0, 'un valore non valido non fa esplodere lo script');
+  assert.match(invalid.stdout, /entro sette giorni: valore non valido \(BAR_MAX_AGE_DAYS\)/);
+});
+
+test('diagnostica: la data fissa resta possibile con CUTOFF_DATE', () => {
   const body = JSON.stringify({
     status: 'ok',
     heartbeatAgeMs: 60_000,
