@@ -1,0 +1,398 @@
+/**
+ * Il giro notizie: fonti, filtro, evento, classificazione, archivio, feed.
+ *
+ * Prova quello che si può provare senza la rete vera: un feed RSS finto, una
+ * fonte che fallisce, un articolo vecchio o di un altro titolo, due fonti sullo
+ * stesso fatto, una notizia classificata dall'AI e una che resta deterministica.
+ * La regola che conta: il secondo giro non riclassifica, e niente entra senza
+ * data.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { parseRssFeed, collectTickerNews, type NewsSource, type NewsFetch } from '../../server/newsSources';
+import {
+  buildNewsFeed,
+  isNewsIngestEnabled,
+  readNewsHeartbeat,
+  registerNewsRoutes,
+  runNewsIngest,
+  NEWS_FEED_PATH,
+  NEWS_REFRESH_PATH,
+} from '../../server/newsFeed';
+import { createMemoryNewsStore } from '../../server/newsStore';
+import {
+  classifyNewsItems,
+  classificationKey,
+  createMemoryClassifierCache,
+  parseClassificationResponse,
+} from '../../server/newsClassifier';
+
+const NOW = Date.parse('2026-12-09T10:00:00.000Z');
+
+const rss = (items: Array<{ title: string; link: string; source: string; pubDate: string; description: string }>) =>
+  `<?xml version="1.0"?><rss><channel>${items
+    .map(
+      (item) =>
+        `<item><title><![CDATA[${item.title}]]></title><link>${item.link}</link><source>${item.source}</source><pubDate>${item.pubDate}</pubDate><description><![CDATA[${item.description}]]></description></item>`
+    )
+    .join('')}</channel></rss>`;
+
+const SOURCES: readonly NewsSource[] = [
+  {
+    id: 'notizie-uno',
+    label: 'Notizie Uno',
+    kind: 'wire',
+    buildUrl: () => 'https://feed.uno/rss',
+  },
+  {
+    id: 'notizie-due',
+    label: 'Notizie Due',
+    kind: 'aggregator',
+    buildUrl: () => 'https://feed.due/rss',
+  },
+];
+
+function fakeFetch(routes: Record<string, string | number>): NewsFetch {
+  return async (url: string) => {
+    for (const [prefix, body] of Object.entries(routes)) {
+      if (url.startsWith(prefix)) {
+        if (typeof body === 'number') return new Response('', { status: body });
+        return new Response(body, { status: 200, headers: { 'content-type': 'text/xml' } });
+      }
+    }
+    return new Response('', { status: 404 });
+  };
+}
+
+const tempRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'news-ingest-'));
+
+describe('fonti — lettura RSS e isolamento degli errori', () => {
+  it('legge titolo, fonte, link e data; scarta le date illeggibili', () => {
+    const xml = rss([
+      {
+        title: 'Intesa Sanpaolo: utile in crescita',
+        link: 'https://uno.example/a',
+        source: 'Reuters',
+        pubDate: 'Wed, 09 Dec 2026 09:50:00 GMT',
+        description: '<p>La banca conferma la guidance.</p>',
+      },
+      {
+        title: 'Intesa Sanpaolo: data rotta',
+        link: 'https://uno.example/b',
+        source: 'Reuters',
+        pubDate: 'ieri',
+        description: 'senza data non è notizia',
+      },
+    ]);
+    const items = parseRssFeed(xml, 'Fonte');
+    assert.equal(items.length, 1);
+    assert.equal(items[0].title, 'Intesa Sanpaolo: utile in crescita');
+    assert.equal(items[0].source, 'Reuters');
+    assert.equal(items[0].summary, 'La banca conferma la guidance.');
+    assert.equal(items[0].publishedAt, '2026-12-09T09:50:00.000Z');
+  });
+
+  it('una fonte in errore non ferma le altre e gli articoli vecchi non entrano', async () => {
+    const result = await collectTickerNews(
+      { ticker: 'ISP.MI', name: 'Intesa Sanpaolo', nowMs: NOW },
+      {
+        fetchImpl: fakeFetch({
+          'https://feed.uno/rss': rss([
+            {
+              title: 'Intesa Sanpaolo: upgrade a buy',
+              link: 'https://uno.example/a',
+              source: 'Reuters',
+              pubDate: 'Wed, 09 Dec 2026 09:40:00 GMT',
+              description: 'Target price alzato.',
+            },
+            {
+              title: 'Intesa Sanpaolo: notizia di tre giorni fa',
+              link: 'https://uno.example/old',
+              source: 'Reuters',
+              pubDate: 'Sun, 06 Dec 2026 09:40:00 GMT',
+              description: 'vecchia',
+            },
+          ]),
+          'https://feed.due/rss': 503,
+        }),
+        sources: SOURCES,
+      }
+    );
+    assert.equal(result.items.length, 1);
+    assert.equal(result.answered.includes('notizie-uno'), true);
+    assert.deepEqual(result.errors.map((entry) => entry.sourceId), ['notizie-due']);
+  });
+});
+
+describe('giro notizie — evento, archivio, feed', () => {
+  it('due fonti sullo stesso fatto sono un evento confermato, e il testo fuori ticker non entra', async () => {
+    const rootDir = tempRoot();
+    const store = createMemoryNewsStore();
+    const fetchImpl = fakeFetch({
+      'https://feed.uno/rss': rss([
+        {
+          title: 'Intesa Sanpaolo: prezzo obiettivo alzato da Deutsche Bank',
+          link: 'https://uno.example/isp',
+          source: 'Reuters',
+          pubDate: 'Wed, 09 Dec 2026 09:55:00 GMT',
+          description: 'Gli analisti alzano il target price.',
+        },
+        {
+          title: 'Enel: dividendo straordinario',
+          link: 'https://uno.example/enel',
+          source: 'Reuters',
+          pubDate: 'Wed, 09 Dec 2026 09:56:00 GMT',
+          description: 'Fuori ticker.',
+        },
+      ]),
+      'https://feed.due/rss': rss([
+        {
+          title: 'Intesa Sanpaolo: prezzo obiettivo alzato da Deutsche Bank',
+          link: 'https://due.example/isp',
+          source: 'ANSA',
+          pubDate: 'Wed, 09 Dec 2026 09:58:00 GMT',
+          description: 'Il target price sale.',
+        },
+      ]),
+    });
+
+    const result = await runNewsIngest({
+      nowMs: NOW,
+      rootDir,
+      targets: [{ ticker: 'ISP.MI', name: 'Intesa Sanpaolo' }],
+      store,
+      fetchImpl,
+      sources: SOURCES,
+    });
+
+    assert.equal(result.status, 'ok');
+    assert.equal(result.newItems, 1, 'una notizia fuori ticker non entra');
+    assert.equal(result.confirmed, 1);
+    const doc = await store.load('ISP.MI');
+    assert.equal(doc?.items.length, 1);
+    const stored = doc!.items[0];
+    assert.equal(stored.confirmation, 'confirmed');
+    assert.deepEqual(stored.sources.sort(), ['ANSA', 'Reuters']);
+    assert.equal(stored.label, 'bullish');
+    assert.ok(stored.impactScore > 0);
+    assert.ok(readNewsHeartbeat(rootDir), 'il giro lascia un heartbeat');
+  });
+
+  it("l'AI corregge l'etichetta una volta sola: il secondo giro non chiama il modello", async () => {
+    const rootDir = tempRoot();
+    const store = createMemoryNewsStore();
+    const fetchImpl = fakeFetch({
+      'https://feed.uno/rss': rss([
+        {
+          title: 'Intesa Sanpaolo: accordo con un partner industriale',
+          link: 'https://uno.example/accordo',
+          source: 'Notizie Uno',
+          pubDate: 'Wed, 09 Dec 2026 09:52:00 GMT',
+          description: 'L\'intesa riguarda la cessione di un ramo.',
+        },
+      ]),
+      'https://feed.due/rss': rss([]),
+    });
+
+    let calls = 0;
+    const cache = createMemoryClassifierCache();
+    const callLlm = async (_system: string, user: string) => {
+      calls += 1;
+      const keys = [...user.matchAll(/key=([a-f0-9]+)/g)].map((match) => match[1]);
+      return JSON.stringify({
+        results: keys.map((key) => ({
+          key,
+          label: 'bearish',
+          strength: 2,
+          confidence: 0.9,
+          reason: 'cessione di un ramo con impatto negativo sui ricavi',
+        })),
+      });
+    };
+    const classify = async (items: Parameters<typeof classifyNewsItems>[0]) => {
+      const out = await classifyNewsItems(items, { callLlm, cache });
+      return out.verdicts;
+    };
+
+    const first = await runNewsIngest({
+      nowMs: NOW,
+      rootDir,
+      targets: [{ ticker: 'ISP.MI', name: 'Intesa Sanpaolo' }],
+      store,
+      fetchImpl,
+      sources: SOURCES,
+      classify,
+    });
+    assert.equal(first.classified, 1);
+    assert.equal(calls, 1);
+    const doc = await store.load('ISP.MI');
+    assert.equal(doc!.items[0].label, 'bearish');
+    assert.equal(doc!.items[0].classifiedBy, 'ai');
+
+    const second = await runNewsIngest({
+      nowMs: NOW + 5 * 60_000,
+      rootDir,
+      targets: [{ ticker: 'ISP.MI', name: 'Intesa Sanpaolo' }],
+      store,
+      fetchImpl,
+      sources: SOURCES,
+      classify,
+    });
+    assert.equal(second.newItems, 0, 'la stessa notizia non rientra');
+    assert.equal(calls, 1, "l'articolo già classificato non costa una seconda chiamata");
+  });
+
+  it('il feed dice età, banda e conteggi per direzione', async () => {
+    const store = createMemoryNewsStore([
+      {
+        ticker: 'ISP.MI',
+        updatedAtMs: NOW,
+        items: [
+          {
+            id: 'a',
+            ticker: 'ISP.MI',
+            title: 'Intesa Sanpaolo: upgrade a buy',
+            summary: 'Target alzato.',
+            source: 'Reuters',
+            url: 'https://example.com/a',
+            publishedAt: new Date(NOW - 3 * 60_000).toISOString(),
+            publishedAtMs: NOW - 3 * 60_000,
+            label: 'bullish',
+            strength: 3,
+            reason: 'segnali: upgrade, target_alzato',
+            impactScore: 14,
+            confirmation: 'confirmed',
+            sources: ['Reuters', 'ANSA'],
+            firstSeenAtMs: NOW - 3 * 60_000,
+            classifiedBy: 'deterministic',
+          },
+          {
+            id: 'b',
+            ticker: 'ISP.MI',
+            title: 'Intesa Sanpaolo: utili in calo',
+            summary: 'Conti sotto le attese.',
+            source: 'Blog',
+            url: 'https://example.com/b',
+            publishedAt: new Date(NOW - 40 * 60_000).toISOString(),
+            publishedAtMs: NOW - 40 * 60_000,
+            label: 'bearish',
+            strength: 2,
+            reason: 'segnali: utili_in_calo',
+            impactScore: 8,
+            confirmation: 'single_source',
+            sources: ['Blog'],
+            firstSeenAtMs: NOW - 40 * 60_000,
+            classifiedBy: 'deterministic',
+          },
+        ],
+      },
+    ]);
+
+    const feed = await buildNewsFeed({ store, nowMs: NOW, tickers: ['ISP.MI', 'ENI.MI'] });
+    assert.equal(feed.tickers.length, 2);
+    const isp = feed.tickers[0];
+    assert.equal(isp.items.length, 2);
+    assert.equal(isp.items[0].band, 'flash');
+    assert.equal(isp.items[1].band, 'fresh');
+    assert.deepEqual(isp.counts, { bullish: 1, bearish: 1, neutral: 0 });
+    assert.deepEqual(isp.confirmationCounts, { confirmed: 1, single_source: 1, rumor: 0 });
+    assert.equal(isp.freshestAgeMs, 3 * 60_000);
+    assert.equal(feed.tickers[1].items.length, 0, 'un ticker senza archivio resta vuoto, non inventato');
+  });
+});
+
+describe('classificazione AI — forma della risposta e limiti', () => {
+  it('tiene solo le voci valide e ignora chiavi estranee', () => {
+    const verdicts = parseClassificationResponse(
+      '```json\n{"results":[{"key":"k1","label":"bullish","strength":3,"confidence":0.9},{"key":"altro","label":"bearish","strength":2,"confidence":0.9},{"key":"k1","label":"forse"}]}\n```',
+      ['k1']
+    );
+    assert.equal(verdicts.size, 1);
+    assert.equal(verdicts.get('k1')?.label, 'bullish');
+  });
+
+  it('usa la cache e rispetta il tetto di spesa', async () => {
+    const items = [
+      { key: 'k1', ticker: 'ISP.MI', title: 'Notizia uno', summary: '', publishedAt: '2026-12-09T09:00:00.000Z' },
+      { key: 'k2', ticker: 'ISP.MI', title: 'Notizia due', summary: '', publishedAt: '2026-12-09T09:10:00.000Z' },
+    ];
+    const cache = createMemoryClassifierCache({
+      k1: { label: 'neutral', strength: 1, confidence: 0.8 },
+    });
+    let calls = 0;
+    const out = await classifyNewsItems(items, {
+      cache,
+      callLlm: async (_system, user) => {
+        calls += 1;
+        const keys = [...user.matchAll(/key=([a-f0-9]+|k\d)/g)].map((match) => match[1]);
+        return JSON.stringify({
+          results: keys.map((key) => ({ key, label: 'bullish', strength: 2, confidence: 0.7 })),
+        });
+      },
+    });
+    assert.equal(out.cached, 1);
+    assert.equal(calls, 1);
+    assert.equal(out.verdicts.get('k1')?.label, 'neutral', 'la cache vince');
+
+    const noBudget = await classifyNewsItems(items, {
+      cache: createMemoryClassifierCache(),
+      callLlm: async () => {
+        throw new Error('non deve essere chiamato');
+      },
+      canSpend: () => false,
+    });
+    assert.equal(noBudget.calls, 0);
+    assert.equal(noBudget.verdicts.size, 0);
+    assert.equal(noBudget.skipped, 2);
+  });
+
+  it('la chiave di classificazione dipende solo dall\'articolo', () => {
+    const base = { ticker: 'ISP.MI', title: 'Intesa: upgrade', publishedAt: '2026-12-09T09:00:00.000Z' };
+    assert.equal(classificationKey(base), classificationKey({ ...base }));
+    assert.notEqual(classificationKey(base), classificationKey({ ...base, title: 'Intesa: downgrade' }));
+  });
+});
+
+describe('rotte notizie — flag e sola lettura', () => {
+  const fakeApp = () => {
+    const routes: string[] = [];
+    return {
+      routes,
+      app: {
+        get: (routePath: string) => routes.push(`GET ${routePath}`),
+        post: (routePath: string) => routes.push(`POST ${routePath}`),
+      },
+    };
+  };
+
+  it('a flag spento il refresh non esiste, il feed sì', () => {
+    const { app, routes } = fakeApp();
+    const result = registerNewsRoutes(app, {
+      rootDir: tempRoot(),
+      env: {},
+      store: createMemoryNewsStore(),
+      targets: () => [],
+    });
+    assert.equal(result.enabled, false);
+    assert.deepEqual(routes, [`GET ${NEWS_FEED_PATH}`]);
+    assert.equal(isNewsIngestEnabled({ NEWS_INGEST: '1' }), true);
+    assert.equal(isNewsIngestEnabled({ NEWS_INGEST: 'true' }), false);
+  });
+
+  it('a flag acceso il refresh esiste', () => {
+    const { app, routes } = fakeApp();
+    const result = registerNewsRoutes(app, {
+      rootDir: tempRoot(),
+      env: { NEWS_INGEST: '1' },
+      store: createMemoryNewsStore(),
+      targets: () => [],
+    });
+    assert.equal(result.enabled, true);
+    assert.ok(routes.includes(`POST ${NEWS_REFRESH_PATH}`));
+  });
+});

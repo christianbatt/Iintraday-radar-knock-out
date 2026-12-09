@@ -171,6 +171,14 @@ import {
   normalizeFuturesPayload,
 } from './src/utils/newsFilter';
 import { assessNewsIntegrity, NEWS_INTEGRITY_PROMPT_RULE } from './src/utils/newsIntegrity';
+import { registerNewsRoutes } from './src/server/newsFeed';
+import {
+  createFileNewsStore,
+  createFirestoreNewsStore,
+  type FirestoreLike,
+} from './src/server/newsStore';
+import { createMemoryClassifierCache } from './src/server/newsClassifier';
+import { createNewsClassification } from './src/server/newsLlm';
 import {
   AI_CATALYST_NEWS_RULES,
   AI_CATALYST_OUTPUT_CONTRACT,
@@ -5574,6 +5582,39 @@ async function startServer() {
   });
   if (autofillRoute.enabled) {
     console.info('[Shadow V1-live] raccolta barre on-demand attiva (POST /api/shadow/v1-live/collect)');
+  }
+  // ADDITIVO (feed notizie): la lettura del feed è sempre attiva, il giro che
+  // legge le fonti solo con `NEWS_INGEST=1`. Archivio durevole su Firestore
+  // quando è configurato, altrimenti file locale. Senza chiave OpenRouter il
+  // giro resta con l'etichetta deterministica: nessuna chiamata, nessun costo.
+  const newsStore = (() => {
+    try {
+      if (getFirebaseAdminApps().length > 0) {
+        return createFirestoreNewsStore(getFirebaseAdminFirestore() as unknown as FirestoreLike);
+      }
+    } catch {
+      // Firestore non disponibile: si resta sul file.
+    }
+    return createFileNewsStore(process.cwd());
+  })();
+  const newsClassification = createNewsClassification({
+    cache: createMemoryClassifierCache(),
+  });
+  const newsRoutes = registerNewsRoutes(app, {
+    rootDir: process.cwd(),
+    env: process.env,
+    store: newsStore,
+    authorize: requireServerApiKey,
+    targets: () =>
+      DEFAULT_TRADE_REPUBLIC_UNDERLYINGS.map((underlying) => ({
+        ticker: underlying.ticker,
+        name: underlying.nome,
+        market: underlying.mercato,
+      })),
+    ...(newsClassification ? { classify: newsClassification } : {}),
+  });
+  if (newsRoutes.enabled) {
+    console.info('[News] giro notizie attivo (POST /api/news/refresh)');
   }
   // ADDITIVO (ledger §11): risoluzione periodica delle righe sulle barre 5m,
   // così non restano aperte finché qualcuno non lancia `--resolve` a mano.
