@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 import { parseRssFeed, collectTickerNews, type NewsSource, type NewsFetch } from '../../server/newsSources';
 import {
@@ -394,5 +395,27 @@ describe('rotte notizie — flag e sola lettura', () => {
     });
     assert.equal(result.enabled, true);
     assert.ok(routes.includes(`POST ${NEWS_REFRESH_PATH}`));
+  });
+});
+
+describe('job notizie — definizione e script', () => {
+  const definitionPath = path.join(process.cwd(), 'deploy', 'cloud-scheduler', 'news-refresh.json');
+
+  it('la definizione chiede il refresh ogni 5 minuti sulla route giusta', () => {
+    const def = JSON.parse(fs.readFileSync(definitionPath, 'utf8'));
+    assert.equal(def.schedule, '*/5 7-22 * * 1-5');
+    assert.equal(def.httpTarget.httpMethod, 'POST');
+    assert.match(def.httpTarget.uri, /\/api\/news\/refresh$/);
+    assert.equal(def.timeZone, 'Europe/Rome');
+    assert.ok(def.attemptDeadline);
+  });
+
+  it('gli script sono sintatticamente validi e nessuna CI crea il job', () => {
+    for (const script of ['scripts/create_cloud_scheduler_news.sh', 'scripts/diagnose_news_feed.sh']) {
+      const out = spawnSync('bash', ['-n', script], { encoding: 'utf8' });
+      assert.equal(out.status, 0, `${script}: ${out.stderr}`);
+    }
+    const ci = fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', 'param-sync-test.yml'), 'utf8');
+    assert.ok(!ci.includes('create_cloud_scheduler_news'), 'la CI non crea il job');
   });
 });

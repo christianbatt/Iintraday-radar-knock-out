@@ -1,0 +1,19 @@
+{
+  "name": "projects/${PROJECT_ID}/locations/${LOCATION}/jobs/news-refresh",
+  "description": "Raccolta on-demand delle notizie (una ogni 5 minuti in orario di mercato)",
+  "schedule": "*/5 7-22 * * 1-5",
+  "timeZone": "Europe/Rome",
+  "attemptDeadline": "180s",
+  "retryConfig": {
+    "retryCount": 0
+  },
+  "httpTarget": {
+    "uri": "${APP_URL}/api/news/refresh",
+    "httpMethod": "POST",
+    "headers": {
+      "Content-Type": "application/json",
+      "x-api-key": "${NEWS_API_KEY}"
+    },
+    "body": "e30="
+  }
+}
