@@ -5,6 +5,7 @@ import {
 } from '../types/radar';
 import { IndicatorBadges } from './IndicatorsPanel';
 import { vetoLabel } from '../config/setupLabels';
+import type { NewsChip } from '../types/news';
 import {
   TrendingUp,
   TrendingDown,
@@ -32,6 +33,8 @@ interface TopCandidatesTableProps {
   isLoadingNewsFor: string | null;
   topEU?: ScoredCandidate | null;
   topUS?: ScoredCandidate | null;
+  /** Direzione della notizia più forte per ticker (dal feed notizie). */
+  newsByTicker?: Record<string, NewsChip>;
 }
 
 type RadarFilter =
@@ -54,6 +57,7 @@ export const TopCandidatesTable: React.FC<TopCandidatesTableProps> = ({
   isLoadingNewsFor,
   topEU,
   topUS,
+  newsByTicker,
 }) => {
   const [activeFilter, setActiveFilter] = useState<RadarFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -661,6 +665,25 @@ export const TopCandidatesTable: React.FC<TopCandidatesTableProps> = ({
                     {/* Actions */}
                     <td className="py-3 px-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        {newsByTicker?.[cand.quote.ticker] ? (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border tabular-nums ${
+                              newsByTicker[cand.quote.ticker].label === 'bullish'
+                                ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                                : newsByTicker[cand.quote.ticker].label === 'bearish'
+                                ? 'bg-rose-950/60 text-rose-300 border-rose-800/60'
+                                : 'bg-slate-900 text-slate-400 border-slate-700'
+                            }`}
+                            title={`Notizie entro 24h: ${newsByTicker[cand.quote.ticker].count}, la più forte è ${newsByTicker[cand.quote.ticker].label}${newsByTicker[cand.quote.ticker].confirmed ? ' (confermata)' : ' (non confermata)'}`}
+                          >
+                            {newsByTicker[cand.quote.ticker].label === 'bullish'
+                              ? '↑'
+                              : newsByTicker[cand.quote.ticker].label === 'bearish'
+                              ? '↓'
+                              : '='}
+                            {newsByTicker[cand.quote.ticker].count}
+                          </span>
+                        ) : null}
                         <button
                           type="button"
                           onClick={(e) => {

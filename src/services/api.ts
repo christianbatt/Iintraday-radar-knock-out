@@ -11,6 +11,7 @@ import { auth } from './firebaseSync';
 import { setShadowV1LiveAuthTokenGetter } from '../utils/shadowV1LiveBridge';
 // ADDITIVO (P2): tipo del campo `scanCandidates` inviato agli handler AI.
 import type { ScanCandidatePayload } from '../utils/scanCandidatesPayload';
+import type { NewsFeed } from '../types/news';
 
 setShadowV1LiveAuthTokenGetter(async () => {
   const user = auth?.currentUser;
@@ -136,6 +137,17 @@ export async function fetchTickerNews(ticker: string, name: string): Promise<New
   if (!contentType.includes('application/json')) return [];
   const json = await res.json().catch(() => ({ news: [] }));
   return json.news || [];
+}
+
+export async function fetchNewsFeed(tickers: string[]): Promise<NewsFeed | null> {
+  const query = tickers.length > 0 ? `?tickers=${encodeURIComponent(tickers.join(','))}` : '';
+  try {
+    const res = await fetch(`/api/news/feed${query}`, withTimeout({}, API_TIMEOUT_MS));
+    if (!res.ok) return null;
+    return (await res.json()) as NewsFeed;
+  } catch {
+    return null;
+  }
 }
 
 export async function analyzeCatalystWithGemini(

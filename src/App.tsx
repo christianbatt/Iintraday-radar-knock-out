@@ -23,6 +23,7 @@ import { getMarketTime } from './utils/timezone';
 import { notifyShadowV1Live } from './utils/shadowV1LiveBridge';
 import { loadParameters, sanitizeScoreParameters, shouldApplyPolledParameters, shouldApplyCloudParameters, shouldPushLocalParameters } from './utils/paramSync';
 import { DEFAULT_TRADE_REPUBLIC_UNDERLYINGS } from './data/defaultUnderlyings';
+import { NewsFeedSection, newsChips, useNewsFeed } from './components/NewsFeedSection';
 import {
   getDualTopCandidates,
   scoreAllRadarCandidates,
@@ -1958,6 +1959,20 @@ export default function App() {
     }
   };
 
+  // Feed notizie: una sola lettura per tutta la pagina, aggiornata ogni 60s.
+  // La sezione e il chip nella tabella leggono lo stesso oggetto, quindi non
+  // partono due polling distinti.
+  const newsWatchlist = React.useMemo(
+    () =>
+      topCandidates.map((candidate) => ({
+        ticker: candidate.quote.ticker,
+        name: candidate.quote.name,
+      })),
+    [topCandidates]
+  );
+  const newsFeedState = useNewsFeed(newsWatchlist);
+  const newsByTicker = React.useMemo(() => newsChips(newsFeedState.feed), [newsFeedState.feed]);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500/30 selection:text-emerald-200">
       {/* 1. Permanent Risk Disclaimer */}
@@ -2123,6 +2138,16 @@ export default function App() {
           isLoadingNewsFor={loadingNewsTicker}
           topEU={topCandidateEU}
           topUS={topCandidateUS}
+          newsByTicker={newsByTicker}
+        />
+
+        {/* 6.2. Notizie in tempo reale: eventi, direzione, conferma e freschezza */}
+        <NewsFeedSection
+          tickers={newsWatchlist}
+          feed={newsFeedState.feed}
+          error={newsFeedState.error}
+          loading={newsFeedState.loading}
+          onRefresh={newsFeedState.refresh}
         />
 
         {/* 6.5. Benchmark Correlation & Relative Strength Heatmap (DAX, EuroStoxx, S&P 500, Nasdaq) */}
