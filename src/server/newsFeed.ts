@@ -37,11 +37,10 @@ import {
 } from './newsSources';
 import { classificationKey, type ClassifierItem } from './newsClassifier';
 import {
-  mergeStoredItems,
+  mergeNewsIntoStore,
   newsItemKey,
   type NewsStorePort,
   type StoredNewsItem,
-  type StoredTickerNews,
 } from './newsStore';
 
 export const NEWS_INGEST_ENV = 'NEWS_INGEST';
@@ -295,20 +294,17 @@ export async function runNewsIngest(deps: NewsIngestDeps): Promise<NewsIngestRes
         }
       }
 
-      const merged = mergeStoredItems(
-        existing?.items,
+      // Scrittura atomica: il merge avviene dentro l'archivio (transazione su
+      // Firestore), non su una lista letta prima e riscritta dopo. Due istanze
+      // che raccolgono lo stesso ticker non si cancellano le notizie.
+      const merged = await mergeNewsIntoStore(
+        deps.store,
+        target.ticker,
         candidates.map((candidate) => candidate.item),
         { nowMs: deps.nowMs, maxItems }
       );
       result.newItems += merged.added;
       result.confirmed += candidates.filter((candidate) => candidate.confirmation === 'confirmed').length;
-
-      const doc: StoredTickerNews = {
-        ticker: target.ticker,
-        updatedAtMs: deps.nowMs,
-        items: merged.items,
-      };
-      await deps.store.save(doc);
       result.persisted += 1;
 
       const freshest = merged.items.reduce(

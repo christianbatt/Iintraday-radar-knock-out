@@ -25,7 +25,15 @@ import {
   NEWS_FEED_PATH,
   NEWS_REFRESH_PATH,
 } from '../../server/newsFeed';
-import { createMemoryNewsStore } from '../../server/newsStore';
+import {
+  createFirestoreNewsStore,
+  createMemoryNewsStore,
+  mergeNewsIntoStore,
+  type FirestoreLike,
+  type StoredNewsItem,
+} from '../../server/newsStore';
+import { createNewsClassification } from '../../server/newsLlm';
+import { AI_LLM_ENDPOINT_MAX_TOKENS, type AiLlmRequestBudget } from '../../server/aiLlmBudget';
 import {
   classifyNewsItems,
   classificationKey,
@@ -427,5 +435,193 @@ describe('job notizie — definizione e script', () => {
       /req\.params\.ticker === 'feed'/.test(server),
       'manca la guardia: /api/news/feed verrebbe letto come ticker'
     );
+  });
+});
+
+describe('archivio notizie — merge atomico', () => {
+  const storedItem = (url: string, title: string): StoredNewsItem => ({
+    id: url,
+    ticker: 'ISP.MI',
+    title,
+    summary: '',
+    source: 'Reuters',
+    url,
+    publishedAt: '2026-12-09T09:50:00.000Z',
+    publishedAtMs: Date.parse('2026-12-09T09:50:00.000Z'),
+    label: 'bullish',
+    strength: 2,
+    reason: '',
+    impactScore: 5,
+    confirmation: 'single_source',
+    sources: ['Reuters'],
+    firstSeenAtMs: NOW,
+    classifiedBy: 'deterministic',
+  });
+
+  /**
+   * Firestore finto con transazioni serializzate: è la proprietà che serve al
+   * test. Una `set` fuori transazione scriverebbe subito e la seconda istanza
+   * cancellerebbe la lista della prima, come succedeva con `save`.
+   */
+  function fakeFirestore(): { firestore: FirestoreLike; docs: Map<string, Record<string, unknown>> } {
+    const docs = new Map<string, Record<string, unknown>>();
+    let queue: Promise<unknown> = Promise.resolve();
+    const doc = (id: string) => ({
+      get: async () => ({ exists: docs.has(id), data: () => docs.get(id) }),
+      set: async (data: Record<string, unknown>, options?: { merge?: boolean }) => {
+        const previous = options?.merge ? docs.get(id) ?? {} : {};
+        docs.set(id, { ...previous, ...data });
+      },
+    });
+    return {
+      docs,
+      firestore: {
+        collection: () => ({
+          doc,
+          get: async () => ({
+            docs: [...docs.entries()].map(([id, data]) => ({ id, data: () => data })),
+          }),
+        }),
+        runTransaction: <T,>(fn: (tx: any) => Promise<T>): Promise<T> => {
+          const run = queue.then(() =>
+            fn({
+              get: (ref: any) => ref.get(),
+              set: (ref: any, data: Record<string, unknown>, options?: { merge?: boolean }) => {
+                void ref.set(data, options);
+              },
+            })
+          );
+          queue = run.catch(() => undefined);
+          return run;
+        },
+      },
+    };
+  }
+
+  it('due istanze che scrivono lo stesso ticker non si cancellano le notizie', async () => {
+    const { firestore, docs } = fakeFirestore();
+    const store = createFirestoreNewsStore(firestore);
+    const [first, second] = await Promise.all([
+      store.merge('ISP.MI', [storedItem('https://uno.example/a', 'Intesa: upgrade')], { nowMs: NOW }),
+      store.merge('ISP.MI', [storedItem('https://due.example/b', 'Intesa: dividendo')], { nowMs: NOW }),
+    ]);
+    assert.equal(first.added + second.added, 2);
+    const items = docs.get('ISP.MI')?.['items'] as StoredNewsItem[];
+    assert.deepEqual(
+      items.map((item) => item.url).sort(),
+      ['https://due.example/b', 'https://uno.example/a']
+    );
+  });
+
+  it('il merge passa dal port e non riscrive un fatto già archiviato', async () => {
+    const store = createMemoryNewsStore();
+    await mergeNewsIntoStore(store, 'ISP.MI', [storedItem('https://uno.example/a', 'Intesa: upgrade')], {
+      nowMs: NOW,
+    });
+    const again = await mergeNewsIntoStore(
+      store,
+      'ISP.MI',
+      [storedItem('https://uno.example/a?utm_source=x', 'Intesa: upgrade')],
+      { nowMs: NOW + 60_000 }
+    );
+    assert.equal(again.added, 0, 'la stessa URL canonica non entra due volte');
+    assert.equal(again.items.length, 1);
+  });
+});
+
+describe('classificazione AI — budget e tetto per giro', () => {
+  const classifierItems = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      key: `k${index}`,
+      ticker: 'ISP.MI',
+      title: `Notizia ${index}`,
+      summary: '',
+      publishedAt: '2026-12-09T09:00:00.000Z',
+    }));
+
+  function fakeLlm() {
+    const bodies: any[] = [];
+    return {
+      bodies,
+      impl: async (_url: string, init?: RequestInit): Promise<Response> => {
+        const body = JSON.parse(String(init?.body));
+        bodies.push(body);
+        const prompt: string = body.messages?.[1]?.content ?? '';
+        const keys = [...prompt.matchAll(/key=([A-Za-z0-9]+)/g)].map((match) => match[1]);
+        const content = JSON.stringify({
+          results: keys.map((key) => ({ key, label: 'bullish', strength: 2, confidence: 0.9 })),
+        });
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    };
+  }
+
+  function budgetStub(allow: number): AiLlmRequestBudget {
+    let used = 0;
+    const denied = { ok: false as const, scope: 'request' as const, limit: allow };
+    return {
+      uid: null,
+      tryConsume: () => (used < allow ? { ok: true } : denied),
+      tryReserve: async () => {
+        if (used >= allow) return denied;
+        used += 1;
+        return { ok: true };
+      },
+      peek: () => (used < allow ? { ok: true } : denied),
+      used: () => used,
+    };
+  }
+
+  it('il tetto per giro ferma i blocchi oltre il limite', async () => {
+    const llm = fakeLlm();
+    const classify = createNewsClassification({
+      apiKey: 'chiave-di-prova',
+      fetchImpl: llm.impl,
+      maxCallsPerRun: 1,
+    });
+    assert.ok(classify);
+    const verdicts = await classify!(classifierItems(25));
+    assert.equal(llm.bodies.length, 1, 'una sola chiamata: gli altri blocchi restano deterministici');
+    assert.equal(verdicts.size, 10);
+    assert.equal(
+      llm.bodies[0].max_tokens,
+      AI_LLM_ENDPOINT_MAX_TOKENS['ai-news-classifier'],
+      'il tetto di token viene dalla tabella unica'
+    );
+  });
+
+  it('il budget condiviso nega la chiamata e nessuna quota viene spesa', async () => {
+    const llm = fakeLlm();
+    const budget = budgetStub(0);
+    const classify = createNewsClassification({
+      apiKey: 'chiave-di-prova',
+      fetchImpl: llm.impl,
+      maxCallsPerRun: 10,
+      openBudget: () => budget,
+    });
+    assert.ok(classify);
+    const verdicts = await classify!(classifierItems(12));
+    assert.equal(llm.bodies.length, 0);
+    assert.equal(verdicts.size, 0);
+    assert.equal(budget.used(), 0);
+  });
+
+  it('il budget vale una unità per chiamata, come gli altri endpoint AI', async () => {
+    const llm = fakeLlm();
+    const budget = budgetStub(2);
+    const classify = createNewsClassification({
+      apiKey: 'chiave-di-prova',
+      fetchImpl: llm.impl,
+      maxCallsPerRun: 10,
+      openBudget: () => budget,
+    });
+    assert.ok(classify);
+    const verdicts = await classify!(classifierItems(25));
+    assert.equal(llm.bodies.length, 2, 'la terza chiamata la nega il budget');
+    assert.equal(verdicts.size, 20);
+    assert.equal(budget.used(), 2);
   });
 });

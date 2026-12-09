@@ -5605,6 +5605,9 @@ async function startServer() {
   })();
   const newsClassification = createNewsClassification({
     cache: createMemoryClassifierCache(),
+    // P10: un budget per giro, come gli altri endpoint AI. Senza utente si usa
+    // il solo tetto per richiesta; il tetto per giro lo dichiara `newsLlm`.
+    openBudget: () => openPersistentAiLlmRequest(null),
   });
   const newsRoutes = registerNewsRoutes(app, {
     rootDir: process.cwd(),

@@ -16,11 +16,28 @@ import {
   type ClassifierCachePort,
   type ClassifierItem,
 } from './newsClassifier';
+import { AI_LLM_ENDPOINT_MAX_TOKENS, type AiLlmRequestBudget } from './aiLlmBudget';
 import type { AiNewsVerdict } from '../utils/newsSentiment';
 
 export const NEWS_LLM_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 export const NEWS_LLM_MODEL_DEFAULT = 'google/gemma-4-26b-a4b-it:free';
 export const NEWS_LLM_TIMEOUT_MS = 20_000;
+/**
+ * Tetto di chiamate al modello dentro un giro notizie. Con blocchi da 10
+ * articoli, 4 chiamate coprono i 40 articoli del giro (`NEWS_CLASSIFIER_MAX_ITEMS`):
+ * oltre, le notizie restano con l'etichetta deterministica e le classifica il
+ * giro dopo. Configurabile con `NEWS_LLM_MAX_CALLS_PER_RUN`.
+ */
+export const NEWS_LLM_MAX_CALLS_PER_RUN = 4;
+export const NEWS_LLM_MAX_CALLS_ENV = 'NEWS_LLM_MAX_CALLS_PER_RUN';
+
+/** Limite del giro: env positivo, altrimenti il default dichiarato. */
+export function newsLlmMaxCallsPerRun(
+  env: Record<string, string | undefined> = process.env
+): number {
+  const raw = Number(env[NEWS_LLM_MAX_CALLS_ENV]);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : NEWS_LLM_MAX_CALLS_PER_RUN;
+}
 
 export interface NewsLlmOptions {
   apiKey?: string;
@@ -58,7 +75,7 @@ export async function callNewsLlm(
       body: JSON.stringify({
         model,
         temperature: 0,
-        max_tokens: 900,
+        max_tokens: AI_LLM_ENDPOINT_MAX_TOKENS['ai-news-classifier'],
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
@@ -79,6 +96,14 @@ export interface CreateNewsClassificationOptions extends NewsLlmOptions {
   cache?: ClassifierCachePort;
   /** Tetto di articoli per giro. */
   maxItems?: number;
+  /**
+   * Budget delle chiamate LLM (locale + condiviso, come gli altri endpoint AI).
+   * Si apre una volta per giro: la singola chiamata prenota una unità, quindi
+   * il job non può bruciare quota oltre i tetti dichiarati.
+   */
+  openBudget?: () => AiLlmRequestBudget;
+  /** Tetto di chiamate in questo giro; default `NEWS_LLM_MAX_CALLS_PER_RUN`. */
+  maxCallsPerRun?: number;
 }
 
 /**
@@ -92,9 +117,28 @@ export function createNewsClassification(
   const apiKey = (options.apiKey ?? process.env.OPENROUTER_API_KEY ?? '').trim();
   if (apiKey.length === 0) return null;
   const cache = options.cache ?? createMemoryClassifierCache();
+  const maxCallsPerRun = Math.max(1, options.maxCallsPerRun ?? newsLlmMaxCallsPerRun());
   return async (items) => {
+    // Un budget per giro: si esaurisce come gli altri endpoint e non si porta
+    // dietro la quota di un giro precedente.
+    const budget = options.openBudget ? options.openBudget() : null;
+    let calls = 0;
+    const canSpend = () => {
+      if (calls >= maxCallsPerRun) return false;
+      if (budget && !budget.peek().ok) return false;
+      return true;
+    };
     const result = await classifyNewsItems(items, {
-      callLlm: (system, user) => callNewsLlm(system, user, { ...options, apiKey }),
+      canSpend,
+      callLlm: async (system, user) => {
+        if (calls >= maxCallsPerRun) return null;
+        if (budget) {
+          const decision = await budget.tryReserve();
+          if (!decision.ok) return null;
+        }
+        calls += 1;
+        return callNewsLlm(system, user, { ...options, apiKey });
+      },
       cache,
       ...(options.maxItems ? { maxItems: options.maxItems } : {}),
     });

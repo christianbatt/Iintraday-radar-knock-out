@@ -32,6 +32,7 @@ export type AiLlmEndpoint =
   | 'ai-desk-post-mortem'
   | 'ai-catalyst'
   | 'ai-scan-batch'
+  | 'ai-news-classifier'
   | 'ai-test-openrouter';
 
 /**
@@ -43,6 +44,7 @@ export const AI_LLM_ENDPOINT_MAX_TOKENS: Record<AiLlmEndpoint, number> = {
   'ai-desk-post-mortem': 2500,
   'ai-catalyst': 2500,
   'ai-scan-batch': 2800,
+  'ai-news-classifier': 900,
   'ai-test-openrouter': 300,
 };
 

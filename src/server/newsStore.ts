@@ -44,10 +44,42 @@ export interface StoredTickerNews {
   items: StoredNewsItem[];
 }
 
+export interface NewsMergeOptions {
+  nowMs: number;
+  maxItems?: number;
+  maxAgeHours?: number;
+}
+
+export interface NewsMergeResult {
+  items: StoredNewsItem[];
+  added: number;
+}
+
 export interface NewsStorePort {
   loadAll(): Promise<StoredTickerNews[]>;
   load(ticker: string): Promise<StoredTickerNews | null>;
   save(doc: StoredTickerNews): Promise<void>;
+  /**
+   * Legge, unisce e scrive **nella stessa operazione**: due istanze che
+   * raccolgono lo stesso ticker non si cancellano le notizie a vicenda. Con
+   * Firestore è una transazione; su file e memoria è la coppia lettura+scrittura
+   * dello stesso processo, che basta perché non c'è un secondo scrittore.
+   */
+  merge(
+    ticker: string,
+    incoming: readonly StoredNewsItem[],
+    options: NewsMergeOptions
+  ): Promise<NewsMergeResult>;
+}
+
+/** Merge attraverso il port: unico punto in cui il giro scrive l'archivio. */
+export async function mergeNewsIntoStore(
+  store: NewsStorePort,
+  ticker: string,
+  incoming: readonly StoredNewsItem[],
+  options: NewsMergeOptions
+): Promise<NewsMergeResult> {
+  return store.merge(ticker, incoming, options);
 }
 
 /** Chiave stabile di un articolo: URL canonica, altrimenti titolo normalizzato. */
@@ -120,6 +152,11 @@ export function createMemoryNewsStore(seed: readonly StoredTickerNews[] = []): N
     async save(doc) {
       docs.set(doc.ticker, doc);
     },
+    async merge(ticker, incoming, options) {
+      const merged = mergeStoredItems(docs.get(ticker)?.items, incoming, options);
+      docs.set(ticker, { ticker, updatedAtMs: options.nowMs, items: merged.items });
+      return merged;
+    },
   };
 }
 
@@ -148,6 +185,13 @@ export function createFileNewsStore(rootDir: string): NewsStorePort {
       return null;
     }
   };
+  const writeDoc = (doc: StoredTickerNews): void => {
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, safeFileName(doc.ticker));
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmp, target);
+  };
   return {
     async loadAll() {
       let names: string[] = [];
@@ -168,26 +212,45 @@ export function createFileNewsStore(rootDir: string): NewsStorePort {
       return readDoc(ticker);
     },
     async save(doc) {
-      fs.mkdirSync(dir, { recursive: true });
-      const target = path.join(dir, safeFileName(doc.ticker));
-      const tmp = `${target}.tmp`;
-      fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
-      fs.renameSync(tmp, target);
+      writeDoc(doc);
+    },
+    async merge(ticker, incoming, options) {
+      const merged = mergeStoredItems(readDoc(ticker)?.items, incoming, options);
+      writeDoc({ ticker, updatedAtMs: options.nowMs, items: merged.items });
+      return merged;
     },
   };
+}
+
+interface FirestoreDocRef {
+  get: () => Promise<{ exists: boolean; data: () => Record<string, unknown> | undefined }>;
+  set: (data: Record<string, unknown>, options?: { merge?: boolean }) => Promise<unknown>;
+}
+
+/** Transaction di Firestore: solo `get` e `set`, quel che serve al merge. */
+export interface FirestoreTransactionLike {
+  get: (ref: FirestoreDocRef) => Promise<{
+    exists: boolean;
+    data: () => Record<string, unknown> | undefined;
+  }>;
+  set: (ref: FirestoreDocRef, data: Record<string, unknown>, options?: { merge?: boolean }) => void;
 }
 
 /** Sottoinsieme di Firestore usato qui: niente SDK completo, solo ciò che serve. */
 export interface FirestoreLike {
   collection: (collectionPath: string) => {
-    doc: (id: string) => {
-      get: () => Promise<{ exists: boolean; data: () => Record<string, unknown> | undefined }>;
-      set: (data: Record<string, unknown>, options?: { merge?: boolean }) => Promise<unknown>;
-    };
+    doc: (id: string) => FirestoreDocRef;
     get: () => Promise<{
       docs: Array<{ id: string; data: () => Record<string, unknown> | undefined }>;
     }>;
   };
+  /**
+   * Transazione: quando c'è, il merge è atomico. Firestore ritenta da solo in
+   * caso di scrittura concorrente sullo stesso documento, quindi due istanze
+   * che raccolgono lo stesso ticker finiscono una dopo l'altra e non perdono
+   * notizie.
+   */
+  runTransaction?: <T>(fn: (tx: FirestoreTransactionLike) => Promise<T>) => Promise<T>;
 }
 
 export const NEWS_COLLECTION = '_system/news_v1';
@@ -220,6 +283,32 @@ export function createFirestoreNewsStore(firestore: FirestoreLike): NewsStorePor
       await collection()
         .doc(doc.ticker)
         .set({ ticker: doc.ticker, updatedAtMs: doc.updatedAtMs, items: doc.items }, { merge: true });
+    },
+    async merge(ticker, incoming, options) {
+      const ref = collection().doc(ticker);
+      const toWrite = (items: StoredNewsItem[]) =>
+        ({ ticker, updatedAtMs: options.nowMs, items }) as Record<string, unknown>;
+
+      if (firestore.runTransaction) {
+        // Lettura e scrittura nella stessa transazione: se un'altra istanza ha
+        // scritto nel frattempo, Firestore rilegge e riapplica il merge invece
+        // di sovrascrivere la sua lista di notizie.
+        return firestore.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const current = snap.exists ? toDoc(ticker, snap.data()) : null;
+          const merged = mergeStoredItems(current?.items, incoming, options);
+          tx.set(ref, toWrite(merged.items), { merge: true });
+          return merged;
+        });
+      }
+
+      // Adapter senza transazioni (test o Firestore minimale): stessa forma del
+      // documento, ma senza la garanzia atomica. Il chiamante lo sa.
+      const snap = await ref.get();
+      const current = snap.exists ? toDoc(ticker, snap.data()) : null;
+      const merged = mergeStoredItems(current?.items, incoming, options);
+      await ref.set(toWrite(merged.items), { merge: true });
+      return merged;
     },
   };
 }
