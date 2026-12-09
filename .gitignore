@@ -45,3 +45,6 @@ ai_specialization_memory.*.json
 # P10-bis: stato runtime del budget LLM per utente (non versionato).
 artifacts/ai_llm_budget.json
 artifacts/ai_llm_budget.json.tmp
+
+# Archivio notizie locale (produzione: Firestore)
+artifacts/news/
