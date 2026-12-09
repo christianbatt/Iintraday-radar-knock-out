@@ -158,8 +158,18 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
 }
 
 test('job scheduler: una sola definizione, ogni 10 minuti sulla route di raccolta', () => {
-  const files = fs.readdirSync(DEFINITION_DIR);
-  assert.deepEqual(files, ['shadow-v1-live-collect.json'], 'una sola definizione, nessun doppione');
+  const files = fs.readdirSync(DEFINITION_DIR).sort();
+  // Una definizione per job: le barre e le notizie. Nessun doppione.
+  assert.deepEqual(
+    files,
+    ['news-refresh.json', 'shadow-v1-live-collect.json'],
+    'una definizione per job, nessun doppione'
+  );
+  const jobNames = files.map((file) => {
+    const parsed = JSON.parse(fs.readFileSync(path.join(DEFINITION_DIR, file), 'utf8'));
+    return String(parsed.name).split('/').pop();
+  });
+  assert.equal(new Set(jobNames).size, jobNames.length, 'due file non possono descrivere lo stesso job');
 
   const minutes = SHADOW_V1_LIVE_AUTOFILL_CADENCE_MS / 60_000;
   assert.equal(minutes, 10, "lo scheduler gira alla cadenza attesa dall'autofill");
