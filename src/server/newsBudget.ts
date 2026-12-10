@@ -14,9 +14,13 @@
  * risponde.
  */
 
-import type { AiLlmRequestBudget } from './aiLlmBudget';
+import { AI_LLM_USER_WINDOW_MS, type AiLlmRequestBudget } from './aiLlmBudget';
+import { readSharedLlmBudgetCalls } from './aiLlmBudgetShared';
 import {
+  isSharedLlmBudgetEnabled,
   openPersistentAiLlmRequest,
+  processAiLlmBudgetLedger,
+  resolveSharedLlmBudgetAdapter,
   type AiLlmBudgetRuntimeOptions,
 } from './aiLlmBudgetStore';
 
@@ -59,4 +63,72 @@ export function openNewsJobBudget(options: NewsJobBudgetOptions = {}): AiLlmRequ
     ...runtime,
     maxCallsPerUser: newsLlmMaxCallsPerHour(runtime.env),
   });
+}
+
+/**
+ * Quota oraria consumata dal job, per la diagnostica. `source` dice da dove
+ * arriva il conteggio: `shared` è il documento Firestore (tutte le istanze),
+ * `local` è il registro di questa istanza, quindi un numero parziale.
+ */
+export interface NewsJobHourlyUsage {
+  used: number;
+  limit: number;
+  remaining: number;
+  windowMs: number;
+  /** Quando la chiamata più vecchia esce dalla finestra; `null` se non ce ne sono. */
+  resetsAtMs: number | null;
+  source: 'shared' | 'local';
+}
+
+/** Conteggio puro: stessa finestra scorrevole e stesso taglio del budget. */
+export function summarizeNewsHourlyUsage(
+  calls: readonly unknown[],
+  input: { nowMs: number; limit: number; windowMs: number; source: 'shared' | 'local' }
+): NewsJobHourlyUsage {
+  const cutoff = input.nowMs - input.windowMs;
+  const kept = calls
+    .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts))
+    .filter((ts) => ts > cutoff && ts <= input.nowMs)
+    .sort((a, b) => a - b);
+  return {
+    used: kept.length,
+    limit: input.limit,
+    remaining: Math.max(0, input.limit - kept.length),
+    windowMs: input.windowMs,
+    resetsAtMs: kept.length > 0 ? kept[0] + input.windowMs : null,
+    source: input.source,
+  };
+}
+
+/**
+ * Legge la quota oraria del job senza consumarla e senza chiamare il modello.
+ * Prima lo store condiviso; se non risponde, il registro locale, dichiarato
+ * come parziale.
+ */
+export async function readNewsJobHourlyUsage(
+  options: NewsJobBudgetOptions = {}
+): Promise<NewsJobHourlyUsage> {
+  const now = options.now ?? (() => Date.now());
+  const nowMs = now();
+  const limit = newsLlmMaxCallsPerHour(options.env);
+  const windowMs =
+    typeof options.userWindowMs === 'number' && Number.isFinite(options.userWindowMs) && options.userWindowMs > 0
+      ? Math.floor(options.userWindowMs)
+      : AI_LLM_USER_WINDOW_MS;
+
+  if (isSharedLlmBudgetEnabled(options.env)) {
+    const adapter = resolveSharedLlmBudgetAdapter(options);
+    if (adapter) {
+      const calls = await readSharedLlmBudgetCalls(adapter, NEWS_JOB_BUDGET_UID, {
+        nowMs,
+        windowMs,
+        maxCallsPerUser: limit,
+      });
+      if (calls !== null) return summarizeNewsHourlyUsage(calls, { nowMs, limit, windowMs, source: 'shared' });
+    }
+  }
+
+  const ledger = options.localLedger ?? processAiLlmBudgetLedger();
+  const local = ledger.snapshot()[NEWS_JOB_BUDGET_UID] ?? [];
+  return summarizeNewsHourlyUsage(local, { nowMs, limit, windowMs, source: 'local' });
 }

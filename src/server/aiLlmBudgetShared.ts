@@ -141,6 +141,40 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 /**
+ * Legge la finestra di un uid **senza consumare** (diagnostica).
+ *
+ * `null` quando lo store non risponde, come per la prenotazione: il chiamante
+ * ricade sul registro locale e dichiara la fonte. Una transazione di sola
+ * lettura e' ammessa da Firestore e non tocca il documento.
+ */
+export async function readSharedLlmBudgetCalls(
+  adapter: AiLlmBudgetSharedAdapter | null,
+  uid: string,
+  options: AiLlmBudgetWindowOptions & { timeoutMs?: number } = {}
+): Promise<number[] | null> {
+  if (!adapter || typeof adapter.runTransaction !== 'function') return null;
+  if (typeof uid !== 'string' || uid.trim().length === 0) return null;
+
+  const nowMs = resolveNowMs(options.nowMs);
+  const maxCalls = positiveInt(options.maxCallsPerUser, AI_LLM_MAX_CALLS_PER_USER);
+  const windowMs = positiveInt(options.windowMs, AI_LLM_USER_WINDOW_MS);
+  const timeoutMs = positiveInt(options.timeoutMs, AI_LLM_BUDGET_SHARED_TIMEOUT_MS);
+  const docPath = aiLlmBudgetSharedDocPath(uid);
+
+  try {
+    return await withTimeout(
+      adapter.runTransaction(async (tx) => {
+        const current = await tx.get(docPath);
+        return sanitizeSharedBudgetCalls(current?.calls, { nowMs, maxCallsPerUser: maxCalls, windowMs });
+      }),
+      timeoutMs
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Consuma un'unita' sul budget condiviso.
  *
  * Ritorna la decisione, oppure `null` quando lo store non e' disponibile

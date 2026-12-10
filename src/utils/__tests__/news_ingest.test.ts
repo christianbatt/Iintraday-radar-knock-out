@@ -24,6 +24,7 @@ import {
   runNewsIngest,
   NEWS_FEED_PATH,
   NEWS_REFRESH_PATH,
+  NEWS_STATUS_PATH,
 } from '../../server/newsFeed';
 import {
   createFirestoreNewsStore,
@@ -38,11 +39,14 @@ import {
   NEWS_LLM_MAX_CALLS_PER_HOUR,
   newsLlmMaxCallsPerHour,
   openNewsJobBudget,
+  readNewsJobHourlyUsage,
+  summarizeNewsHourlyUsage,
 } from '../../server/newsBudget';
 import {
   createPersistentAiLlmBudgetLedger,
   openPersistentAiLlmRequest,
 } from '../../server/aiLlmBudgetStore';
+import { aiLlmBudgetSharedDocPath } from '../../server/aiLlmBudgetShared';
 import { AI_LLM_ENDPOINT_MAX_TOKENS, type AiLlmRequestBudget } from '../../server/aiLlmBudget';
 import {
   classifyNewsItems,
@@ -398,7 +402,8 @@ describe('rotte notizie — flag e sola lettura', () => {
       targets: () => [],
     });
     assert.equal(result.enabled, false);
-    assert.deepEqual(routes, [`GET ${NEWS_FEED_PATH}`]);
+    // La diagnostica resta: non legge fonti e non consuma quota.
+    assert.deepEqual(routes, [`GET ${NEWS_FEED_PATH}`, `GET ${NEWS_STATUS_PATH}`]);
     assert.equal(isNewsIngestEnabled({ NEWS_INGEST: '1' }), true);
     assert.equal(isNewsIngestEnabled({ NEWS_INGEST: 'true' }), false);
   });
@@ -729,5 +734,161 @@ describe('budget orario del giro notizie', () => {
     assert.equal(llm.calls.length, 2, 'la terza chiamata non parte: l\'ora è chiusa');
     assert.equal(third.size, 0, 'senza AI resta l\'etichetta deterministica');
     assert.equal(ledger.userCallsInWindow(NEWS_JOB_BUDGET_UID), 2, 'la finestra è la stessa per ogni giro');
+  });
+});
+
+describe('quota oraria nella diagnostica', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  it('il conteggio usa la finestra scorrevole e dice quando si libera un posto', () => {
+    const nowMs = NOW;
+    const usage = summarizeNewsHourlyUsage(
+      [nowMs - 2 * HOUR, nowMs - 30 * 60_000, 'x', nowMs + 1000, nowMs - 5 * 60_000],
+      { nowMs, limit: 12, windowMs: HOUR, source: 'shared' }
+    );
+    assert.equal(usage.used, 2, 'fuori finestra, non numerici e istanti futuri non contano');
+    assert.equal(usage.remaining, 10);
+    assert.equal(usage.source, 'shared');
+    assert.equal(usage.resetsAtMs, nowMs - 30 * 60_000 + HOUR, 'il posto si libera quando esce la più vecchia');
+
+    const closed = summarizeNewsHourlyUsage(
+      Array.from({ length: 14 }, (_, index) => nowMs - index * 60_000),
+      { nowMs, limit: 12, windowMs: HOUR, source: 'local' }
+    );
+    assert.equal(closed.used, 14);
+    assert.equal(closed.remaining, 0, 'un tetto abbassato dopo non produce un resto negativo');
+
+    const empty = summarizeNewsHourlyUsage([], { nowMs, limit: 12, windowMs: HOUR, source: 'local' });
+    assert.equal(empty.used, 0);
+    assert.equal(empty.resetsAtMs, null);
+  });
+
+  it('legge lo store condiviso senza consumare e ricade sul locale', async () => {
+    const calls = [NOW - 10 * 60_000, NOW - 5 * 60_000];
+    const reads: string[] = [];
+    const adapter = {
+      runTransaction: async <T>(fn: (tx: { get: (p: string) => Promise<Record<string, unknown> | null>; set: (p: string, d: Record<string, unknown>) => void }) => Promise<T>): Promise<T> =>
+        fn({
+          get: async (docPath) => {
+            reads.push(docPath);
+            return { calls };
+          },
+          set: () => {
+            throw new Error('la diagnostica non deve scrivere');
+          },
+        }),
+    };
+
+    const shared = await readNewsJobHourlyUsage({
+      env: { AI_LLM_BUDGET_SHARED: '1', NEWS_LLM_MAX_CALLS_PER_HOUR: '12' },
+      adapter,
+      now: () => NOW,
+    });
+    assert.deepEqual(reads, [aiLlmBudgetSharedDocPath(NEWS_JOB_BUDGET_UID)]);
+    assert.equal(shared.used, 2);
+    assert.equal(shared.remaining, 10);
+    assert.equal(shared.source, 'shared');
+
+    const ledger = createPersistentAiLlmBudgetLedger(path.join(tempRoot(), 'budget.json'), {
+      now: () => NOW,
+      nowMs: NOW,
+      maxCallsPerUser: 100,
+    });
+    const budget = ledger.openRequest(NEWS_JOB_BUDGET_UID);
+    assert.equal(budget.tryConsume().ok, true);
+    const local = await readNewsJobHourlyUsage({
+      env: { AI_LLM_BUDGET_SHARED: '0', NEWS_LLM_MAX_CALLS_PER_HOUR: '12' },
+      localLedger: ledger,
+      now: () => NOW,
+    });
+    assert.equal(local.used, 1);
+    assert.equal(local.source, 'local', 'senza store condiviso il numero è parziale e lo dichiara');
+
+    const broken = await readNewsJobHourlyUsage({
+      env: { AI_LLM_BUDGET_SHARED: '1' },
+      adapter: {
+        runTransaction: async () => {
+          throw new Error('firestore giù');
+        },
+      },
+      localLedger: ledger,
+      now: () => NOW,
+    });
+    assert.equal(broken.source, 'local', 'store che fallisce: si dichiara la fonte locale');
+  });
+
+  it('GET /api/news/status espone la quota senza chiamare il modello', async () => {
+    const handlers = new Map<string, (req: unknown, res: unknown) => void>();
+    const app = {
+      get: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+      post: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+    };
+    registerNewsRoutes(app, {
+      rootDir: tempRoot(),
+      env: { NEWS_INGEST: '1' },
+      store: createMemoryNewsStore(),
+      targets: () => [],
+      now: () => NOW,
+      hourlyUsage: async () => ({
+        used: 9,
+        limit: 12,
+        remaining: 3,
+        windowMs: HOUR,
+        resetsAtMs: NOW + 20 * 60_000,
+        source: 'shared',
+      }),
+    });
+
+    let body: any = null;
+    let status = 200;
+    const res = {
+      status: (code: number) => {
+        status = code;
+        return { json: (value: unknown) => void (body = value) };
+      },
+      json: (value: unknown) => void (body = value),
+    };
+    handlers.get(NEWS_STATUS_PATH)!({}, res);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(status, 200);
+    assert.equal(body.ingestEnabled, true);
+    assert.deepEqual(body.hourly, {
+      used: 9,
+      limit: 12,
+      remaining: 3,
+      windowMs: HOUR,
+      resetsAtMs: NOW + 20 * 60_000,
+      source: 'shared',
+    });
+  });
+
+  it('lo script mostra la quota locale e avvisa quando è chiusa', () => {
+    const dir = tempRoot();
+    const budgetFile = path.join(dir, 'ai_llm_budget.json');
+    fs.writeFileSync(
+      budgetFile,
+      JSON.stringify({
+        version: 1,
+        savedAtMs: Date.now(),
+        windowMs: HOUR,
+        users: { [NEWS_JOB_BUDGET_UID]: Array.from({ length: 12 }, (_, index) => Date.now() - index * 60_000) },
+      }),
+      'utf8'
+    );
+    const run = spawnSync('bash', ['scripts/diagnose_news_feed.sh'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        APP_URL: '',
+        HEARTBEAT: path.join(dir, 'assente.json'),
+        BUDGET_FILE: budgetFile,
+        NEWS_LLM_MAX_CALLS_PER_HOUR: '12',
+      },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /quota oraria: 12\/12 chiamate AI \(0 restanti\)/);
+    assert.match(run.stdout, /registro locale, solo questa istanza/);
+    assert.match(run.stdout, /quota CHIUSA/);
   });
 });

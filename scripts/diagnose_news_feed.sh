@@ -5,14 +5,19 @@
 # 1. il giro notizie è partito e quando? (heartbeat, età rispetto alla cadenza)
 # 2. che cosa ha portato l'ultimo giro? (articoli, nuovi, confermati, classificati)
 # 3. quante notizie per ticker ci sono nel feed, e quanto è fresca la più recente?
+# 4. quanta quota oraria dell'AI ha consumato il job? (NEWS_LLM_MAX_CALLS_PER_HOUR)
 #
 # Non legge le fonti e non scrive nulla. La domanda 3 richiede `APP_URL`
-# (facoltativo): senza, resta il solo heartbeat.
+# (facoltativo): senza, resta il solo heartbeat. La quota oraria arriva da
+# `GET /api/news/status` quando `APP_URL` c'è: quello è lo store condiviso, uguale
+# per tutte le istanze. Senza `APP_URL` si legge il registro locale
+# (`artifacts/ai_llm_budget.json`), che conta solo questa istanza, e lo dice.
 #
 # Uso:
 #   ./scripts/diagnose_news_feed.sh
 #   APP_URL=https://servizio.run.app ./scripts/diagnose_news_feed.sh
 #   CADENCE_MIN=5  # cadenza attesa del job, default 5 minuti
+#   NEWS_LLM_MAX_CALLS_PER_HOUR=12  # tetto orario, solo per la lettura locale
 #
 # Esce 0 anche quando qualcosa è rotto: l'output è il risultato.
 
@@ -20,6 +25,9 @@ set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HEARTBEAT="${HEARTBEAT:-$ROOT_DIR/artifacts/news/heartbeat.json}"
+BUDGET_FILE="${BUDGET_FILE:-$ROOT_DIR/artifacts/ai_llm_budget.json}"
+JOB_BUDGET_KEY="news-refresh-job"
+HOURLY_LIMIT="${NEWS_LLM_MAX_CALLS_PER_HOUR:-12}"
 CADENCE_MIN="${CADENCE_MIN:-5}"
 APP_URL="${APP_URL:-}"
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-30}"
@@ -74,6 +82,86 @@ else
     const errors = Array.isArray(beat.errors) ? beat.errors : [];
     for (const error of errors.slice(0, 8)) console.log("  errore: " + error);
   ' "$HEARTBEAT" "$CADENCE_MIN"
+fi
+
+# Stampa la quota: usata/tetto, restanti e quando si libera un posto.
+print_hourly() {
+  node -e '
+    const [raw, limitRaw, source] = process.argv.slice(1);
+    const limit = Number(limitRaw) || 12;
+    let usage = null;
+    try {
+      usage = JSON.parse(raw);
+      if (usage === null || typeof usage !== "object") usage = null;
+    } catch {
+      usage = null;
+    }
+    if (!usage) {
+      console.log("quota oraria: non disponibile (" + source + ")");
+      process.exit(0);
+    }
+    const used = Number(usage.used);
+    const cap = Number(usage.limit) || limit;
+    const remaining = Number.isFinite(Number(usage.remaining)) ? Number(usage.remaining) : Math.max(0, cap - used);
+    const resets = typeof usage.resetsAtMs === "number" && Number.isFinite(usage.resetsAtMs)
+      ? new Date(usage.resetsAtMs).toISOString().slice(11, 16) + " UTC"
+      : null;
+    const where = usage.source === "shared" ? "store condiviso, tutte le istanze" : source;
+    console.log("quota oraria: " + (Number.isFinite(used) ? used : "n/d") + "/" + cap +
+      " chiamate AI (" + (Number.isFinite(used) ? remaining : "n/d") + " restanti)" +
+      (resets ? " | si libera un posto alle " + resets : "") +
+      " | fonte: " + where);
+    if (Number.isFinite(used) && Number.isFinite(remaining)) {
+      if (remaining <= 0) {
+        console.log("  ATTENZIONE: quota CHIUSA. Le notizie restano con etichetta deterministica fino al rientro.");
+      } else if (remaining <= Math.max(1, Math.floor(cap / 4))) {
+        console.log("  ATTENZIONE: quota quasi chiusa (" + remaining + " di " + cap + "): alza NEWS_LLM_MAX_CALLS_PER_HOUR o attendi il rientro.");
+      }
+    }
+  ' "$1" "$HOURLY_LIMIT" "$2"
+}
+
+echo
+echo "== Quota oraria dell'AI =="
+if [ -z "$APP_URL" ]; then
+  if [ ! -f "$BUDGET_FILE" ]; then
+    echo "quota oraria: n/d (nessun registro locale in $BUDGET_FILE: imposta APP_URL per la quota condivisa)"
+  else
+    LOCAL_CALLS="$(node -e '
+      const fs = require("node:fs");
+      const [file, key] = process.argv.slice(1);
+      try {
+        const state = JSON.parse(fs.readFileSync(file, "utf8"));
+        const calls = state && state.users && Array.isArray(state.users[key]) ? state.users[key] : [];
+        const now = Date.now();
+        const windowMs = typeof state.windowMs === "number" && state.windowMs > 0 ? state.windowMs : 3600000;
+        const kept = calls.filter((ts) => typeof ts === "number" && ts > now - windowMs && ts <= now).sort((a, b) => a - b);
+        console.log(JSON.stringify({ used: kept.length, resetsAtMs: kept.length > 0 ? kept[0] + windowMs : null }));
+      } catch {
+        console.log("null");
+      }
+    ' "$BUDGET_FILE" "$JOB_BUDGET_KEY")"
+    print_hourly "$LOCAL_CALLS" "registro locale, solo questa istanza"
+  fi
+else
+  STATUS="$(curl -sS --max-time "$PROBE_TIMEOUT" "$APP_URL/api/news/status" 2>/dev/null || true)"
+  if [ -z "$STATUS" ]; then
+    echo "quota oraria: nessuna risposta da $APP_URL/api/news/status"
+  else
+    HOURLY="$(printf '%s' "$STATUS" | node -e '
+      let raw = "";
+      process.stdin.on("data", (chunk) => { raw += chunk; });
+      process.stdin.on("end", () => {
+        try {
+          const body = JSON.parse(raw);
+          console.log(JSON.stringify(body && body.hourly ? body.hourly : null));
+        } catch {
+          console.log("null");
+        }
+      });
+    ')"
+    print_hourly "$HOURLY" "$APP_URL/api/news/status"
+  fi
 fi
 
 echo

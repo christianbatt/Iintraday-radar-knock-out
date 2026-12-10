@@ -42,10 +42,13 @@ import {
   type NewsStorePort,
   type StoredNewsItem,
 } from './newsStore';
+import type { NewsJobHourlyUsage } from './newsBudget';
 
 export const NEWS_INGEST_ENV = 'NEWS_INGEST';
 export const NEWS_FEED_PATH = '/api/news/feed';
 export const NEWS_REFRESH_PATH = '/api/news/refresh';
+/** Diagnostica in sola lettura: quota oraria del job, nessuna chiamata al modello. */
+export const NEWS_STATUS_PATH = '/api/news/status';
 export const NEWS_HEARTBEAT_PATH = 'artifacts/news/heartbeat.json';
 /** Cadenza attesa dallo scheduler: la solita, con due giri di tolleranza. */
 export const NEWS_INGEST_CADENCE_MS = 5 * 60_000;
@@ -423,6 +426,8 @@ export interface NewsRouteOptions {
   fetchImpl?: NewsFetch;
   sources?: readonly NewsSource[];
   classify?: (items: readonly ClassifierItem[]) => Promise<Map<string, AiNewsVerdict>>;
+  /** Quota oraria del job: sola lettura, iniettabile per i test. */
+  hourlyUsage?: () => Promise<NewsJobHourlyUsage>;
 }
 
 /**
@@ -449,6 +454,25 @@ export function registerNewsRoutes(
       .then((feed) => res.json(feed))
       .catch((err: unknown) =>
         res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+      );
+  });
+
+  // Diagnostica: la diagnostica servita dall'app deve poter leggere la quota
+  // vera (store condiviso), che il file locale non conosce.
+  app.get(NEWS_STATUS_PATH, (_req: MinimalRequest, res: MinimalResponse) => {
+    const base = {
+      generatedAtMs: now(),
+      ingestEnabled: isNewsIngestEnabled(options.env),
+    };
+    if (!options.hourlyUsage) {
+      res.json({ ...base, hourly: null });
+      return;
+    }
+    void options
+      .hourlyUsage()
+      .then((hourly) => res.json({ ...base, hourly }))
+      .catch((err: unknown) =>
+        res.json({ ...base, hourly: null, error: err instanceof Error ? err.message : String(err) })
       );
   });
 

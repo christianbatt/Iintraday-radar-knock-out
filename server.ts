@@ -179,7 +179,7 @@ import {
 } from './src/server/newsStore';
 import { createMemoryClassifierCache } from './src/server/newsClassifier';
 import { createNewsClassification } from './src/server/newsLlm';
-import { openNewsJobBudget } from './src/server/newsBudget';
+import { openNewsJobBudget, readNewsJobHourlyUsage } from './src/server/newsBudget';
 import {
   AI_CATALYST_NEWS_RULES,
   AI_CATALYST_OUTPUT_CONTRACT,
@@ -2940,9 +2940,10 @@ app.post('/api/market-data', async (req: Request, res: Response) => {
 
 // Fetch news for candidate
 app.get('/api/news/:ticker', async (req: Request, res: Response, next: NextFunction) => {
-  // `/api/news/feed` è una rotta sua, registrata più avanti: questa rotta
-  // generica la catturerebbe e tratterebbe "feed" come un ticker.
-  if (req.params.ticker === 'feed') {
+  // `/api/news/feed` e `/api/news/status` sono rotte loro, registrate più
+  // avanti: questa rotta generica le catturerebbe e tratterebbe "feed" o
+  // "status" come un ticker.
+  if (req.params.ticker === 'feed' || req.params.ticker === 'status') {
     next();
     return;
   }
@@ -5623,6 +5624,10 @@ async function startServer() {
         market: underlying.mercato,
       })),
     ...(newsClassification ? { classify: newsClassification } : {}),
+    // Diagnostica: la quota oraria del job, letta dallo store condiviso senza
+    // consumarla, così `GET /api/news/status` e `diagnose_news_feed.sh` dicono
+    // subito se il tetto sta per chiudersi.
+    hourlyUsage: () => readNewsJobHourlyUsage(),
   });
   if (newsRoutes.enabled) {
     console.info('[News] giro notizie attivo (POST /api/news/refresh)');
