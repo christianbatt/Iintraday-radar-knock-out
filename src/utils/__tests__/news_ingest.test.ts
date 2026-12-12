@@ -441,7 +441,11 @@ describe('job notizie — definizione e script', () => {
   });
 
   it('gli script sono sintatticamente validi e nessuna CI crea il job', () => {
-    for (const script of ['scripts/create_cloud_scheduler_news.sh', 'scripts/diagnose_news_feed.sh']) {
+    for (const script of [
+      'scripts/create_cloud_scheduler_news.sh',
+      'scripts/diagnose_news_feed.sh',
+      'scripts/diagnose_cloud_scheduler_news.sh',
+    ]) {
       const out = spawnSync('bash', ['-n', script], { encoding: 'utf8' });
       assert.equal(out.status, 0, `${script}: ${out.stderr}`);
     }

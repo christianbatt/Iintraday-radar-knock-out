@@ -29,6 +29,20 @@ const DIAGNOSE_SCRIPT_PATH = path.join(
   'scripts',
   'diagnose_cloud_scheduler_autofill.sh'
 );
+const NEWS_DIAGNOSE_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'diagnose_cloud_scheduler_news.sh'
+);
+/** Riga che la finta `gcloud scheduler jobs describe` restituisce per il job notizie. */
+const NEWS_DESCRIBE_LINE = [
+  'ENABLED',
+  '*/5 7-22 * * 1-5',
+  'https://svc.run.app/api/news/refresh',
+  '180s',
+  '2026-12-12T23:20:00Z',
+  '0',
+].join('\t');
 const CI_PATH = path.join(process.cwd(), '.github', 'workflows', 'param-sync-test.yml');
 
 interface JobDefinition {
@@ -750,6 +764,77 @@ test('diagnostica: con SKIP_KEY=1 resta in sola lettura', () => {
     !run.calls.some((line) => line.includes('x-api-key:')),
     'nessuna chiamata autenticata: niente giro reale'
   );
+});
+
+test('diagnostica notizie: job allineato, ultimo tentativo e 401 in un comando', () => {
+  const run = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+  });
+
+  assert.equal(run.status, 0, 'la diagnostica riporta, non fallisce');
+  assert.match(run.stdout, /job: esiste \(news-refresh in europe-west1, stato ENABLED\)/);
+  assert.match(run.stdout, /schedule: \*\/5 7-22 \* \* 1-5 \(come la definizione\)/);
+  assert.match(run.stdout, /uri: https:\/\/svc\.run\.app\/api\/news\/refresh \(come la definizione\)/);
+  assert.match(run.stdout, /attemptDeadline: 180s \(come la definizione\)/);
+  assert.match(run.stdout, /ultimo tentativo: 2026-12-12T23:20:00Z/);
+  assert.match(run.stdout, /esito: 0 = chiamata riuscita/);
+  assert.match(run.stdout, /senza chiave: 401/);
+  assert.match(run.stdout, /diagnose_news_feed\.sh/);
+  assert.ok(
+    !run.calls.some((line) => line.includes('x-api-key:')),
+    'sola lettura: nessuna chiamata autenticata, nessun giro reale'
+  );
+  assert.ok(
+    !run.calls.some((line) => line.startsWith('gcloud secrets')),
+    'il secret non viene letto'
+  );
+});
+
+test('diagnostica notizie: dice la deriva dalla definizione', () => {
+  const drifted = [
+    'PAUSED',
+    '*/15 * * * *',
+    'https://altro.run.app/api/news/refresh',
+    '300s',
+    '2026-12-12T23:20:00Z',
+    '500',
+  ].join('\t');
+  const run = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: drifted,
+  });
+
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /stato PAUSED/);
+  assert.match(run.stdout, /il job è PAUSED/);
+  assert.match(run.stdout, /schedule: \*\/15 \* \* \* \* — DIVERGE dalla definizione/);
+  assert.match(run.stdout, /attemptDeadline: 300s — DIVERGE dalla definizione \(180s\)/);
+  assert.match(run.stdout, /create_cloud_scheduler_news\.sh per allinearlo/);
+  assert.match(run.stdout, /esito: 500 — il servizio ha risposto con errore/);
+});
+
+test('diagnostica notizie: job assente e flag spento si distinguono', () => {
+  const missing = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '1',
+  });
+  assert.match(missing.stdout, /job: NON esiste/);
+  assert.match(missing.stdout, /create_cloud_scheduler_news\.sh/);
+
+  const noFlag = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_CURL_STATUS: '404',
+  });
+  assert.match(noFlag.stdout, /senza chiave: 404 — manca NEWS_INGEST=1/);
 });
 
 test('job scheduler: nessun deploy o CI lo crea, resta spento finché non lo si lancia', () => {
