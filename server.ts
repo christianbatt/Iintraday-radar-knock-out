@@ -5611,7 +5611,7 @@ async function startServer() {
     // P10: il budget si apre per ogni giro con una finestra oraria condivisa
     // (`newsBudget`), così ripetere il refresh a mano non brucia quota. Il tetto
     // per singolo giro lo applica `newsLlm`.
-    openBudget: () => openNewsJobBudget(),
+    openBudget: () => openNewsJobBudget({ usage: newsHourlyUsage }),
   });
   const newsRoutes = registerNewsRoutes(app, {
     rootDir: process.cwd(),

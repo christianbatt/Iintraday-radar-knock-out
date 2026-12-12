@@ -14,7 +14,7 @@
  * risponde.
  */
 
-import { AI_LLM_USER_WINDOW_MS, type AiLlmRequestBudget } from './aiLlmBudget';
+import { AI_LLM_USER_WINDOW_MS, type AiLlmBudgetDecision, type AiLlmRequestBudget } from './aiLlmBudget';
 import { readSharedLlmBudgetCalls } from './aiLlmBudgetShared';
 import {
   isSharedLlmBudgetEnabled,
@@ -50,6 +50,13 @@ export function newsLlmMaxCallsPerHour(
 export interface NewsJobBudgetOptions extends AiLlmBudgetRuntimeOptions {
   /** Iniettabile nei test; default `openPersistentAiLlmRequest`. */
   openRequest?: typeof openPersistentAiLlmRequest;
+  /**
+   * Cache della quota oraria, la stessa della diagnostica. Serve solo a due
+   * cose sicure: saltare una prenotazione quando la quota nota è già chiusa e
+   * tenere aggiornata la copia in cache dopo un consumo. Non decide mai un
+   * permesso: la prenotazione resta la transazione autorevole.
+   */
+  usage?: CachedNewsHourlyUsageReader;
 }
 
 /**
@@ -58,11 +65,52 @@ export interface NewsJobBudgetOptions extends AiLlmBudgetRuntimeOptions {
  * di `aiLlmBudget`; il tetto per giro lo applica `newsLlm`.
  */
 export function openNewsJobBudget(options: NewsJobBudgetOptions = {}): AiLlmRequestBudget {
-  const { openRequest = openPersistentAiLlmRequest, ...runtime } = options;
-  return openRequest(NEWS_JOB_BUDGET_UID, {
+  const { openRequest = openPersistentAiLlmRequest, usage, ...runtime } = options;
+  const limit = newsLlmMaxCallsPerHour(runtime.env);
+  const budget = openRequest(NEWS_JOB_BUDGET_UID, {
     ...runtime,
-    maxCallsPerUser: newsLlmMaxCallsPerHour(runtime.env),
+    maxCallsPerUser: limit,
   });
+  return usage ? withHourlyUsageCache(budget, usage, limit) : budget;
+}
+
+/**
+ * Budget del job che consulta la cache della quota prima di spendere.
+ *
+ * Perché solo la cache e non una lettura: una prenotazione deve vedere il
+ * contatore vero, altrimenti due giri potrebbero prendere lo stesso posto. La
+ * cache serve quando il contatore è già noto — dopo una diagnostica o dopo un
+ * consumo di questa istanza — e dice che non resta niente: in quel caso il
+ * giro non apre transazioni inutili che Firestore rifiuterebbe.
+ */
+function withHourlyUsageCache(
+  budget: AiLlmRequestBudget,
+  usage: CachedNewsHourlyUsageReader,
+  limit: number
+): AiLlmRequestBudget {
+  const quotaClosed = (): boolean => {
+    const cached = usage.peek();
+    return cached !== null && cached.remaining <= 0;
+  };
+  const denied: AiLlmBudgetDecision = { ok: false, scope: 'user', limit };
+
+  return {
+    uid: budget.uid,
+    used: () => budget.used(),
+    peek: () => (quotaClosed() ? denied : budget.peek()),
+    tryConsume: () => {
+      if (quotaClosed()) return denied;
+      const decision = budget.tryConsume();
+      if (decision.ok) usage.noteConsumed();
+      return decision;
+    },
+    tryReserve: async () => {
+      if (quotaClosed()) return denied;
+      const decision = await budget.tryReserve();
+      if (decision.ok) usage.noteConsumed();
+      return decision;
+    },
+  };
 }
 
 /**
@@ -154,6 +202,13 @@ export async function readNewsJobHourlyUsage(
 export interface CachedNewsHourlyUsageReader {
   /** Lettura dalla cache se ancora fresca, altrimenti una lettura nuova. */
   read: () => Promise<NewsJobHourlyUsage>;
+  /**
+   * Come `read`, ma senza toccare lo store: `null` se la cache è vuota o
+   * scaduta. È il pre-controllo del job, che non deve mai leggere per decidere.
+   */
+  peek: () => NewsJobHourlyUsage | null;
+  /** Segna una chiamata consumata nella copia in cache, se c'è. */
+  noteConsumed: () => void;
   /** Butta la cache: la prossima lettura riparte dallo store. */
   clear: () => void;
 }
@@ -174,18 +229,45 @@ export function createCachedNewsHourlyUsageReader(
   const now = cache.now ?? options.now ?? (() => Date.now());
   const cacheMs = cache.cacheMs ?? newsStatusCacheMs(options.env);
   const read = cache.read ?? (() => readNewsJobHourlyUsage(options));
-  let entry: { atMs: number; value: Promise<NewsJobHourlyUsage> } | null = null;
+  let entry: { atMs: number; value: Promise<NewsJobHourlyUsage>; snapshot: NewsJobHourlyUsage | null } | null =
+    null;
+
+  const fresh = (): NewsJobHourlyUsage | null => {
+    if (!entry) return null;
+    if (now() - entry.atMs >= cacheMs) return null;
+    return entry.snapshot;
+  };
 
   return {
     read: () => {
       const atMs = now();
       if (entry && atMs - entry.atMs < cacheMs) return entry.value;
       const value = read();
-      entry = { atMs, value };
-      value.catch(() => {
-        if (entry?.value === value) entry = null;
-      });
+      entry = { atMs, value, snapshot: null };
+      value.then(
+        (hourly) => {
+          if (entry?.value === value) entry.snapshot = hourly;
+        },
+        () => {
+          if (entry?.value === value) entry = null;
+        }
+      );
       return value;
+    },
+    peek: fresh,
+    noteConsumed: () => {
+      const current = fresh();
+      if (!entry || !current) return;
+      // Solo in su: la cache può sottostimare i consumi delle altre istanze, ma
+      // non deve mai dire che resta una chiamata quando questa istanza l'ha
+      // appena spesa.
+      const next: NewsJobHourlyUsage = {
+        ...current,
+        used: current.used + 1,
+        remaining: Math.max(0, current.remaining - 1),
+      };
+      entry.snapshot = next;
+      entry.value = Promise.resolve(next);
     },
     clear: () => {
       entry = null;

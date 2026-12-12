@@ -737,6 +737,69 @@ describe('budget orario del giro notizie', () => {
     assert.equal(third.size, 0, 'senza AI resta l\'etichetta deterministica');
     assert.equal(ledger.userCallsInWindow(NEWS_JOB_BUDGET_UID), 2, 'la finestra è la stessa per ogni giro');
   });
+
+  it('il giro usa la cache della quota e non prenota quando l\'ora è chiusa', async () => {
+    let transactions = 0;
+    let stored: number[] = [NOW - 60_000, NOW - 30_000];
+    const adapter = {
+      runTransaction: async <T>(
+        fn: (tx: {
+          get: (p: string) => Promise<Record<string, unknown> | null>;
+          set: (p: string, d: Record<string, unknown>) => void;
+        }) => Promise<T>
+      ): Promise<T> => {
+        transactions += 1;
+        return fn({
+          get: async () => ({ calls: stored }),
+          set: (_p, data) => {
+            stored = (data.calls as number[]) ?? [];
+          },
+        });
+      },
+    };
+    const env = { AI_LLM_BUDGET_SHARED: '1', NEWS_LLM_MAX_CALLS_PER_HOUR: '2' };
+    const ledger = createPersistentAiLlmBudgetLedger(path.join(tempRoot(), 'budget-job-cache.json'), {
+      now: () => NOW,
+      nowMs: NOW,
+      maxCallsPerUser: 100,
+    });
+    const usage = createCachedNewsHourlyUsageReader(
+      { env, adapter, localLedger: ledger, now: () => NOW },
+      { cacheMs: 5_000, now: () => NOW }
+    );
+
+    // La diagnostica ha già letto: la cache sa che l'ora è chiusa.
+    const before = await usage.read();
+    assert.equal(before.used, 2);
+    assert.equal(transactions, 1);
+
+    const budget = openNewsJobBudget({ env, adapter, localLedger: ledger, usage, now: () => NOW });
+    const denied = await budget.tryReserve();
+    assert.equal(denied.ok, false);
+    assert.equal(budget.tryConsume().ok, false);
+    assert.equal(transactions, 1, 'quota nota come chiusa: nessuna transazione in più');
+
+    // Con posto libero la prenotazione resta autorevole, e la cache si aggiorna.
+    stored = [];
+    const roomy = createCachedNewsHourlyUsageReader(
+      { env, adapter, localLedger: ledger, now: () => NOW },
+      { cacheMs: 5_000, now: () => NOW }
+    );
+    const roomyBudget = openNewsJobBudget({ env, adapter, localLedger: ledger, usage: roomy, now: () => NOW });
+    assert.equal(roomy.peek(), null, 'cache vuota: il giro non legge per decidere');
+    assert.equal((await roomyBudget.tryReserve()).ok, true);
+    assert.equal(transactions, 2);
+    assert.equal(stored.length, 1, 'la prenotazione ha scritto il contatore vero');
+
+    assert.equal((await roomy.read()).used, 1);
+    assert.equal(transactions, 3);
+    assert.equal((await roomyBudget.tryReserve()).ok, true);
+    assert.equal(transactions, 4);
+    assert.equal(roomy.peek()!.remaining, 0, 'la copia in cache conta il consumo appena fatto');
+
+    assert.equal((await roomyBudget.tryReserve()).ok, false);
+    assert.equal(transactions, 4, 'quota chiusa in cache: il terzo tentativo non tocca Firestore');
+  });
 });
 
 describe('quota oraria nella diagnostica', () => {
