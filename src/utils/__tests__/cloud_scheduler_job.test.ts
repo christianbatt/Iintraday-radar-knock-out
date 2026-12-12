@@ -34,6 +34,11 @@ const NEWS_CREATE_SCRIPT_PATH = path.join(
   'scripts',
   'create_cloud_scheduler_news.sh'
 );
+const NEWS_ALL_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'diagnose_news_all.sh'
+);
 const NEWS_DIAGNOSE_SCRIPT_PATH = path.join(
   process.cwd(),
   'scripts',
@@ -135,6 +140,10 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '#!/usr/bin/env bash',
     'printf "curl %s\\n" "$*" >> "$FAKE_LOG"',
     'case "$*" in',
+    // URL della diagnostica feed: body dedicato, così il test copre anche
+    // `/api/news/status` e `/api/news/feed`.
+    '  *"/api/news/feed"*) printf "%s" "${FAKE_FEED_BODY:-}"; exit 0;;',
+    '  *"/api/news/status"*) printf "%s" "${FAKE_STATUS_BODY:-}"; exit 0;;',
     '  *"x-api-key:"*)',
     '    status="${FAKE_KEY_CURL_STATUS:-200}"',
     '    body="${FAKE_KEY_BODY:-}"',
@@ -781,6 +790,82 @@ test('diagnostica: con SKIP_KEY=1 resta in sola lettura', () => {
     !run.calls.some((line) => line.includes('x-api-key:')),
     'nessuna chiamata autenticata: niente giro reale'
   );
+});
+
+test('diagnostica notizie: un solo comando mostra job, chiave, flag e feed', () => {
+  const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    // Valori non vuoti: verificano che vengano passati ai figli senza essere
+    // scambiati per un comando.
+    SERVICE: 'svc',
+    CADENCE_MIN: '5',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+    FAKE_STATUS_BODY: JSON.stringify({
+      ingestEnabled: true,
+      hourly: {
+        used: 1,
+        limit: 12,
+        remaining: 11,
+        windowMs: 3_600_000,
+        resetsAtMs: null,
+        source: 'shared',
+      },
+    }),
+    FAKE_FEED_BODY: JSON.stringify({
+      generatedAtMs: 1,
+      tickers: [
+        {
+          ticker: 'ISP.MI',
+          items: [{ ageMinutes: 7 }],
+          counts: { bullish: 1, bearish: 0, neutral: 0 },
+          confirmationCounts: { confirmed: 1, single_source: 0, rumor: 0 },
+        },
+      ],
+    }),
+  });
+
+  assert.equal(run.status, 0, 'la diagnostica riporta, non fallisce');
+  assert.match(run.stdout, /== 1\/2 — Job, secret, chiave, flag ==/);
+  assert.match(run.stdout, /== 2\/2 — Feed e quota ==/);
+  assert.match(run.stdout, /== Giro notizie ==/, 'la sezione feed viene eseguita davvero');
+  assert.ok(!/command not found/.test(run.stdout), 'nessuna variabile scambiata per un comando');
+  assert.match(run.stdout, /NEWS_INGEST: 1 \(giro attivo\)/);
+  assert.match(run.stdout, /chiave del secret: ACCETTATA da VALID_API_KEYS/);
+  assert.match(run.stdout, /senza chiave: 401/);
+  assert.match(run.stdout, /ISP\.MI: 1 notizie/);
+  assert.match(run.stdout, /feed: 1\/1 ticker con almeno una notizia/);
+  assert.match(run.stdout, /chiave allineata a VALID_API_KEYS/);
+  assert.ok(
+    !run.stdout.includes('fake-key-123'),
+    'la chiave non viene stampata nemmeno dal comando unico'
+  );
+  assert.ok(
+    !run.calls.some((line) => line.includes('scheduler jobs create')),
+    'sola lettura: nessun job creato'
+  );
+});
+
+test('diagnostica notizie: il comando unico indica lo script di creazione se il job manca', () => {
+  const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '1',
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '0' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+  });
+
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /job: NON esiste/);
+  assert.match(run.stdout, /1\. il job non esiste: crealo con/);
+  assert.match(run.stdout, /create_cloud_scheduler_news\.sh/);
 });
 
 test('job scheduler: senza risposta il controllo della route stampa 000 una volta sola', () => {
