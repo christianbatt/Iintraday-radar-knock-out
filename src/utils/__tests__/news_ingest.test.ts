@@ -37,7 +37,9 @@ import { createNewsClassification } from '../../server/newsLlm';
 import {
   NEWS_JOB_BUDGET_UID,
   NEWS_LLM_MAX_CALLS_PER_HOUR,
+  createCachedNewsHourlyUsageReader,
   newsLlmMaxCallsPerHour,
+  newsStatusCacheMs,
   openNewsJobBudget,
   readNewsJobHourlyUsage,
   summarizeNewsHourlyUsage,
@@ -890,5 +892,66 @@ describe('quota oraria nella diagnostica', () => {
     assert.match(run.stdout, /quota oraria: 12\/12 chiamate AI \(0 restanti\)/);
     assert.match(run.stdout, /registro locale, solo questa istanza/);
     assert.match(run.stdout, /quota CHIUSA/);
+  });
+
+  it('la cache della quota riusa la lettura per pochi secondi', async () => {
+    let reads = 0;
+    let nowMs = NOW;
+    const usage = (used: number) => ({
+      used,
+      limit: 12,
+      remaining: 12 - used,
+      windowMs: HOUR,
+      resetsAtMs: null,
+      source: 'local' as const,
+    });
+    const reader = createCachedNewsHourlyUsageReader(
+      { env: {} },
+      {
+        cacheMs: 5_000,
+        now: () => nowMs,
+        read: async () => {
+          reads += 1;
+          return usage(reads);
+        },
+      }
+    );
+
+    assert.equal(newsStatusCacheMs({}), 5_000, 'default dichiarato');
+    assert.equal(newsStatusCacheMs({ NEWS_STATUS_CACHE_MS: '0' }), 0, '0 spegne la cache');
+    assert.equal(newsStatusCacheMs({ NEWS_STATUS_CACHE_MS: 'x' }), 5_000, 'env non valido: default');
+
+    const [first, second] = await Promise.all([reader.read(), reader.read()]);
+    assert.equal(reads, 1, 'due letture concorrenti fanno una transazione');
+    assert.equal(first.used, 1);
+    assert.equal(second.used, 1);
+
+    nowMs += 4_999;
+    assert.equal((await reader.read()).used, 1, 'dentro il TTL resta la lettura vecchia');
+    assert.equal(reads, 1);
+
+    nowMs += 1;
+    assert.equal((await reader.read()).used, 2, 'scaduto il TTL si rilegge');
+    assert.equal(reads, 2);
+
+    reader.clear();
+    assert.equal((await reader.read()).used, 3, 'clear butta la cache');
+
+    let failures = 0;
+    const broken = createCachedNewsHourlyUsageReader(
+      { env: {} },
+      {
+        cacheMs: 5_000,
+        now: () => nowMs,
+        read: async () => {
+          failures += 1;
+          if (failures === 1) throw new Error('firestore giù');
+          return usage(0);
+        },
+      }
+    );
+    await assert.rejects(broken.read(), /firestore giù/);
+    assert.equal((await broken.read()).used, 0, 'un errore non resta in cache');
+    assert.equal(failures, 2);
   });
 });

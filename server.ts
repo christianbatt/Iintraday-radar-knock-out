@@ -179,7 +179,7 @@ import {
 } from './src/server/newsStore';
 import { createMemoryClassifierCache } from './src/server/newsClassifier';
 import { createNewsClassification } from './src/server/newsLlm';
-import { openNewsJobBudget, readNewsJobHourlyUsage } from './src/server/newsBudget';
+import { createCachedNewsHourlyUsageReader, openNewsJobBudget } from './src/server/newsBudget';
 import {
   AI_CATALYST_NEWS_RULES,
   AI_CATALYST_OUTPUT_CONTRACT,
@@ -5605,6 +5605,7 @@ async function startServer() {
     }
     return createFileNewsStore(process.cwd());
   })();
+  const newsHourlyUsage = createCachedNewsHourlyUsageReader();
   const newsClassification = createNewsClassification({
     cache: createMemoryClassifierCache(),
     // P10: il budget si apre per ogni giro con una finestra oraria condivisa
@@ -5626,8 +5627,9 @@ async function startServer() {
     ...(newsClassification ? { classify: newsClassification } : {}),
     // Diagnostica: la quota oraria del job, letta dallo store condiviso senza
     // consumarla, così `GET /api/news/status` e `diagnose_news_feed.sh` dicono
-    // subito se il tetto sta per chiudersi.
-    hourlyUsage: () => readNewsJobHourlyUsage(),
+    // subito se il tetto sta per chiudersi. Cache corta (`NEWS_STATUS_CACHE_MS`,
+    // default 5s): lo script e il polling non fanno una transazione per clic.
+    hourlyUsage: () => newsHourlyUsage.read(),
   });
   if (newsRoutes.enabled) {
     console.info('[News] giro notizie attivo (POST /api/news/refresh)');

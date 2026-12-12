@@ -101,6 +101,24 @@ export function summarizeNewsHourlyUsage(
 }
 
 /**
+ * Per quanto la diagnostica riusa l'ultima lettura, in millisecondi. Lo script
+ * `diagnose_news_feed.sh` e un pannello che fa polling leggono spesso: senza
+ * cache ogni lettura è una transazione Firestore, e il tetto di letture si
+ * consuma per guardare un numero che cambia al massimo una volta per giro.
+ * Configurabile con `NEWS_STATUS_CACHE_MS`; `0` spegne la cache.
+ */
+export const NEWS_STATUS_CACHE_MS = 5_000;
+export const NEWS_STATUS_CACHE_MS_ENV = 'NEWS_STATUS_CACHE_MS';
+
+/** TTL: env non negativo, altrimenti il default dichiarato. */
+export function newsStatusCacheMs(
+  env: Record<string, string | undefined> = process.env
+): number {
+  const raw = Number(env[NEWS_STATUS_CACHE_MS_ENV]);
+  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : NEWS_STATUS_CACHE_MS;
+}
+
+/**
  * Legge la quota oraria del job senza consumarla e senza chiamare il modello.
  * Prima lo store condiviso; se non risponde, il registro locale, dichiarato
  * come parziale.
@@ -131,4 +149,46 @@ export async function readNewsJobHourlyUsage(
   const ledger = options.localLedger ?? processAiLlmBudgetLedger();
   const local = ledger.snapshot()[NEWS_JOB_BUDGET_UID] ?? [];
   return summarizeNewsHourlyUsage(local, { nowMs, limit, windowMs, source: 'local' });
+}
+
+export interface CachedNewsHourlyUsageReader {
+  /** Lettura dalla cache se ancora fresca, altrimenti una lettura nuova. */
+  read: () => Promise<NewsJobHourlyUsage>;
+  /** Butta la cache: la prossima lettura riparte dallo store. */
+  clear: () => void;
+}
+
+/**
+ * Avvolge la lettura in una cache corta. Anche le letture concorrenti nella
+ * stessa finestra condividono la stessa promise: dieci richieste in un secondo
+ * fanno una transazione, non dieci. Un errore non resta in cache.
+ */
+export function createCachedNewsHourlyUsageReader(
+  options: NewsJobBudgetOptions = {},
+  cache: {
+    cacheMs?: number;
+    now?: () => number;
+    read?: () => Promise<NewsJobHourlyUsage>;
+  } = {}
+): CachedNewsHourlyUsageReader {
+  const now = cache.now ?? options.now ?? (() => Date.now());
+  const cacheMs = cache.cacheMs ?? newsStatusCacheMs(options.env);
+  const read = cache.read ?? (() => readNewsJobHourlyUsage(options));
+  let entry: { atMs: number; value: Promise<NewsJobHourlyUsage> } | null = null;
+
+  return {
+    read: () => {
+      const atMs = now();
+      if (entry && atMs - entry.atMs < cacheMs) return entry.value;
+      const value = read();
+      entry = { atMs, value };
+      value.catch(() => {
+        if (entry?.value === value) entry = null;
+      });
+      return value;
+    },
+    clear: () => {
+      entry = null;
+    },
+  };
 }
