@@ -91,8 +91,11 @@ if [ "${SKIP_PREFLIGHT:-0}" != "1" ]; then
   # Senza chiave la route deve rispondere 401. 404 = flag spento (la route non
   # esiste), 200/302 = URL o servizio diverso da quello del desk, 000 = niente
   # rete: in tutti e tre i casi il job sarebbe inutile o rotto.
+  # `curl` stampa già `000` quando non c'è risposta: `|| true` evita di
+  # aggiungere un secondo codice ("000000"), e il vuoto vale 000.
   ROUTE_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
     -X POST -d '{}' "$URI" || true)"
+  ROUTE_STATUS="${ROUTE_STATUS:-000}"
   case "$ROUTE_STATUS" in
     401) ;;
     404)

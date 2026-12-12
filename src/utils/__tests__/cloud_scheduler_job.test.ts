@@ -132,6 +132,9 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '    exit_code="${FAKE_KEY_CURL_EXIT:-0}";;',
     '  *)',
     '    status="${FAKE_CURL_STATUS:-401}"',
+    // `FAKE_CURL_PRINT` (anche vuota) sostituisce ciò che curl stampa: serve al
+    // caso "nessun codice", dove `-w` non ha prodotto nulla.
+    '    if [ -n "${FAKE_CURL_PRINT+x}" ]; then status="$FAKE_CURL_PRINT"; fi',
     '    body=""',
     '    exit_code="${FAKE_CURL_EXIT:-0}";;',
     'esac',
@@ -769,6 +772,38 @@ test('diagnostica: con SKIP_KEY=1 resta in sola lettura', () => {
     !run.calls.some((line) => line.includes('x-api-key:')),
     'nessuna chiamata autenticata: niente giro reale'
   );
+});
+
+test('job scheduler: senza risposta il controllo della route stampa 000 una volta sola', () => {
+  // Stessa regola dello script notizie: `curl -w` scrive già `000`, quindi il
+  // fallback non deve aggiungerne un secondo ("000000"), e un output vuoto
+  // deve valere 000 e finire nel ramo "nessuna risposta".
+  for (const scriptPath of [SCRIPT_PATH, NEWS_CREATE_SCRIPT_PATH]) {
+    const run = runScript(scriptPath, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      FAKE_CURL_STATUS: '000',
+      FAKE_CURL_EXIT: '28',
+    });
+    assert.notEqual(run.status, 0, `${scriptPath}: senza preflight il job non si crea`);
+    assert.match(run.stderr, /nessuna risposta/i);
+    assert.ok(!/000000/.test(run.stderr), `${scriptPath}: il codice non deve essere raddoppiato`);
+    assert.ok(
+      !run.calls.some((line) => line.startsWith('gcloud scheduler jobs create')),
+      `${scriptPath}: la route muta ferma la creazione`
+    );
+  }
+
+  // Anche senza alcun codice stampato da curl il ramo è quello giusto.
+  const empty = runScript(SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_CURL_PRINT: '',
+    FAKE_CURL_EXIT: '7',
+  });
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /Nessuna risposta da https:\/\/svc\.run\.app/);
+  assert.ok(!/ricevuto 000000/.test(empty.stderr));
 });
 
 test('job notizie: senza risposta il controllo della route stampa 000 una volta sola', () => {
