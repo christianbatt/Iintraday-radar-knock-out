@@ -39,6 +39,11 @@ const NEWS_DIAGNOSE_SCRIPT_PATH = path.join(
   'scripts',
   'diagnose_cloud_scheduler_news.sh'
 );
+/** JSON minimo di `gcloud run services describe`: solo env del primo container. */
+function serviceJson(env: Array<{ name: string; value: string }>): string {
+  return JSON.stringify({ spec: { template: { spec: { containers: [{ env }] } } } });
+}
+
 /** Riga che la finta `gcloud scheduler jobs describe` restituisce per il job notizie. */
 const NEWS_DESCRIBE_LINE = [
   'ENABLED',
@@ -100,10 +105,14 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '#!/usr/bin/env bash',
     'printf "gcloud %s\\n" "$*" >> "$FAKE_LOG"',
     'case "$1 $2 $3 $4" in',
-    '  "secrets versions access latest") printf "fake-key-123\\n"; exit 0;;',
+    // `FAKE_SECRET_VALUE` (anche vuota) sostituisce la chiave del secret.
+    '  "secrets versions access latest") printf "%s\\n" "${FAKE_SECRET_VALUE-fake-key-123}"; exit 0;;',
     'esac',
     'case "$1 $2 $3" in',
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
+    // Servizio Cloud Run: nome/URL per la ricerca da APP_URL e JSON per l'env.
+    '  "run services list") printf "%s\\t%s\\n" "${FAKE_SERVICE_NAME:-svc}" "${FAKE_SERVICE_URL:-https://svc.run.app}"; exit 0;;',
+    '  "run services describe") printf "%s" "${FAKE_SERVICE_JSON:-}"; exit 0;;',
     // `create`/`update` lasciano un segno: da lì in poi il job esiste davvero.
     '  "scheduler jobs create"* | "scheduler jobs update"*) touch "$FAKE_LOG.job"; exit 0;;',
     '  "scheduler jobs describe")',
@@ -832,6 +841,10 @@ test('diagnostica notizie: job allineato, ultimo tentativo e 401 in un comando',
     APP_URL: 'https://svc.run.app',
     FAKE_DESCRIBE_EXIT: '0',
     FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'altra-chiave,fake-key-123' },
+    ]),
   });
 
   assert.equal(run.status, 0, 'la diagnostica riporta, non fallisce');
@@ -843,14 +856,71 @@ test('diagnostica notizie: job allineato, ultimo tentativo e 401 in un comando',
   assert.match(run.stdout, /esito: 0 = chiamata riuscita/);
   assert.match(run.stdout, /senza chiave: 401/);
   assert.match(run.stdout, /diagnose_news_feed\.sh/);
+  assert.match(run.stdout, /secret: presente e leggibile \(news-api-key, 12 caratteri\)/);
+  assert.match(run.stdout, /VALID_API_KEYS: 2 chiavi sul servizio svc/);
+  assert.match(run.stdout, /chiave del secret: ACCETTATA da VALID_API_KEYS/);
+  assert.ok(
+    !run.stdout.includes('fake-key-123') && !run.stderr.includes('fake-key-123'),
+    'la chiave non viene mai stampata'
+  );
   assert.ok(
     !run.calls.some((line) => line.includes('x-api-key:')),
     'sola lettura: nessuna chiamata autenticata, nessun giro reale'
   );
-  assert.ok(
-    !run.calls.some((line) => line.startsWith('gcloud secrets')),
-    'il secret non viene letto'
-  );
+});
+
+test('diagnostica notizie: una chiave fuori da VALID_API_KEYS spiega la 401', () => {
+  const run = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    SERVICE: 'servizio-news',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([{ name: 'VALID_API_KEYS', value: 'solo-un-altra-chiave' }]),
+  });
+
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /VALID_API_KEYS: 1 chiavi sul servizio servizio-news/);
+  assert.match(run.stdout, /chiave del secret: NON presente in VALID_API_KEYS/);
+  assert.match(run.stdout, /causa della 401/);
+  assert.ok(!run.stdout.includes('fake-key-123'), 'la chiave non viene stampata');
+});
+
+test('diagnostica notizie: secret assente o vuoto non viene dato per buono', () => {
+  const missing = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SECRET_DESCRIBE_EXIT: '1',
+    FAKE_SERVICE_JSON: serviceJson([{ name: 'VALID_API_KEYS', value: 'fake-key-123' }]),
+  });
+  assert.match(missing.stdout, /secret: ASSENTE \(news-api-key in proj\)/);
+  assert.match(missing.stdout, /chiave del secret: non verificata/);
+  assert.ok(!/chiave del secret: ACCETTATA/.test(missing.stdout));
+
+  const empty = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SECRET_VALUE: '',
+    FAKE_SERVICE_JSON: serviceJson([{ name: 'VALID_API_KEYS', value: 'fake-key-123' }]),
+  });
+  assert.match(empty.stdout, /secret: presente ma senza una versione leggibile/);
+  assert.match(empty.stdout, /chiave del secret: non verificata/);
+});
+
+test('diagnostica notizie: senza VALID_API_KEYS sul servizio lo dice', () => {
+  const run = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([{ name: 'NEWS_INGEST', value: '1' }]),
+  });
+  assert.match(run.stdout, /VALID_API_KEYS: ASSENTE sul servizio svc/);
+  assert.match(run.stdout, /ogni chiamata con chiave riceve 401/);
 });
 
 test('diagnostica notizie: dice la deriva dalla definizione', () => {
