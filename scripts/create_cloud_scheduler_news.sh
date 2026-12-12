@@ -70,8 +70,11 @@ fi
 
 # 2. La route deve esistere e chiedere l'auth.
 if [ "$SKIP_PREFLIGHT" != "1" ]; then
+  # `curl` stampa già `000` quando non c'è risposta: il `|| true` evita che si
+  # aggiunga un secondo codice ("000000"), e il vuoto vale 000.
   status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$PROBE_TIMEOUT" \
-    -X POST -H 'Content-Type: application/json' -d '{}' "$URI" 2>/dev/null || echo 000)"
+    -X POST -H 'Content-Type: application/json' -d '{}' "$URI" 2>/dev/null || true)"
+  status="${status:-000}"
   case "$status" in
     401) echo "route: 401 senza chiave (esiste e chiede l'auth)" ;;
     404) echo "route: 404 — manca NEWS_INGEST=1 sul servizio: nessun job creato." >&2; exit 1 ;;

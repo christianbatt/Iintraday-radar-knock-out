@@ -29,6 +29,11 @@ const DIAGNOSE_SCRIPT_PATH = path.join(
   'scripts',
   'diagnose_cloud_scheduler_autofill.sh'
 );
+const NEWS_CREATE_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'create_cloud_scheduler_news.sh'
+);
 const NEWS_DIAGNOSE_SCRIPT_PATH = path.join(
   process.cwd(),
   'scripts',
@@ -763,6 +768,26 @@ test('diagnostica: con SKIP_KEY=1 resta in sola lettura', () => {
   assert.ok(
     !run.calls.some((line) => line.includes('x-api-key:')),
     'nessuna chiamata autenticata: niente giro reale'
+  );
+});
+
+test('job notizie: senza risposta il controllo della route stampa 000 una volta sola', () => {
+  // `curl` con `-w` scrive già `000`: un `|| echo 000` in più dava "000000",
+  // un codice che non esiste e che nasconde il consiglio di usare SKIP_PREFLIGHT.
+  const run = runScript(NEWS_CREATE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_CURL_STATUS: '000',
+    FAKE_CURL_EXIT: '28',
+  });
+
+  assert.notEqual(run.status, 0, 'senza preflight il job non si crea');
+  assert.match(run.stderr, /route: nessuna risposta/);
+  assert.match(run.stderr, /SKIP_PREFLIGHT=1/);
+  assert.ok(!/000000/.test(run.stderr), 'il codice non deve essere raddoppiato');
+  assert.ok(
+    !run.calls.some((line) => line.startsWith('gcloud scheduler jobs create')),
+    'la route muta ferma la creazione'
   );
 });
 
