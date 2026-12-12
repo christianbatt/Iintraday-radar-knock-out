@@ -857,6 +857,7 @@ test('diagnostica notizie: job allineato, ultimo tentativo e 401 in un comando',
   assert.match(run.stdout, /senza chiave: 401/);
   assert.match(run.stdout, /diagnose_news_feed\.sh/);
   assert.match(run.stdout, /secret: presente e leggibile \(news-api-key, 12 caratteri\)/);
+  assert.match(run.stdout, /NEWS_INGEST: 1 \(giro attivo\)/);
   assert.match(run.stdout, /VALID_API_KEYS: 2 chiavi sul servizio svc/);
   assert.match(run.stdout, /chiave del secret: ACCETTATA da VALID_API_KEYS/);
   assert.ok(
@@ -909,6 +910,31 @@ test('diagnostica notizie: secret assente o vuoto non viene dato per buono', () 
   });
   assert.match(empty.stdout, /secret: presente ma senza una versione leggibile/);
   assert.match(empty.stdout, /chiave del secret: non verificata/);
+});
+
+test('diagnostica notizie: NEWS_INGEST spento o assente spiega il 404', () => {
+  const off = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '0' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+  });
+  assert.match(off.stdout, /NEWS_INGEST: 0 — spento: la route \/api\/news\/refresh risponde 404/);
+  assert.ok(!/NEWS_INGEST: 1/.test(off.stdout), 'un flag a 0 non deve sembrare acceso');
+
+  const missing = runScript(NEWS_DIAGNOSE_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([{ name: 'VALID_API_KEYS', value: 'fake-key-123' }]),
+  });
+  assert.match(missing.stdout, /NEWS_INGEST: ASSENTE sul servizio svc/);
+  assert.match(missing.stdout, /risponde 404; impostalo a 1/);
 });
 
 test('diagnostica notizie: senza VALID_API_KEYS sul servizio lo dice', () => {

@@ -9,8 +9,8 @@
 # 4. il secret `news-api-key` esiste, ha una versione non vuota e la sua
 #    chiave compare fra i `VALID_API_KEYS` del servizio? Così una 401 si
 #    spiega subito: chiave sbagliata, non flag spento.
-# 5. la route di refresh risponde 401 senza chiave (cioè esiste e chiede
-#    l'auth, quindi `NEWS_INGEST=1` è acceso)?
+# 5. `NEWS_INGEST` vale 1 sul servizio (a flag spento la route di refresh non
+#    esiste: 404), e la route risponde 401 senza chiave?
 #
 # Perché serve: il feed si riempie solo se il job chiama `POST
 # /api/news/refresh` a ogni giro. Un job assente, un flag spento o una chiave
@@ -164,8 +164,21 @@ else
             const containers = (doc && doc.spec && doc.spec.template && doc.spec.template.spec && doc.spec.template.spec.containers) || [];
             env = (containers[0] && containers[0].env) || [];
           } catch {
+            console.log("NEWS_INGEST: non verificato (configurazione del servizio non leggibile)");
             console.log("VALID_API_KEYS: non verificato (configurazione del servizio non leggibile)");
             return;
+          }
+          // Flag del giro: a flag spento la route non esiste, quindi il 404 ha
+          // questa causa e non serve dedurlo dalla risposta HTTP.
+          const ingest = env.find((item) => item && item.name === "NEWS_INGEST");
+          if (!ingest) {
+            console.log("NEWS_INGEST: ASSENTE sul servizio " + service + " — la route /api/news/refresh risponde 404; impostalo a 1");
+          } else if (typeof ingest.value !== "string") {
+            console.log("NEWS_INGEST: arriva da un riferimento, valore non leggibile — verificalo nella console");
+          } else if (ingest.value.trim() === "1") {
+            console.log("NEWS_INGEST: 1 (giro attivo)");
+          } else {
+            console.log("NEWS_INGEST: " + (ingest.value.trim() || "vuoto") + " — spento: la route /api/news/refresh risponde 404; impostalo a 1");
           }
           const entry = env.find((item) => item && item.name === "VALID_API_KEYS");
           if (!entry) {
