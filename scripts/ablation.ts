@@ -21,12 +21,12 @@
  *   B  MIN_SCORE 60/70 (attuali) vs 48/58 (baseline Sprint 1)
  *   C  MIN_RVOL 1.10/1.40 (attuali) vs 0.85/1.15
  *   D  VWAP_HARD_GATE true (attuale) vs false
- *   E  rimozione gate G1/G3/G5/G6: il codice attuale li ha gia' rimossi, quindi
- *      il lato "prima" NON e' misurabile senza il vecchio codice. Nessun numero
- *      inventato: il lato prima resta non misurato.
- *   F  non definito nel piano: nessuna variante eseguita.
+ *   E  rimozione dei sette gate G1/G3/G5/G6/G9/G12/G13: il codice attuale li
+ *      ha gia' rimossi, quindi il lato "prima" NON e' misurabile senza il vecchio
+ *      codice. Nessun numero inventato: il lato prima resta non misurato.
+ *   F  ADX_MIN_TREND_EU 16 (attuale) vs 20
  *   G  LEVE_US [5,7,10,15,20,25] (attuale) vs [10,15,20,25] (griglia LEVE)
- *   H  non definito nel piano: nessuna variante eseguita.
+ *   H  T2_R 2.8 (attuale) vs 3.5 (l'esito usa T1: la variante non cambia nulla)
  *
  * Uso:
  *   npx tsx scripts/ablation.ts
@@ -70,8 +70,6 @@ const VARIANTS: Variant[] = [
   {
     id: 'A',
     title: 'T1_R',
-    base: { MIN_SCORE_EU: 48, MIN_SCORE_US: 58 },
-    note: 'base MIN_SCORE 48/58: con 60/70 il segnale e zero e la variante non e misurabile',
     sides: [
       { label: 'T1_R 1.35 (attuale)', overrides: {} },
       { label: 'T1_R 1.60', overrides: { T1_R: 1.6 } },
@@ -81,15 +79,13 @@ const VARIANTS: Variant[] = [
     id: 'B',
     title: 'MIN_SCORE EU/US',
     sides: [
-      { label: '60/70 (attuali)', overrides: {} },
+      { label: '52/62 (attuali)', overrides: {} },
       { label: '48/58 (Sprint 1)', overrides: { MIN_SCORE_EU: 48, MIN_SCORE_US: 58 } },
     ],
   },
   {
     id: 'C',
     title: 'MIN_RVOL EU/US',
-    base: { MIN_SCORE_EU: 48, MIN_SCORE_US: 58 },
-    note: 'base MIN_SCORE 48/58: con 60/70 il segnale e zero e la variante non e misurabile',
     sides: [
       { label: '1.10/1.40 (attuali)', overrides: {} },
       { label: '0.85/1.15', overrides: { MIN_RVOL_EU: 0.85, MIN_RVOL_US: 1.15 } },
@@ -98,8 +94,6 @@ const VARIANTS: Variant[] = [
   {
     id: 'D',
     title: 'VWAP_HARD_GATE',
-    base: { MIN_SCORE_EU: 48, MIN_SCORE_US: 58 },
-    note: 'base MIN_SCORE 48/58: con 60/70 il segnale e zero e la variante non e misurabile',
     sides: [
       { label: 'true (attuale)', overrides: {} },
       { label: 'false', overrides: { VWAP_HARD_GATE: false } },
@@ -107,26 +101,27 @@ const VARIANTS: Variant[] = [
   },
   {
     id: 'E',
-    title: 'Gate G1/G3/G5/G6',
+    title: 'Gate G1/G3/G5/G6/G9/G12/G13',
     sides: [
       {
-        label: 'con G1/G3/G5/G6',
+        label: 'con i sette gate',
         overrides: {},
         notMeasurable: 'non misurabile: il codice attuale non li calcola piu (nessun interruttore)',
       },
-      { label: 'senza G1/G3/G5/G6 (attuale)', overrides: {} },
+      { label: 'senza i sette gate (attuale)', overrides: {} },
     ],
   },
   {
     id: 'F',
-    title: 'non definito nel piano',
-    sides: [{ label: 'F', overrides: {}, notMeasurable: 'non definito nel piano: nessuna variante eseguita' }],
+    title: 'ADX_MIN_TREND_EU',
+    sides: [
+      { label: '16 (attuale)', overrides: {} },
+      { label: '20', overrides: { ADX_MIN_TREND_EU: 20 } },
+    ],
   },
   {
     id: 'G',
     title: 'LEVE_US',
-    base: { MIN_SCORE_EU: 48, MIN_SCORE_US: 58 },
-    note: 'base MIN_SCORE 48/58: con 60/70 il segnale e zero e la variante non e misurabile',
     sides: [
       { label: '[5,7,10,15,20,25] (attuale)', overrides: {} },
       { label: '[10,15,20,25] (griglia LEVE)', overrides: { LEVE_US: TRADING_PARAMS.LEVE } },
@@ -134,8 +129,11 @@ const VARIANTS: Variant[] = [
   },
   {
     id: 'H',
-    title: 'non definito nel piano',
-    sides: [{ label: 'H', overrides: {}, notMeasurable: 'non definito nel piano: nessuna variante eseguita' }],
+    title: 'T2_R',
+    sides: [
+      { label: '2.8 (attuale)', overrides: {} },
+      { label: '3.5', overrides: { T2_R: 3.5 } },
+    ],
   },
 ];
 

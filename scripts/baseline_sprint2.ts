@@ -394,6 +394,8 @@ export function buildDataset(
 // ------------------------------------------------------------------ varianti --
 export type ParamKey =
   | 'T1_R'
+  | 'T2_R'
+  | 'ADX_MIN_TREND_EU'
   | 'MIN_SCORE_EU'
   | 'MIN_SCORE_US'
   | 'MIN_RVOL_EU'
@@ -415,6 +417,7 @@ export function applyOverrides(overrides: Overrides): () => void {
   const params = DEFAULT_SYSTEM_PARAMETERS as unknown as Record<string, unknown>;
   const mirror: Partial<Record<ParamKey, string>> = {
     T1_R: 'target1Multiplier',
+    T2_R: 'target2Multiplier',
     MIN_RVOL_EU: 'minRvolEurope',
     MIN_RVOL_US: 'minRvolUSA',
   };
@@ -639,10 +642,15 @@ async function main(): Promise<void> {
   const days = Number(arg('days', '20'));
   const stepMin = Number(arg('step', '15'));
   const refresh = hasFlag('refresh');
+  // --symbols=A,B,C limita il paniere (default: i 4 simboli di confronto).
+  const SYMBOLS = arg('symbols', BASELINE_SYMBOLS.join(','))
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 
   const seriesBySymbol = new Map<string, Series>();
   const errors: string[] = [];
-  for (const symbol of BASELINE_SYMBOLS) {
+  for (const symbol of SYMBOLS) {
     try {
       seriesBySymbol.set(symbol, await loadSeries(symbol, refresh));
     } catch (e) {
@@ -650,9 +658,9 @@ async function main(): Promise<void> {
     }
   }
 
-  const dataset = buildDataset(BASELINE_SYMBOLS, seriesBySymbol, days, stepMin);
+  const dataset = buildDataset(SYMBOLS, seriesBySymbol, days, stepMin);
   console.log(
-    `Baseline Sprint 2 | simboli ${BASELINE_SYMBOLS.length} | ${days} sedute | passo ${stepMin} min | punti di decisione ${dataset.points.length}`
+    `Baseline Sprint 2 | simboli ${SYMBOLS.length} | ${days} sedute | passo ${stepMin} min | punti di decisione ${dataset.points.length}`
   );
   for (const note of [...dataset.missing, ...errors]) console.log(`  nota: ${note}`);
 
@@ -660,7 +668,7 @@ async function main(): Promise<void> {
   const rows = runEngine(dataset);
   restore();
   console.log(`\nSimbolo    Trades  Return%   Sharpe  MaxDD%  WinRate%  ProfitFactor  SommaR`);
-  for (const symbol of BASELINE_SYMBOLS) {
+  for (const symbol of SYMBOLS) {
     const m = metrics(rows.filter((r) => r.symbol === symbol));
     const fmt = (v: number | null, digits = 2): string => (v === null ? 'n/d' : v.toFixed(digits));
     console.log(
@@ -685,8 +693,9 @@ async function main(): Promise<void> {
 
   if (all.trades === 0) {
     console.log(
-      '\nNota: nessun trade emesso con i parametri correnti. Il replay non ha catalizzatore/news (W_NEWS = 0) ' +
-        'e le soglie di score 60/70 filtrano tutto. Controllo del motore: --override=MIN_SCORE_EU=48,MIN_SCORE_US=58'
+      `\nNota: nessun trade emesso con i parametri correnti (MIN_SCORE ${TRADING_PARAMS.MIN_SCORE_EU}/${TRADING_PARAMS.MIN_SCORE_US}). ` +
+        'Il replay non ha catalizzatore/news, quindi i punteggi sono piu bassi del live. ' +
+        'Controllo del motore: --override=MIN_SCORE_EU=48,MIN_SCORE_US=58'
     );
   }
 
