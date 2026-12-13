@@ -57,8 +57,8 @@ const baseQuote = (over: Partial<RawQuoteData> = {}): RawQuoteData => ({
 });
 
 describe('VWAP scoring - pesi e parametri (IPOTESI)', () => {
-  it('T1: VWAP_SCORE_WEIGHT = 10 (10% del tetto 100), gate on, banda neutra e soglia volume attive', () => {
-    assert.strictEqual(TRADING_PARAMS.VWAP_SCORE_WEIGHT, 10);
+  it('T1: VWAP_SCORE_WEIGHT = 15, gate on, banda neutra e soglia volume attive', () => {
+    assert.strictEqual(TRADING_PARAMS.VWAP_SCORE_WEIGHT, 15);
     assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, true);
     assert.strictEqual(TRADING_PARAMS.VWAP_NEUTRAL_BAND_ATR, 0.1);
     assert.strictEqual(TRADING_PARAMS.VWAP_MIN_VOLUME_RATIO, 1.5);
@@ -68,9 +68,9 @@ describe('VWAP scoring - pesi e parametri (IPOTESI)', () => {
 describe('VWAP scoring - contributo per stato', () => {
   it('T2: ABOVE con volume confermato -> W pieno (contributo mai negativo)', () => {
     const c = calculateVwapScoreContribution(state({ state: 'ABOVE', distAtr: 0.5 }), 'LONG');
-    assert.strictEqual(c.score, +10);
+    assert.strictEqual(c.score, +W);
     assert.strictEqual(c.state, 'ABOVE');
-    assert.ok(c.detail.startsWith('VWAP: ABOVE | dist 0.50 ATR | vol 2.10x | contributo 10/10'), c.detail);
+    assert.ok(c.detail.startsWith('VWAP: ABOVE | dist 0.50 ATR | vol 2.10x | contributo 15/15'), c.detail);
   });
 
   it('T3: ABOVE con distAtr oltre 1 ATR -> cap a +W', () => {
@@ -80,12 +80,12 @@ describe('VWAP scoring - contributo per stato', () => {
 
   it('T4: RECLAIM con volume confermato -> W pieno', () => {
     const c = calculateVwapScoreContribution(state({ state: 'RECLAIM', distAtr: 0.4 }), 'LONG');
-    assert.strictEqual(c.score, +10);
+    assert.strictEqual(c.score, +W);
   });
 
   it('T5: PULLBACK con volume confermato -> W pieno', () => {
     const c = calculateVwapScoreContribution(state({ state: 'PULLBACK', distAtr: 0.6 }), 'LONG');
-    assert.strictEqual(c.score, +10);
+    assert.strictEqual(c.score, +W);
   });
 
   it('T6: BELOW/REJECT con volume confermato -> 0 per long (con veto), +W per short', () => {
@@ -104,14 +104,14 @@ describe('VWAP scoring - contributo per stato', () => {
     const c = calculateVwapScoreContribution(state({ state: 'ABOVE', distAtr: 0.05 }), 'LONG');
     assert.strictEqual(c.score, 0);
     assert.strictEqual(c.state, 'NEUTRAL');
-    assert.ok(c.detail.startsWith('VWAP: NEUTRAL | dist 0.05 ATR | vol 2.10x | contributo 0/10'), c.detail);
+    assert.ok(c.detail.startsWith('VWAP: NEUTRAL | dist 0.05 ATR | vol 2.10x | contributo 0/15'), c.detail);
   });
 
   it('T8: volume non confermato (< 1.5x) -> UNCONFIRMED, 0 punti e riga presente', () => {
     const c = calculateVwapScoreContribution(state({ state: 'ABOVE', volumeRatio: 1.2 }), 'LONG');
     assert.strictEqual(c.score, 0);
     assert.strictEqual(c.state, 'UNCONFIRMED');
-    assert.ok(c.detail.startsWith('VWAP: UNCONFIRMED | dist 0.50 ATR | vol 1.20x | contributo 0/10'), c.detail);
+    assert.ok(c.detail.startsWith('VWAP: UNCONFIRMED | dist 0.50 ATR | vol 1.20x | contributo 0/15'), c.detail);
   });
 
   it('T9: UNKNOWN -> contributo 0 e riga con il flag', () => {
@@ -121,7 +121,7 @@ describe('VWAP scoring - contributo per stato', () => {
     );
     assert.strictEqual(c.score, 0);
     assert.strictEqual(c.state, 'UNKNOWN');
-    assert.strictEqual(c.detail, 'VWAP: UNKNOWN (AFTER_HOURS) | contributo 0/10');
+    assert.strictEqual(c.detail, 'VWAP: UNKNOWN (AFTER_HOURS) | contributo 0/15');
   });
 
   it('T10: stato contrario in finestra di apertura -> 0 punti e veto', () => {
@@ -142,7 +142,7 @@ describe('VWAP scoring - integrazione nel breakdown', () => {
       null
     );
     assert.strictEqual(score.vwapScore, 0);
-    assert.ok(score.vwapLine?.startsWith('VWAP: UNKNOWN (AFTER_HOURS) | contributo 0/10'), score.vwapLine);
+    assert.ok(score.vwapLine?.startsWith('VWAP: UNKNOWN (AFTER_HOURS) | contributo 0/15'), score.vwapLine);
     assert.ok(score.details.includes(score.vwapLine!));
 
     const sum =
@@ -170,7 +170,7 @@ describe('VWAP scoring - integrazione nel breakdown', () => {
       0.30,
       null
     );
-    assert.strictEqual(score.vwapScore, +10);
+    assert.strictEqual(score.vwapScore, +W);
     assert.ok(score.vwapLine?.includes('VWAP: ABOVE'), score.vwapLine);
     assert.ok(score.details.some((d) => d.startsWith('VWAP: ABOVE | dist 0.50 ATR')));
   });
@@ -196,16 +196,16 @@ describe('VWAP scoring - integrazione nel breakdown', () => {
     );
   });
 
-  it('T14: ranking -> ABOVE confermato batte un candidato identico con BELOW confermato', () => {
+  it('T14: ranking -> con VWAP_HARD_GATE attivo il candidato contrario viene scartato', () => {
     const above = baseQuote({ ticker: 'AAA', vwapState: state({ state: 'ABOVE', distAtr: 0.8 }) });
-    // Volume non confermato: nessun veto, contributo 0 (il candidato resta in classifica)
     const below = baseQuote({
       ticker: 'BBB',
       vwapState: state({ state: 'BELOW', distAtr: -0.8, volumeRatio: 0.4 }),
     });
+    assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, true);
     const ranked = rankMarketCandidates([below, above], 'US', 0.30);
+    assert.strictEqual(ranked.length, 1);
     assert.strictEqual(ranked[0].quote.ticker, 'AAA');
-    assert.ok((ranked[0].score.total ?? 0) > (ranked[1].score.total ?? 0));
   });
 });
 

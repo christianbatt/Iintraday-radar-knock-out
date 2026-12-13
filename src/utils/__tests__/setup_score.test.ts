@@ -121,8 +121,8 @@ const shortQuote = (over: Partial<RawQuoteData> = {}): RawQuoteData => ({
   ...over,
 });
 
-describe('Setup score - pesi a 100 (IPOTESI)', () => {
-  it('S1: la somma dei pesi W_* e esattamente 100', () => {
+describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
+  it('S1: la somma dei pesi W_* e 102 (news a 0), il totale resta limitato a 100', () => {
     const sum =
       P.W_GAP +
       P.W_RVOL +
@@ -138,7 +138,8 @@ describe('Setup score - pesi a 100 (IPOTESI)', () => {
       P.W_PSAR +
       P.W_RSI +
       P.W_TREND;
-    assert.strictEqual(sum, 100, `somma pesi = ${sum}`);
+    assert.strictEqual(P.W_NEWS, 0, 'W_NEWS deve essere 0: nessun feed notizie reale');
+    assert.strictEqual(sum, 102, `somma pesi = ${sum}`);
   });
 
   it('S2: SCORE_MAX_COMPONENTS coerente con i pesi e tetto 100', () => {
@@ -159,18 +160,18 @@ describe('Setup score - pesi a 100 (IPOTESI)', () => {
     assert.strictEqual(P.VWAP_SCORE_WEIGHT, P.W_VWAP);
   });
 
-  it('S3: tutti i componenti al massimo -> total 100, nessun veto', () => {
+  it('S3: tutti i componenti al massimo -> raw 102 tagliato a total 100, nessun veto', () => {
     const score = calculateCandidateScore(longQuote(), 0.5, 15);
     const expected: Record<string, number> = {
-      gap: 12,
-      rvol: 14,
-      vwap: 10,
+      gap: 15,
+      rvol: 18,
+      vwap: 15,
       supertrend: 12,
       adx: 7,
       stochRsi: 9,
       levels: 6,
       futures: 12,
-      news: 10,
+      news: 0,
       orderFlow: 8,
       liquidity: 0,
       psar: 0,
@@ -178,7 +179,7 @@ describe('Setup score - pesi a 100 (IPOTESI)', () => {
       trend: 0,
     };
     assert.deepStrictEqual(score.scoreBreakdown, expected);
-    assert.strictEqual(score.rawTotal, 100);
+    assert.strictEqual(score.rawTotal, 102);
     assert.strictEqual(score.total, 100);
     assert.strictEqual(score.veto, null);
   });
@@ -199,7 +200,7 @@ describe('Setup score - pesi a 100 (IPOTESI)', () => {
     assert.strictEqual(score.total, 100);
     assert.strictEqual(score.veto, null);
     assert.ok(score.details.some((d) => d.startsWith('Supertrend 5m: SHORT')));
-    assert.ok((score.vwapScore ?? 0) === 10);
+    assert.ok((score.vwapScore ?? 0) === 15);
   });
 });
 
@@ -213,14 +214,14 @@ describe('Setup score - dati assenti e conversioni', () => {
   });
 
   it('S7: conversione proporzionale legacy -> nuovo peso', () => {
-    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 12);
-    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 10);
-    assert.strictEqual(scaleComponentToWeight(25, P.W_RVOL, 25), 14);
+    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 15);
+    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 12);
+    assert.strictEqual(scaleComponentToWeight(25, P.W_RVOL, 25), 18);
     assert.strictEqual(scaleComponentToWeight(10, P.W_LEVELS, 10), 6);
     assert.strictEqual(scaleComponentToWeight(20, P.W_FUTURES, 20), 12);
     assert.strictEqual(scaleComponentToWeight(12, P.W_FUTURES, 20), 7);
     assert.strictEqual(scaleComponentToWeight(4, P.W_FUTURES, 20), 2);
-    assert.strictEqual(scaleComponentToWeight(15, P.W_NEWS, 15), 10);
+    assert.strictEqual(scaleComponentToWeight(15, P.W_NEWS, 15), 0);
     assert.strictEqual(scaleComponentToWeight(10, P.W_ORDER_FLOW, 10), 8);
     assert.strictEqual(scaleComponentToWeight(-10, P.W_ORDER_FLOW, 10), -8);
     assert.strictEqual(scaleComponentToWeight(-6, P.W_ORDER_FLOW, 10), -5);

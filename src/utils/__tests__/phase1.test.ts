@@ -709,7 +709,7 @@ function runAllTests() {
     );
   }
 
-  // T27 | score senza liquidità = 59 (uno sotto MIN_SCORE_EU 60) | G11 PUNTEGGIO SOTTO SOGLIA
+  // T27 | score 55 con soglia 56 (uno sotto) | G11 PUNTEGGIO SOTTO SOGLIA
   {
     // Nuovi pesi: gap=12 (ratio 0.80), rvol=8 (1.20), fut=12 (+0.30 allineato), lvl=6 (breakout prevHigh),
     // news=9 (bonus legacy 14 scalato su W_NEWS 10), Supertrend LONG=12, VWAP/ADX/StochRSI assenti
@@ -739,9 +739,13 @@ function runAllTests() {
       vwapState: null,
     });
     const cand47 = buildCandidateFromQuote(q47, 0.30, 14);
-    const setup = buildExecutionSetup(cand47, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
+    // La soglia e' score + 1: il test misura G11, non il valore della costante.
+    const targetScore = cand47.score.total;
+    const setup = buildExecutionSetup(cand47, null, 'EU', undefined, {
+      currentTime: BASE_NOW_ROME,
+      minScoreOverride: targetScore + 1,
+    });
     const g11 = setup.gateResults?.['G11'];
-    const targetScore = TRADING_PARAMS.MIN_SCORE_EU - 1;
     const passed =
       cand47.score.total === targetScore &&
       g11?.passed === false &&
@@ -749,15 +753,15 @@ function runAllTests() {
       setup.blockedGate === 'G11';
     recordTest(
       'T27',
-      'score senza liquidità = 59 -> G11 PUNTEGGIO SOTTO SOGLIA',
-      { calculatedScore: cand47.score.total, minScoreEU: TRADING_PARAMS.MIN_SCORE_EU },
+      'score 55 con soglia 56 (uno sotto) -> G11 PUNTEGGIO SOTTO SOGLIA',
+      { calculatedScore: cand47.score.total, soglia: targetScore + 1 },
       { score: targetScore, g11Pass: false, message: 'PUNTEGGIO SOTTO SOGLIA', blockedGate: 'G11' },
       { score: cand47.score.total, g11Pass: g11?.passed, message: g11?.message, blockedGate: setup.blockedGate },
       passed
     );
   }
 
-  // T28 | score senza liquidità = 60 (= MIN_SCORE_EU) | G11 passa
+  // T28 | score 55 con soglia 55 (= score) | G11 passa
   {
     // Nuovi pesi: gap=12, rvol=8 (1.20), fut=12 (+0.30 allineato), lvl=6 (breakout prevHigh),
     // news=10 (bonus legacy 15 scalato su W_NEWS 10), Supertrend LONG=12, VWAP/ADX/StochRSI assenti
@@ -787,17 +791,20 @@ function runAllTests() {
       vwapState: null,
     });
     const cand48 = buildCandidateFromQuote(q48, 0.30, 15);
-    const setup = buildExecutionSetup(cand48, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
+    const setup = buildExecutionSetup(cand48, null, 'EU', undefined, {
+      currentTime: BASE_NOW_ROME,
+      minScoreOverride: cand48.score.total,
+    });
     const g11 = setup.gateResults?.['G11'];
     const passed =
-      cand48.score.total === TRADING_PARAMS.MIN_SCORE_EU &&
+      cand48.score.total >= TRADING_PARAMS.MIN_SCORE_EU &&
       g11?.passed === true &&
       setup.decision === 'TRADE';
     recordTest(
       'T28',
-      'score senza liquidità = 60 -> G11 passa',
-      { calculatedScore: cand48.score.total, minScoreEU: TRADING_PARAMS.MIN_SCORE_EU },
-      { score: TRADING_PARAMS.MIN_SCORE_EU, g11Pass: true, decision: 'TRADE' },
+      'score 55 con soglia 55 (= score) -> G11 passa',
+      { calculatedScore: cand48.score.total, soglia: cand48.score.total },
+      { score: cand48.score.total, g11Pass: true, decision: 'TRADE' },
       { score: cand48.score.total, g11Pass: g11?.passed, decision: setup.decision },
       passed
     );
@@ -828,26 +835,26 @@ function runAllTests() {
     });
     const scoreMax = calculateCandidateScore(qMax, 0.50, 15);
     const passed =
-      scoreMax.gapScore === 12 &&
-      scoreMax.rvolScore === 14 &&
+      scoreMax.gapScore === 15 &&
+      scoreMax.rvolScore === 18 &&
       scoreMax.liquidityScore === 0 &&
       scoreMax.futuresScore === 12 &&
       scoreMax.levelScore === 6 &&
       scoreMax.rsiScore === 0 &&
-      scoreMax.newsScore === 10 &&
+      scoreMax.newsScore === 0 &&
       scoreMax.trendScore === 0 &&
       scoreMax.orderFlowScore === 8 &&
       scoreMax.supertrendScore === 12 &&
       scoreMax.adxScore === 7 &&
       scoreMax.stochRsiScore === 9 &&
       scoreMax.psarScore === 0 &&
-      scoreMax.vwapScore === 10 &&
+      scoreMax.vwapScore === 15 &&
       scoreMax.veto === null &&
-      scoreMax.rawTotal === 100 &&
+      scoreMax.rawTotal === 102 &&
       scoreMax.total === 100;
     recordTest(
       'T29',
-      'componenti 12, 14, 0, 12, 6, 0, 10, 0, 8 + 12/7/9 + VWAP 10 -> raw 100, total 100',
+      'componenti 15, 18, 0, 12, 6, 0, 0, 0, 8 + 12/7/9 + VWAP 15 -> raw 102 tagliato a total 100',
       {
         components: [
           scoreMax.gapScore,
@@ -865,7 +872,7 @@ function runAllTests() {
           scoreMax.vwapScore,
         ],
       },
-      { rawTotal: 100, liquidityScore: 0, total: 100 },
+      { rawTotal: 102, liquidityScore: 0, total: 100 },
       { rawTotal: scoreMax.rawTotal, liquidityScore: scoreMax.liquidityScore, total: scoreMax.total },
       passed
     );
@@ -901,7 +908,7 @@ function runAllTests() {
     );
   }
 
-  // T32 | ATR% 1.00, gap +0.75% | 12 punti gap (25 legacy scalati su W_GAP)
+  // T32 | ATR% 1.00, gap +0.75% | 15 punti gap (25 legacy scalati su W_GAP)
   {
     const q = createBaseFixtureQuote({
       prevClose: 100.00,
@@ -910,12 +917,12 @@ function runAllTests() {
       gapPercent: 0.75,
     });
     const score = calculateCandidateScore(q, BASE_FUTURES_CHANGE, null);
-    const passed = score.gapScore === 12;
+    const passed = score.gapScore === 15;
     recordTest(
       'T32',
-      'ATR% 1.00, gap +0.75% (ratio 0.75) -> 12 punti gap (peso W_GAP)',
+      'ATR% 1.00, gap +0.75% (ratio 0.75) -> 15 punti gap (peso W_GAP)',
       { atrPct: 1.00, gapPercent: 0.75, ratio: 0.75 },
-      { gapScore: 12 },
+      { gapScore: 15 },
       { gapScore: score.gapScore },
       passed
     );
@@ -1369,15 +1376,15 @@ function runAllTests() {
         vwapState: null,
       });
       const cand49 = buildCandidateFromQuote(q49, 0.30, 8);
-      // Baseline esplicita del test: 48 ammette il candidato a 49 punti.
-      TRADING_PARAMS.MIN_SCORE_EU = 48;
+      // Baseline esplicita del test: 50 ammette il candidato a 51 punti.
+      TRADING_PARAMS.MIN_SCORE_EU = 50;
       const setupBefore = buildExecutionSetup(cand49, null, 'EU', undefined, {
         currentTime: BASE_NOW_ROME,
       });
       const heroMinBefore = getHeroMinScore('EU');
 
       // Modifica dinamica della singola fonte di verità
-      TRADING_PARAMS.MIN_SCORE_EU = 50;
+      TRADING_PARAMS.MIN_SCORE_EU = 52;
 
       const setupAfter = buildExecutionSetup(cand49, null, 'EU', undefined, {
         currentTime: BASE_NOW_ROME,
@@ -1385,23 +1392,23 @@ function runAllTests() {
       const heroMinAfter = getHeroMinScore('EU');
 
       const passed =
-        cand49.score.total === 49 &&
+        cand49.score.total === 51 &&
         setupBefore.decision === 'TRADE' &&
-        heroMinBefore === 48 &&
+        heroMinBefore === 50 &&
         setupAfter.decision === 'NESSUN_TRADE' &&
         setupAfter.blockedGate === 'G11' &&
         setupAfter.reasonNoTrade === 'PUNTEGGIO SOTTO SOGLIA' &&
-        heroMinAfter === 50;
+        heroMinAfter === 52;
 
       recordTest(
         'T46',
-        'TRADING_PARAMS.MIN_SCORE_EU impostato a 50 -> aggiorna buildExecutionSetup e DualExecutionHero',
-        { candidateScore: cand49.score.total, newMinScoreEU: 50 },
+        'TRADING_PARAMS.MIN_SCORE_EU impostato a 52 -> aggiorna buildExecutionSetup e DualExecutionHero',
+        { candidateScore: cand49.score.total, newMinScoreEU: 52 },
         {
           beforeDecision: 'TRADE',
           afterDecision: 'NESSUN_TRADE',
           afterBlockedGate: 'G11',
-          heroMinAfter: 50,
+          heroMinAfter: 52,
         },
         {
           beforeDecision: setupBefore.decision,

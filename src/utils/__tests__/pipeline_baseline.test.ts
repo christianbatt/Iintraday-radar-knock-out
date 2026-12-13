@@ -62,12 +62,12 @@ const AGED = read('pipeline_snapshot_aged.json');
 // (marketTs fresco: G13 passa in entrambe le modalita'), mentre sulla fixture
 // aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
 // senza override segue BASELINE_ON / BASELINE_ON_AGED.
-// Rigenerati il 13/12/2026 (Sprint 2): VWAP_HARD_GATE = true e rimozione dei
-// gate inerti G1, G3, G5, G6 cambiano l'output canonico dell'harness.
-// Valori precedenti: 3ea7044a... (normale) e 728e93d2... (aged).
-const BASELINE_OFF = 'e347eb9cfd6bfdfde7312760d545c5196744ccec0e91eaf10c3728958e171d9b';
-const BASELINE_ON = 'e347eb9cfd6bfdfde7312760d545c5196744ccec0e91eaf10c3728958e171d9b';
-const BASELINE_ON_AGED = '518699d3cdad67d121cd86aec3b1b0c2d5f7ce23d5be702fe8db59b2c8bfd8dc';
+// Rigenerati il 13/12/2026 (Sprint 3): nuovi pesi dello score (W_NEWS 0,
+// W_GAP 15, W_RVOL 18, W_VWAP 15) e MIN_SCORE 52/62 cambiano l'output
+// canonico dell'harness. Valori Sprint 2: e347eb9c... (normale) e 518699d3... (aged).
+const BASELINE_OFF = 'f3387f99e62c9938645dc3be03d730b79c109452895180617217b7ce88157ae0';
+const BASELINE_ON = 'f3387f99e62c9938645dc3be03d730b79c109452895180617217b7ce88157ae0';
+const BASELINE_ON_AGED = '1b3db7baad23660d53c4d03ccad06dd9b769aef09b2749830893c8dc6b10c8c1';
 
 function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
   return canonical(

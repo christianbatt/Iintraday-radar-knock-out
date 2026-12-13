@@ -246,8 +246,8 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   RVOL_USA_MULTIPLIER: 1.35,
 
   // Soglie Minime di Punteggio per Mercato (Unica Fonte di Verità)
-  MIN_SCORE_EU: 60, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
-  MIN_SCORE_US: 70, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
+  MIN_SCORE_EU: 52, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
+  MIN_SCORE_US: 62, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
 
   // Banda di Neutralità Futures Benchmark
   FUT_NEUTRAL_BAND: 0.15, // Percentuale futures considerata neutrale (|chg| <= 0.15% -> 12pt)
@@ -288,16 +288,16 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   ORDER_FLOW_STRONG_PCT: 58,
   ORDER_FLOW_MOD_PCT: 53,
   SCORE_MAX_COMPONENTS: {
-    GAP: 12,
-    RVOL: 14,
+    GAP: 15,
+    RVOL: 18,
     LIQUIDITY: 0,
     FUTURES: 12,
     LEVELS: 6,
     RSI: 0,
-    NEWS: 10,
+    NEWS: 0,
     TREND: 0,
     ORDER_FLOW: 8,
-    VWAP: 10,
+    VWAP: 15,
     SUPERTREND: 12,
     ADX: 7,
     STOCH_RSI: 9,
@@ -347,16 +347,18 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   WARMUP_INCOMPLETE: 'WARMUP_INCOMPLETE',
   VWAP_VETO_ENABLED: true,
 
-  // Pesi dello score: somma esattamente 100 (test dedicato)
-  W_GAP: 12,
-  W_RVOL: 14,
-  W_VWAP: 10,
+  // Pesi dello score (Sprint 3, Decisione 1): news a 0 finche' il feed notizie
+  // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 102 e il
+  // totale resta limitato da SCORE_MAX_COMPONENTS.CAPPED_MAX = 100.
+  W_GAP: 15,
+  W_RVOL: 18,
+  W_VWAP: 15,
   W_SUPERTREND: 12,
   W_ADX: 7,
   W_STOCH_RSI: 9,
   W_LEVELS: 6,
   W_FUTURES: 12,
-  W_NEWS: 10,
+  W_NEWS: 0,
   W_ORDER_FLOW: 8,
   W_LIQUIDITY: 0,
   W_PSAR: 0,
@@ -366,7 +368,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   // VWAP di sessione (contributo separato nello score + contesto per l'AI)
   // IPOTESI: 10 = 10% del punteggio massimo totale (CAPPED_MAX 100 ricavato dal codice: 0.10 * 100 = 10).
   // Il contributo VWAP e' quindi al massimo +/-10 punti su una scala 0..100. DA VALIDARE empiricamente.
-  VWAP_SCORE_WEIGHT: 10,
+  VWAP_SCORE_WEIGHT: 15,
   VWAP_NEUTRAL_BAND_ATR: 0.1, // IPOTESI: |distAtr| < 0.1 = NEUTRAL (nessun contributo)
   VWAP_MIN_VOLUME_RATIO: 1.5, // IPOTESI: volume confermato solo se barra 5m >= 1.5x media 5m
   VWAP_AFTER_HOURS_VOL_RATIO: 0.1, // IPOTESI: volume barra < 10% della media di sessione = barra illiquida (after-market) -> stato UNKNOWN
