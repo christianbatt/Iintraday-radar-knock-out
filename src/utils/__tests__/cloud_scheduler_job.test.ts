@@ -49,6 +49,11 @@ const NEWS_DIAGNOSE_SCRIPT_PATH = path.join(
   'scripts',
   'diagnose_cloud_scheduler_news.sh'
 );
+const NEWS_CHECK_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'run_news_check.sh'
+);
 /** JSON minimo di `gcloud run services describe`: solo env del primo container. */
 function serviceJson(env: Array<{ name: string; value: string }>): string {
   return JSON.stringify({ spec: { template: { spec: { containers: [{ env }] } } } });
@@ -122,7 +127,11 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '  "secrets describe"*) exit "${FAKE_SECRET_DESCRIBE_EXIT:-0}";;',
     // Servizio Cloud Run: nome/URL per la ricerca da APP_URL e JSON per l'env.
     '  "run services list") printf "%s\\t%s\\n" "${FAKE_SERVICE_NAME:-svc}" "${FAKE_SERVICE_URL:-https://svc.run.app}"; exit 0;;',
-    '  "run services describe") printf "%s" "${FAKE_SERVICE_JSON:-}"; exit 0;;',
+    // Con `--format=value(status.url)` la stessa finta risponde con l'URL:
+    // è così che lo script del controllo ricava APP_URL da SERVICE.
+    '  "run services describe")',
+    '    if [[ "$*" == *"status.url"* ]]; then printf "%s" "${FAKE_SERVICE_RESOLVED_URL-https://svc.run.app}"; exit 0; fi',
+    '    printf "%s" "${FAKE_SERVICE_JSON:-}"; exit 0;;',
     // `create`/`update` lasciano un segno: da lì in poi il job esiste davvero.
     '  "scheduler jobs create"* | "scheduler jobs update"*) touch "$FAKE_LOG.job"; exit 0;;',
     '  "scheduler jobs describe")',
@@ -1382,4 +1391,129 @@ test('job scheduler: nessun deploy o CI lo crea, resta spento finché non lo si 
   );
   const server = fs.readFileSync(path.join(process.cwd(), 'server.ts'), 'utf8');
   assert.ok(!server.includes('scheduler jobs create'), "l'avvio del server non crea il job");
+});
+
+test('controllo reale notizie: senza APP_URL e senza SERVICE si ferma prima del job', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-check-'));
+  const logPath = path.join(dir, 'news_job_check.log');
+  try {
+    const run = runScript(NEWS_CHECK_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      LOG_FILE: logPath,
+      RUN_WAIT_SECONDS: '0',
+    });
+
+    assert.notEqual(run.status, 0, 'senza URL il controllo non può girare');
+    assert.match(run.stdout, /manca APP_URL e manca SERVICE/);
+    assert.match(run.stdout, /SERVICE=nome-servizio/);
+    assert.ok(
+      !run.calls.some((line) => line.includes('scheduler jobs create')),
+      'nessun job creato con un URL indovinato'
+    );
+    assert.ok(
+      !run.calls.some((line) => line.includes('run services list')),
+      'nessun servizio preso dalla lista (niente head -1)'
+    );
+    assert.match(fs.readFileSync(logPath, 'utf8'), /manca APP_URL e manca SERVICE/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('controllo reale notizie: un SERVICE senza URL si ferma con un messaggio', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-check-'));
+  const logPath = path.join(dir, 'news_job_check.log');
+  try {
+    const run = runScript(NEWS_CHECK_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      SERVICE: 'svc',
+      LOG_FILE: logPath,
+      RUN_WAIT_SECONDS: '0',
+      // Servizio inesistente nella regione: `describe` non dà nessun URL.
+      FAKE_SERVICE_RESOLVED_URL: '',
+    });
+
+    assert.notEqual(run.status, 0);
+    assert.match(run.stdout, /APP_URL non impostata: la ricavo dal servizio svc/);
+    assert.match(run.stdout, /non ha restituito un URL/);
+    assert.ok(
+      !run.calls.some((line) => line.includes('scheduler jobs create')),
+      'senza URL non si crea il job'
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('controllo reale notizie: con SERVICE ricava APP_URL e fa i quattro passi in un log', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-check-'));
+  const logPath = path.join(dir, 'news_job_check.log');
+  try {
+    const run = runScript(NEWS_CHECK_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      SERVICE: 'svc',
+      LOG_FILE: logPath,
+      RUN_WAIT_SECONDS: '0',
+      FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+      FAKE_SERVICE_JSON: serviceJson([
+        { name: 'NEWS_INGEST', value: '1' },
+        { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+      ]),
+      FAKE_STATUS_BODY: JSON.stringify({ ingestEnabled: true }),
+      FAKE_FEED_BODY: JSON.stringify({ generatedAtMs: 1, tickers: [] }),
+    });
+
+    assert.equal(run.status, 0, 'i quattro passi riescono');
+    assert.match(run.stdout, /APP_URL risolta: https:\/\/svc\.run\.app/);
+    assert.match(run.stdout, /== 1\/4 — crea o aggiorna il job news-refresh ==/);
+    assert.match(run.stdout, /passo 1: exit 0/);
+    assert.match(run.stdout, /== 2\/4 — giro manuale ==/);
+    assert.match(run.stdout, /passo 2: exit 0/);
+    assert.match(run.stdout, /== 3\/4 — stato del job ==/);
+    assert.match(run.stdout, /schedule: \*\/5 7-22 \* \* 1-5/);
+    assert.match(run.stdout, /uri: https:\/\/svc\.run\.app\/api\/news\/refresh/);
+    assert.match(run.stdout, /== 4\/4 — diagnostica completa/);
+    assert.match(run.stdout, /== Giro notizie ==/, 'la diagnostica viene eseguita davvero');
+    assert.ok(
+      run.calls.some((line) => line.startsWith('gcloud scheduler jobs run news-refresh')),
+      'il giro manuale parte'
+    );
+    assert.ok(
+      run.calls.some((line) => line.startsWith('gcloud run services describe svc')),
+      'APP_URL arriva dal servizio dichiarato'
+    );
+    assert.ok(!run.stdout.includes('fake-key-123'), 'la chiave non finisce nel log');
+    assert.ok(!/command not found/.test(run.stdout), 'nessuna variabile scambiata per un comando');
+
+    // Un solo log: quello che si vede a schermo è quello che resta nel file.
+    assert.equal(fs.readFileSync(logPath, 'utf8'), run.stdout);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('controllo reale notizie: con APP_URL non cerca nessun servizio', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-check-'));
+  const logPath = path.join(dir, 'news_job_check.log');
+  try {
+    const run = runScript(NEWS_CHECK_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      LOG_FILE: logPath,
+      RUN_WAIT_SECONDS: '0',
+      FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+      FAKE_SERVICE_JSON: serviceJson([
+        { name: 'NEWS_INGEST', value: '1' },
+        { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+      ]),
+      FAKE_STATUS_BODY: JSON.stringify({ ingestEnabled: true }),
+      FAKE_FEED_BODY: JSON.stringify({ generatedAtMs: 1, tickers: [] }),
+    });
+
+    assert.equal(run.status, 0);
+    assert.ok(!/APP_URL risolta/.test(run.stdout), 'APP_URL data non viene riscritta');
+    assert.match(run.stdout, /== 4\/4 — diagnostica completa/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -446,6 +446,7 @@ describe('job notizie — definizione e script', () => {
       'scripts/diagnose_news_feed.sh',
       'scripts/diagnose_cloud_scheduler_news.sh',
       'scripts/diagnose_news_all.sh',
+      'scripts/run_news_check.sh',
     ]) {
       const out = spawnSync('bash', ['-n', script], { encoding: 'utf8' });
       assert.equal(out.status, 0, `${script}: ${out.stderr}`);
