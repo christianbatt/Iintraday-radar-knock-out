@@ -34,6 +34,11 @@ const NEWS_CREATE_SCRIPT_PATH = path.join(
   'scripts',
   'create_cloud_scheduler_news.sh'
 );
+const NEWS_FEED_SCRIPT_PATH = path.join(
+  process.cwd(),
+  'scripts',
+  'diagnose_news_feed.sh'
+);
 const NEWS_ALL_SCRIPT_PATH = path.join(
   process.cwd(),
   'scripts',
@@ -948,6 +953,53 @@ test('diagnostica notizie: un esito a 0 non viene segnalato come fallito', () =>
   });
   assert.ok(!/è fallito/.test(run.stdout), 'un esito 0 non è un fallimento');
   assert.match(run.stdout, /job, flag e chiave risultano a posto/);
+});
+
+test('diagnostica feed: con APP_URL l\'ultimo giro arriva dal servizio', () => {
+  const run = runScript(NEWS_FEED_SCRIPT_PATH, {
+    APP_URL: 'https://svc.run.app',
+    CADENCE_MIN: '5',
+    HEARTBEAT: path.join(os.tmpdir(), 'heartbeat-assente.json'),
+    FAKE_STATUS_BODY: JSON.stringify({
+      generatedAtMs: 1,
+      ingestEnabled: true,
+      lastRun: {
+        atMs: Date.parse('2026-12-13T00:00:00.000Z'),
+        ageMs: 40 * 60_000,
+        staleMs: 15 * 60_000,
+        source: 'store',
+      },
+      hourly: {
+        used: 1,
+        limit: 12,
+        remaining: 11,
+        windowMs: 3_600_000,
+        resetsAtMs: null,
+        source: 'shared',
+      },
+    }),
+  });
+
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /ultimo giro \(servizio\): 2026-12-13T00:00:00\.000Z \(40 min fa, archivio condiviso\)/);
+  assert.match(run.stdout, /giri del servizio FERMI da 40 min \(soglia 15 min\)/);
+  assert.match(run.stdout, /quota oraria: 1\/12 chiamate AI/);
+  assert.equal(
+    run.calls.filter((line) => line.includes('/api/news/status')).length,
+    1,
+    'una sola lettura di /api/news/status: la stessa serve a giro e quota'
+  );
+});
+
+test('diagnostica feed: senza lastRun lo dice invece di inventarlo', () => {
+  const run = runScript(NEWS_FEED_SCRIPT_PATH, {
+    APP_URL: 'https://svc.run.app',
+    HEARTBEAT: path.join(os.tmpdir(), 'heartbeat-assente.json'),
+    FAKE_STATUS_BODY: JSON.stringify({ generatedAtMs: 1, ingestEnabled: true, hourly: null }),
+  });
+
+  assert.match(run.stdout, /ultimo giro \(servizio\): nessun giro registrato in archivio/);
+  assert.ok(!/min fa, archivio condiviso/.test(run.stdout));
 });
 
 test('diagnostica notizie: heartbeat fermo e quota AI chiusa entrano nel riepilogo', () => {

@@ -53,6 +53,60 @@ export const NEWS_HEARTBEAT_PATH = 'artifacts/news/heartbeat.json';
 /** Cadenza attesa dallo scheduler: la solita, con due giri di tolleranza. */
 export const NEWS_INGEST_CADENCE_MS = 5 * 60_000;
 export const NEWS_FEED_MAX_ITEMS = 40;
+/**
+ * Oltre questo silenzio il giro è da considerare fermo: tre cadenze saltate.
+ * Serve alla diagnostica per dire subito se il servizio ha smesso di girare.
+ */
+export const NEWS_LAST_RUN_STALE_MS = NEWS_INGEST_CADENCE_MS * 3;
+
+/**
+ * Ultimo giro visto dal servizio, non da un file locale. `store` è l'archivio
+ * condiviso: `updatedAtMs` di ogni scheda è l'istante dell'ultimo merge, quindi
+ * il massimo è l'ultimo giro che ha scritto qualcosa, visibile a tutte le
+ * istanze. `heartbeat` è il ripiego sul file dell'istanza quando l'archivio non
+ * risponde o è vuoto.
+ */
+export interface NewsLastRun {
+  atMs: number | null;
+  ageMs: number | null;
+  staleMs: number;
+  source: 'store' | 'heartbeat' | 'none';
+}
+
+export async function resolveNewsLastRun(input: {
+  store: NewsStorePort;
+  rootDir: string;
+  nowMs: number;
+  staleMs?: number;
+}): Promise<NewsLastRun> {
+  const staleMs = Math.max(1, input.staleMs ?? NEWS_LAST_RUN_STALE_MS);
+  let atMs: number | null = null;
+  let source: NewsLastRun['source'] = 'none';
+  try {
+    for (const doc of await input.store.loadAll()) {
+      if (!Number.isFinite(doc.updatedAtMs) || doc.updatedAtMs <= 0) continue;
+      if (atMs === null || doc.updatedAtMs > atMs) {
+        atMs = doc.updatedAtMs;
+        source = 'store';
+      }
+    }
+  } catch {
+    // Archivio non disponibile: si prova il file dell'istanza.
+  }
+  if (atMs === null) {
+    const beat = readNewsHeartbeat(input.rootDir);
+    if (beat) {
+      atMs = beat.runAtMs;
+      source = 'heartbeat';
+    }
+  }
+  return {
+    atMs,
+    ageMs: atMs === null ? null : Math.max(0, input.nowMs - atMs),
+    staleMs,
+    source,
+  };
+}
 
 export function isNewsIngestEnabled(
   env: Record<string, string | undefined> | undefined = process.env
@@ -460,20 +514,30 @@ export function registerNewsRoutes(
   // Diagnostica: la diagnostica servita dall'app deve poter leggere la quota
   // vera (store condiviso), che il file locale non conosce.
   app.get(NEWS_STATUS_PATH, (_req: MinimalRequest, res: MinimalResponse) => {
+    const generatedAtMs = now();
     const base = {
-      generatedAtMs: now(),
+      generatedAtMs,
       ingestEnabled: isNewsIngestEnabled(options.env),
     };
-    if (!options.hourlyUsage) {
-      res.json({ ...base, hourly: null });
-      return;
-    }
-    void options
-      .hourlyUsage()
-      .then((hourly) => res.json({ ...base, hourly }))
-      .catch((err: unknown) =>
-        res.json({ ...base, hourly: null, error: err instanceof Error ? err.message : String(err) })
-      );
+    void (async () => {
+      // L'ora dell'ultimo giro viene dall'archivio condiviso: un file locale
+      // direbbe solo se ha girato questa istanza.
+      const lastRun = await resolveNewsLastRun({
+        store: options.store,
+        rootDir: options.rootDir,
+        nowMs: generatedAtMs,
+      }).catch(() => null);
+      let hourly: NewsJobHourlyUsage | null = null;
+      let error: string | null = null;
+      if (options.hourlyUsage) {
+        try {
+          hourly = await options.hourlyUsage();
+        } catch (err) {
+          error = err instanceof Error ? err.message : String(err);
+        }
+      }
+      res.json({ ...base, lastRun, hourly, ...(error ? { error } : {}) });
+    })();
   });
 
   if (!isNewsIngestEnabled(options.env)) return { enabled: false };

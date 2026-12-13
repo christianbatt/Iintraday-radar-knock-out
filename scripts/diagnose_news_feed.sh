@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Diagnostica del feed notizie, in sola lettura.
 #
-# Risponde a tre domande:
-# 1. il giro notizie è partito e quando? (heartbeat, età rispetto alla cadenza)
+# Risponde a quattro domande:
+# 1. il giro notizie è partito e quando? Con `APP_URL` l'ora dell'ultimo giro
+#    arriva da `GET /api/news/status` (archivio condiviso, uguale per tutte le
+#    istanze); il file `artifacts/news/heartbeat.json` resta come dettaglio
+#    locale, perché su Cloud Run vive sul disco di una sola istanza.
 # 2. che cosa ha portato l'ultimo giro? (articoli, nuovi, confermati, classificati)
 # 3. quante notizie per ticker ci sono nel feed, e quanto è fresca la più recente?
 # 4. quanta quota oraria dell'AI ha consumato il job? (NEWS_LLM_MAX_CALLS_PER_HOUR)
 #
 # Non legge le fonti e non scrive nulla. La domanda 3 richiede `APP_URL`
-# (facoltativo): senza, resta il solo heartbeat. La quota oraria arriva da
+# (facoltativo). La quota oraria arriva dallo stesso
 # `GET /api/news/status` quando `APP_URL` c'è: quello è lo store condiviso, uguale
 # per tutte le istanze. Senza `APP_URL` si legge il registro locale
 # (`artifacts/ai_llm_budget.json`), che conta solo questa istanza, e lo dice.
@@ -32,7 +35,52 @@ CADENCE_MIN="${CADENCE_MIN:-5}"
 APP_URL="${APP_URL:-}"
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-30}"
 
+# Una lettura sola di `/api/news/status`: serve all'ora dell'ultimo giro e alla
+# quota oraria. Lo stato è in cache per pochi secondi lato server.
+STATUS_JSON=""
+if [ -n "$APP_URL" ]; then
+  STATUS_JSON="$(curl -sS --max-time "$PROBE_TIMEOUT" "$APP_URL/api/news/status" 2>/dev/null || true)"
+fi
+
 echo "== Giro notizie =="
+if [ -z "$APP_URL" ]; then
+  echo "servizio: non interrogato (imposta APP_URL per l'ora dell'ultimo giro)"
+elif [ -z "$STATUS_JSON" ]; then
+  echo "servizio: nessuna risposta da $APP_URL/api/news/status"
+else
+  printf '%s' "$STATUS_JSON" | node -e '
+    let raw = "";
+    process.stdin.on("data", (chunk) => { raw += chunk; });
+    process.stdin.on("end", () => {
+      const cadence = Number(process.argv[1]) || 5;
+      let body = null;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = null;
+      }
+      if (!body) {
+        console.log("ultimo giro (servizio): risposta non JSON");
+        return;
+      }
+      const run = body.lastRun && typeof body.lastRun === "object" ? body.lastRun : null;
+      if (!run || typeof run.atMs !== "number") {
+        console.log("ultimo giro (servizio): nessun giro registrato in archivio");
+        return;
+      }
+      const ageMs = typeof run.ageMs === "number" ? run.ageMs : Math.max(0, Date.now() - run.atMs);
+      const mins = Math.round(ageMs / 60000);
+      const where = run.source === "store" ? "archivio condiviso" : "heartbeat della istanza";
+      console.log("ultimo giro (servizio): " + new Date(run.atMs).toISOString() + " (" + mins + " min fa, " + where + ")");
+      const staleMs = typeof run.staleMs === "number" ? run.staleMs : cadence * 3 * 60000;
+      if (ageMs > staleMs) {
+        console.log("  ATTENZIONE: giri del servizio FERMI da " + mins + " min (soglia " + Math.round(staleMs / 60000) + " min)");
+      }
+    });
+  ' "$CADENCE_MIN"
+fi
+
+echo "heartbeat locale (file di questa istanza):"
 if [ ! -f "$HEARTBEAT" ]; then
   echo "heartbeat: ASSENTE ($HEARTBEAT)"
   echo "  il giro non è mai partito: servono NEWS_INGEST=1 sul servizio e il job"
@@ -144,7 +192,7 @@ if [ -z "$APP_URL" ]; then
     print_hourly "$LOCAL_CALLS" "registro locale, solo questa istanza"
   fi
 else
-  STATUS="$(curl -sS --max-time "$PROBE_TIMEOUT" "$APP_URL/api/news/status" 2>/dev/null || true)"
+  STATUS="$STATUS_JSON"
   if [ -z "$STATUS" ]; then
     echo "quota oraria: nessuna risposta da $APP_URL/api/news/status"
   else

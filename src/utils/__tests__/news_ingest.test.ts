@@ -896,7 +896,10 @@ describe('quota oraria nella diagnostica', () => {
     registerNewsRoutes(app, {
       rootDir: tempRoot(),
       env: { NEWS_INGEST: '1' },
-      store: createMemoryNewsStore(),
+      // Una scheda già scritta: `updatedAtMs` è l'ora dell'ultimo giro.
+      store: createMemoryNewsStore([
+        { ticker: 'ISP.MI', updatedAtMs: NOW - 5 * 60_000, items: [] },
+      ]),
       targets: () => [],
       now: () => NOW,
       hourlyUsage: async () => ({
@@ -923,6 +926,11 @@ describe('quota oraria nella diagnostica', () => {
 
     assert.equal(status, 200);
     assert.equal(body.ingestEnabled, true);
+    assert.deepEqual(
+      body.lastRun,
+      { atMs: NOW - 5 * 60_000, ageMs: 5 * 60_000, staleMs: 15 * 60_000, source: 'store' },
+      'l ora dell ultimo giro arriva dall archivio condiviso'
+    );
     assert.deepEqual(body.hourly, {
       used: 9,
       limit: 12,
@@ -931,6 +939,41 @@ describe('quota oraria nella diagnostica', () => {
       resetsAtMs: NOW + 20 * 60_000,
       source: 'shared',
     });
+  });
+
+  it('GET /api/news/status ricade sull\'heartbeat quando l\'archivio è vuoto', async () => {
+    const root = tempRoot();
+    fs.mkdirSync(path.join(root, 'artifacts', 'news'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'artifacts', 'news', 'heartbeat.json'),
+      JSON.stringify({ version: 1, runAtMs: NOW - 2 * 60_000, status: 'ok' }),
+      'utf8'
+    );
+    const handlers = new Map<string, (req: unknown, res: unknown) => void>();
+    const app = {
+      get: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+      post: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+    };
+    registerNewsRoutes(app, {
+      rootDir: root,
+      env: { NEWS_INGEST: '1' },
+      store: createMemoryNewsStore(),
+      targets: () => [],
+      now: () => NOW,
+    });
+
+    let body: any = null;
+    const res = {
+      status: () => ({ json: (value: unknown) => void (body = value) }),
+      json: (value: unknown) => void (body = value),
+    };
+    handlers.get(NEWS_STATUS_PATH)!({}, res);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(body.lastRun.source, 'heartbeat', 'senza archivio resta il file dell istanza');
+    assert.equal(body.lastRun.atMs, NOW - 2 * 60_000);
+    assert.equal(body.lastRun.ageMs, 2 * 60_000);
+    assert.equal(body.hourly, null);
   });
 
   it('lo script mostra la quota locale e avvisa quando è chiusa', () => {
