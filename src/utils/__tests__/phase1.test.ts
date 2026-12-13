@@ -832,10 +832,10 @@ function runAllTests() {
     });
     const scoreMax = calculateCandidateScore(qMax, 0.50, 15);
     const passed =
-      scoreMax.gapScore === 13 &&
+      scoreMax.gapScore === 14 &&
       scoreMax.rvolScore === 18 &&
       scoreMax.liquidityScore === 0 &&
-      scoreMax.futuresScore === 12 &&
+      scoreMax.futuresScore === 11 &&
       scoreMax.levelScore === 6 &&
       scoreMax.rsiScore === 0 &&
       scoreMax.newsScore === 0 &&
@@ -851,7 +851,7 @@ function runAllTests() {
       scoreMax.total === 100;
     recordTest(
       'T29',
-      'componenti 13, 18, 0, 12, 6, 0, 0, 0, 8 + 12/7/9 + VWAP 15 -> raw 100, total 100',
+      'componenti 14, 18, 0, 11, 6, 0, 0, 0, 8 + 12/7/9 + VWAP 15 -> raw 100, total 100',
       {
         components: [
           scoreMax.gapScore,
@@ -914,12 +914,12 @@ function runAllTests() {
       gapPercent: 0.75,
     });
     const score = calculateCandidateScore(q, BASE_FUTURES_CHANGE, null);
-    const passed = score.gapScore === 13;
+    const passed = score.gapScore === 14;
     recordTest(
       'T32',
-      'ATR% 1.00, gap +0.75% (ratio 0.75) -> 13 punti gap (peso W_GAP)',
+      'ATR% 1.00, gap +0.75% (ratio 0.75) -> 14 punti gap (peso W_GAP)',
       { atrPct: 1.00, gapPercent: 0.75, ratio: 0.75 },
-      { gapScore: 13 },
+      { gapScore: 14 },
       { gapScore: score.gapScore },
       passed
     );

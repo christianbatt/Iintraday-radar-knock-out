@@ -163,14 +163,14 @@ describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
   it('S3: tutti i componenti al massimo -> raw 100 e total 100, nessun veto', () => {
     const score = calculateCandidateScore(longQuote(), 0.5, 15);
     const expected: Record<string, number> = {
-      gap: 13,
+      gap: 14,
       rvol: 18,
       vwap: 15,
       supertrend: 12,
       adx: 7,
       stochRsi: 9,
       levels: 6,
-      futures: 12,
+      futures: 11,
       news: 0,
       orderFlow: 8,
       liquidity: 0,
@@ -214,11 +214,11 @@ describe('Setup score - dati assenti e conversioni', () => {
   });
 
   it('S7: conversione proporzionale legacy -> nuovo peso', () => {
-    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 13);
-    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 10);
+    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 14);
+    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 11);
     assert.strictEqual(scaleComponentToWeight(25, P.W_RVOL, 25), 18);
     assert.strictEqual(scaleComponentToWeight(10, P.W_LEVELS, 10), 6);
-    assert.strictEqual(scaleComponentToWeight(20, P.W_FUTURES, 20), 12);
+    assert.strictEqual(scaleComponentToWeight(20, P.W_FUTURES, 20), 11);
     assert.strictEqual(scaleComponentToWeight(12, P.W_FUTURES, 20), 7);
     assert.strictEqual(scaleComponentToWeight(4, P.W_FUTURES, 20), 2);
     assert.strictEqual(scaleComponentToWeight(15, P.W_NEWS, 15), 0);

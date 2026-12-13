@@ -246,8 +246,8 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   RVOL_USA_MULTIPLIER: 1.35,
 
   // Soglie Minime di Punteggio per Mercato (Unica Fonte di Verità)
-  MIN_SCORE_EU: 52, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
-  MIN_SCORE_US: 62, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
+  MIN_SCORE_EU: 46, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
+  MIN_SCORE_US: 56, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
 
   // Banda di Neutralità Futures Benchmark
   FUT_NEUTRAL_BAND: 0.15, // Percentuale futures considerata neutrale (|chg| <= 0.15% -> 12pt)
@@ -288,10 +288,10 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   ORDER_FLOW_STRONG_PCT: 58,
   ORDER_FLOW_MOD_PCT: 53,
   SCORE_MAX_COMPONENTS: {
-    GAP: 13,
+    GAP: 14,
     RVOL: 18,
     LIQUIDITY: 0,
-    FUTURES: 12,
+    FUTURES: 11,
     LEVELS: 6,
     RSI: 0,
     NEWS: 0,
@@ -349,14 +349,14 @@ export const TRADING_PARAMS: TradingParamsConfig = {
 
   // Pesi dello score (Sprint 3, Decisione 1): news a 0 finche' il feed notizie
   // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 100.
-  W_GAP: 13,
+  W_GAP: 14,
   W_RVOL: 18,
   W_VWAP: 15,
   W_SUPERTREND: 12,
   W_ADX: 7,
   W_STOCH_RSI: 9,
   W_LEVELS: 6,
-  W_FUTURES: 12,
+  W_FUTURES: 11,
   W_NEWS: 0,
   W_ORDER_FLOW: 8,
   W_LIQUIDITY: 0,
