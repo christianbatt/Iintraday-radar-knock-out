@@ -166,13 +166,13 @@ describe('VWAP - regola after-hours e qualita dati', () => {
 });
 
 describe('VWAP - gate e score', () => {
-  it('T8: VWAP contraria con volume confermato viene scartata dal veto; hard gate resta invariato', () => {
+  it('T8: VWAP contraria con volume confermato viene scartata dal veto; hard gate attivo', () => {
     const opposed = stateOf(fallingBars());
-    assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, false);
+    assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, true);
     assert.strictEqual(TRADING_PARAMS.VWAP_VETO_ENABLED, true);
-    assert.strictEqual(passesVwapHardGate(opposed, 'LONG'), true);
-    assert.strictEqual(passesVwapHardGate(opposed, 'LONG', { hardGate: true }), false);
-    assert.strictEqual(passesVwapHardGate(opposed, 'SHORT', { hardGate: true }), true);
+    assert.strictEqual(passesVwapHardGate(opposed, 'LONG'), false);
+    assert.strictEqual(passesVwapHardGate(opposed, 'SHORT'), true);
+    assert.strictEqual(passesVwapHardGate(opposed, 'LONG', { hardGate: false }), true);
 
     const quotes = [
       baseQuote({ ticker: 'AAPL', vwapState: opposed }),
@@ -184,15 +184,9 @@ describe('VWAP - gate e score', () => {
     assert.strictEqual(ranked[0].quote.ticker, 'MSFT');
     assert.strictEqual(calculateCandidateScore(quotes[0], 0.2, null).veto, 'VWAP_OPPOSED');
 
-    const original = TRADING_PARAMS.VWAP_HARD_GATE;
-    TRADING_PARAMS.VWAP_HARD_GATE = true;
-    try {
-      const gated = rankMarketCandidates(quotes, 'US', 0.2);
-      assert.strictEqual(gated.length, 1);
-      assert.strictEqual(gated[0].quote.ticker, 'MSFT');
-    } finally {
-      TRADING_PARAMS.VWAP_HARD_GATE = original;
-    }
+    const gated = rankMarketCandidates(quotes, 'US', 0.2);
+    assert.strictEqual(gated.length, 1);
+    assert.strictEqual(gated[0].quote.ticker, 'MSFT');
   });
 
   it('T9: con peso 10 lo score incorpora il contributo VWAP (non piu parita a zero)', () => {

@@ -57,9 +57,9 @@ const baseQuote = (over: Partial<RawQuoteData> = {}): RawQuoteData => ({
 });
 
 describe('VWAP scoring - pesi e parametri (IPOTESI)', () => {
-  it('T1: VWAP_SCORE_WEIGHT = 10 (10% del tetto 100), gate off, banda neutra e soglia volume attive', () => {
+  it('T1: VWAP_SCORE_WEIGHT = 10 (10% del tetto 100), gate on, banda neutra e soglia volume attive', () => {
     assert.strictEqual(TRADING_PARAMS.VWAP_SCORE_WEIGHT, 10);
-    assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, false);
+    assert.strictEqual(TRADING_PARAMS.VWAP_HARD_GATE, true);
     assert.strictEqual(TRADING_PARAMS.VWAP_NEUTRAL_BAND_ATR, 0.1);
     assert.strictEqual(TRADING_PARAMS.VWAP_MIN_VOLUME_RATIO, 1.5);
   });

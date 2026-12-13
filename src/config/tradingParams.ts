@@ -384,7 +384,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   VWAP_SLOPE_BARS: 6, // IPOTESI: barre 5m indietro per il calcolo della pendenza (30 minuti)
   VWAP_OPEN_WINDOW_MIN: 30, // IPOTESI: primi minuti di sessione in cui il contributo e' ridotto
   VWAP_OPEN_WEIGHT_FACTOR: 0.5, // IPOTESI: moltiplicatore del contributo nella finestra di apertura
-  VWAP_HARD_GATE: false, // IPOTESI: true = scarta i candidati con stato VWAP contrario alla direzione (non validato: resta false)
+  VWAP_HARD_GATE: true, // true = scarta i candidati con stato VWAP contrario alla direzione (Soluzione 6, Sprint 2)
 };
 export const IND_BAR_MS = TRADING_PARAMS.IND_BAR_MS;
 

@@ -62,9 +62,12 @@ const AGED = read('pipeline_snapshot_aged.json');
 // (marketTs fresco: G13 passa in entrambe le modalita'), mentre sulla fixture
 // aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
 // senza override segue BASELINE_ON / BASELINE_ON_AGED.
-const BASELINE_OFF = '3ea7044adddcb1c38c0a07bb6f6b8ad6c4d4f7e9e828b9963e0f3e3faa8b92ee';
-const BASELINE_ON = '3ea7044adddcb1c38c0a07bb6f6b8ad6c4d4f7e9e828b9963e0f3e3faa8b92ee';
-const BASELINE_ON_AGED = '728e93d26d6966e669fa8a99c3b616562f3134331780007cc0c1fd08759d65fa';
+// Rigenerati il 13/12/2026 (Sprint 2, Soluzione 6): con VWAP_HARD_GATE = true
+// il filtro VWAP toglie un candidato dallo snapshot e la catena emette un setup
+// diverso. I valori precedenti erano 3ea7044a... (normale) e 728e93d2... (aged).
+const BASELINE_OFF = '66d31dd635504f91f70afeb334f94b1fae541203e4044e7215a6301f672988ec';
+const BASELINE_ON = '66d31dd635504f91f70afeb334f94b1fae541203e4044e7215a6301f672988ec';
+const BASELINE_ON_AGED = '3ead40b12b25fa58e653f27dd10078455bf48ce192ede720b779c1359501cae4';
 
 function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
   return canonical(
