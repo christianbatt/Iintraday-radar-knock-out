@@ -2059,6 +2059,188 @@ export function checkQuoteStaleness(
   return { isStale: false, minutesDelay: +minutesDelay.toFixed(1), warning: null };
 }
 
+/** Barra 5m minima per il rilevamento del pullback (Sprint 5.1). */
+export interface PullbackBar {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+export interface PullbackParams {
+  maxDepthPct: number;
+  minOrderFlow: number;
+  useEma9: boolean;
+  lookbackBars: number;
+  levelAtr: number;
+}
+
+/** Setup di pullback: ingresso sul ritracciamento a VWAP/EMA9 dentro un trend. */
+export interface PullbackSetup {
+  direction: 'LONG' | 'SHORT';
+  regime: 'TREND_UP' | 'TREND_DOWN' | 'RANGE';
+  pullbackLevel: number;
+  pullbackDepth: number;
+  ofConfirmation: boolean;
+  entryLevel: number;
+  stopLossLevel: number;
+  target1Level: number;
+  target2Level: number;
+  riskRewardRatio: number;
+}
+
+function meanOf(values: readonly number[]): number {
+  return values.reduce((a, b) => a + b, 0) / values.length;
+}
+
+/** EMA delle chiusure. null se le barre non bastano. */
+export function emaOfCloses(closes: readonly number[], period: number): number | null {
+  if (closes.length < period) return null;
+  const k = 2 / (period + 1);
+  let e = meanOf(closes.slice(0, period));
+  for (let i = period; i < closes.length; i += 1) e = closes[i] * k + e * (1 - k);
+  return e;
+}
+
+/** Close Location Value in [-1, +1]: +1 = chiusura sul massimo, -1 = sul minimo. */
+export function closeLocationValue(bar: { h: number; l: number; c: number }): number {
+  const range = bar.h - bar.l;
+  if (!(range > 0)) return 0;
+  return Math.max(-1, Math.min(1, (bar.c - bar.l - (bar.h - bar.c)) / range));
+}
+
+function nearestLevel(levels: readonly number[], value: number): number {
+  let best = levels[0];
+  for (const level of levels) {
+    if (Math.abs(level - value) < Math.abs(best - value)) best = level;
+  }
+  return best;
+}
+
+/**
+ * Sprint 5.1: setup di pullback su barre 5m reali.
+ *
+ * Regola: il trend si legge su EMA9/EMA21, prezzo contro VWAP e Supertrend. Si
+ * entra solo quando il prezzo ha toccato VWAP (o EMA9) senza chiuderci sotto e
+ * la barra di conferma mostra aggressione (CLV oltre la soglia).
+ *
+ * Nessun fallback al breakout: se il regime e' RANGE o il ritracciamento non e'
+ * valido la funzione restituisce null e chi chiama dichiara NESSUN_TRADE.
+ */
+export function buildPullbackSetup(
+  candidate: ScoredCandidate,
+  bars: readonly PullbackBar[],
+  params: PullbackParams
+): PullbackSetup | null {
+  const quote = candidate.quote;
+  const price = quote.currentPrice ?? quote.preMarketPrice ?? 0;
+  const vwap = quote.vwap ?? quote.vwapCumulative ?? null;
+  const atr = quote.setupIndicators?.atr?.value ?? quote.atr14 ?? null;
+  const supertrendDirection = quote.setupIndicators?.supertrend?.direction ?? 0;
+  if (!(price > 0) || vwap === null || !(vwap > 0) || bars.length < 22) return null;
+
+  const ema9 = emaOfCloses(
+    bars.map((b) => b.c),
+    9
+  );
+  const ema21 = emaOfCloses(
+    bars.map((b) => b.c),
+    21
+  );
+  if (ema9 === null || ema21 === null) return null;
+
+  const regime: PullbackSetup['regime'] =
+    ema9 > ema21 && price > vwap && supertrendDirection >= 0
+      ? 'TREND_UP'
+      : ema9 < ema21 && price < vwap && supertrendDirection <= 0
+      ? 'TREND_DOWN'
+      : 'RANGE';
+  if (regime === 'RANGE') return null;
+  const direction = regime === 'TREND_UP' ? 'LONG' : 'SHORT';
+
+  const lookback = bars.slice(-Math.max(1, Math.round(params.lookbackBars)));
+  if (lookback.length === 0) return null;
+  const levels = params.useEma9 ? [vwap, ema9] : [vwap];
+  const tolerance = Math.max(atr !== null ? atr * params.levelAtr : 0, price * 0.001);
+  const confirmBar = bars[bars.length - 1];
+  const clv = closeLocationValue(confirmBar);
+  const ofConfirmation =
+    direction === 'LONG' ? clv >= params.minOrderFlow : clv <= -params.minOrderFlow;
+  if (!ofConfirmation) return null;
+  if (!(confirmBar.c > 0)) return null;
+
+  const riskDist = (entry: number, stop: number): number => Math.abs(entry - stop);
+
+  if (direction === 'LONG') {
+    const pullbackLow = Math.min(...lookback.map((b) => b.l));
+    const recentHigh = Math.max(...lookback.map((b) => b.h));
+    const level = nearestLevel(levels, pullbackLow);
+    if (Math.abs(pullbackLow - level) > tolerance) return null;
+    if (!(confirmBar.c > level)) return null;
+    const depthPct = recentHigh > 0 ? ((recentHigh - pullbackLow) / recentHigh) * 100 : 0;
+    if (depthPct > params.maxDepthPct) return null;
+    const entry = confirmBar.c;
+    const stop = +(pullbackLow * (1 - TRADING_PARAMS.STOP_BUF)).toFixed(6);
+    const risk = riskDist(entry, stop);
+    if (!(risk > 0) || stop >= entry) return null;
+    return {
+      direction,
+      regime,
+      pullbackLevel: +level.toFixed(6),
+      pullbackDepth: +depthPct.toFixed(4),
+      ofConfirmation,
+      entryLevel: +entry.toFixed(6),
+      stopLossLevel: stop,
+      target1Level: +(entry + TRADING_PARAMS.T1_R * risk).toFixed(4),
+      target2Level: +(entry + TRADING_PARAMS.T2_R * risk).toFixed(4),
+      riskRewardRatio: TRADING_PARAMS.T1_R,
+    };
+  }
+
+  const pullbackHigh = Math.max(...lookback.map((b) => b.h));
+  const recentLow = Math.min(...lookback.map((b) => b.l));
+  const level = nearestLevel(levels, pullbackHigh);
+  if (Math.abs(pullbackHigh - level) > tolerance) return null;
+  if (!(confirmBar.c < level)) return null;
+  const depthPct = recentLow > 0 ? ((pullbackHigh - recentLow) / recentLow) * 100 : 0;
+  if (depthPct > params.maxDepthPct) return null;
+  const entry = confirmBar.c;
+  const stop = +(pullbackHigh * (1 + TRADING_PARAMS.STOP_BUF)).toFixed(6);
+  const risk = riskDist(entry, stop);
+  if (!(risk > 0) || stop <= entry) return null;
+  return {
+    direction,
+    regime,
+    pullbackLevel: +level.toFixed(6),
+    pullbackDepth: +depthPct.toFixed(4),
+    ofConfirmation,
+    entryLevel: +entry.toFixed(6),
+    stopLossLevel: stop,
+    target1Level: +(entry - TRADING_PARAMS.T1_R * risk).toFixed(4),
+    target2Level: +(entry - TRADING_PARAMS.T2_R * risk).toFixed(4),
+    riskRewardRatio: TRADING_PARAMS.T1_R,
+  };
+}
+
+/**
+ * Sprint 5.3: T1 adattivo per regime dichiarato dal chiamante.
+ * Trend forte -> runner 2.0R, trend -> 1.6R, trend debole -> 1.3R, niente trend -> 0.
+ */
+export function getDynamicT1(adx: number | null, regime: 'TREND' | 'RANGE'): number {
+  if (regime === 'RANGE' || adx === null || !Number.isFinite(adx)) return 0;
+  if (adx > 30) return 2.0;
+  if (adx > 25) return 1.6;
+  if (adx > 20) return 1.3;
+  return 0;
+}
+
+/** Sprint 5.3: T2 derivato da T1 (T2 = T1 * 1.75). */
+export function getDynamicT2(t1: number): number {
+  return +(t1 * 1.75).toFixed(2);
+}
+
 export function buildExecutionSetup(
   topCandidate: ScoredCandidate | null,
   catalyst: GeminiCatalystAnalysis | null,
@@ -2075,6 +2257,8 @@ export function buildExecutionSetup(
     macroCalendar?: MacroCalendarState;
     adrMax?: number;
     minScoreOverride?: number;
+    /** Sprint 5.1: barre 5m della sessione troncate all'istante di decisione. */
+    pullbackBars?: readonly PullbackBar[];
   }
 ): ExecutionSetup {
   const currentTime = options?.currentTime || new Date();
@@ -2120,34 +2304,54 @@ export function buildExecutionSetup(
   const isEU = marketType === 'EU';
   const eps = TRADING_PARAMS.EPSILON;
 
+  // Sprint 5.1: con il pullback attivo e le barre disponibili la direzione
+  // viene dal regime, non dal gap. Senza setup di pullback non si ricade sul
+  // breakout: la direzione resta solo per descrivere il no-trade.
+  const pullbackActive = TRADING_PARAMS.PULLBACK_ENABLED && options?.pullbackBars !== undefined;
+  const pullbackSetup = pullbackActive
+    ? buildPullbackSetup(topCandidate, options?.pullbackBars ?? [], {
+        maxDepthPct: TRADING_PARAMS.PULLBACK_MAX_DEPTH_PCT,
+        minOrderFlow: TRADING_PARAMS.PULLBACK_MIN_OF_CONF,
+        useEma9: TRADING_PARAMS.PULLBACK_USE_EMA9,
+        lookbackBars: TRADING_PARAMS.PULLBACK_LOOKBACK_BARS,
+        levelAtr: TRADING_PARAMS.PULLBACK_LEVEL_ATR,
+      })
+    : null;
+
   const isGapLong = quote.gapPercent != null ? quote.gapPercent >= 0 : true;
   const direction: 'LONG' | 'SHORT' =
-    catalyst?.direzione === 'SHORT'
+    pullbackSetup?.direction ??
+    (catalyst?.direzione === 'SHORT'
       ? 'SHORT'
       : catalyst?.direzione === 'LONG'
       ? 'LONG'
       : isGapLong
       ? 'LONG'
-      : 'SHORT';
+      : 'SHORT');
 
   // 1. Definition of Trigger T and Entry E
   // Long: T = max ORB, Short: T = min ORB. E = T
   const orbHigh = quote.orbHigh ?? null;
   const orbLow = quote.orbLow ?? null;
   const triggerLevel =
-    quote.T != null
+    pullbackSetup !== null
+      ? pullbackSetup.entryLevel
+      : quote.T != null
       ? quote.T
       : orbHigh != null && orbLow != null
       ? direction === 'LONG'
         ? orbHigh
         : orbLow
       : price;
-  const entryLevel = quote.E != null ? quote.E : triggerLevel;
+  const entryLevel =
+    pullbackSetup !== null ? pullbackSetup.entryLevel : quote.E != null ? quote.E : triggerLevel;
 
   // 2. Stop Loss S
   // Long: S = min ORB * (1 - STOP_BUF); Short: S = max ORB * (1 + STOP_BUF)
   const stopLossLevel =
-    quote.S != null
+    pullbackSetup !== null
+      ? pullbackSetup.stopLossLevel
+      : quote.S != null
       ? quote.S
       : orbHigh != null && orbLow != null
       ? +(
@@ -2203,8 +2407,26 @@ export function buildExecutionSetup(
   // 6. Targets T1 and T2
   // R = |E - S|; T1 = E +/- T1_R * R; T2 = E +/- T2_R * R
   const riskDist = Math.abs(entryLevel - stopLossLevel);
-  const t1Multiplier = params?.target1Multiplier ?? TRADING_PARAMS.T1_R;
-  const t2Multiplier = params?.target2Multiplier ?? TRADING_PARAMS.T2_R;
+  // Sprint 5.3: con i target dinamici il multiplo dipende da ADX e regime.
+  // ADX assente o Supertrend contrario alla direzione = RANGE (nessun trade).
+  const adxValue = quote.setupIndicators?.adx?.value ?? null;
+  const supertrendDirection = quote.setupIndicators?.supertrend?.direction ?? 0;
+  const directionAligned =
+    supertrendDirection === 0 ||
+    (direction === 'LONG' ? supertrendDirection > 0 : supertrendDirection < 0);
+  const dynamicRegime: 'TREND' | 'RANGE' =
+    adxValue !== null && Number.isFinite(adxValue) && directionAligned ? 'TREND' : 'RANGE';
+  const dynamicT1 = TRADING_PARAMS.DYNAMIC_TARGETS_ENABLED
+    ? getDynamicT1(adxValue, dynamicRegime)
+    : null;
+  const t1Multiplier =
+    dynamicT1 !== null && dynamicT1 > 0
+      ? dynamicT1
+      : params?.target1Multiplier ?? TRADING_PARAMS.T1_R;
+  const t2Multiplier =
+    dynamicT1 !== null && dynamicT1 > 0
+      ? getDynamicT2(dynamicT1)
+      : params?.target2Multiplier ?? TRADING_PARAMS.T2_R;
   const target1Level = +(
     direction === 'LONG'
       ? entryLevel + t1Multiplier * riskDist
@@ -2362,7 +2584,29 @@ export function buildExecutionSetup(
     };
   }
 
-  const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11', 'G14'].filter((k) => k in gateResults);
+  // Sprint 5.1: pullback attivo senza ritracciamento valido -> nessun trade.
+  if (pullbackActive) {
+    const g15Pass = pullbackSetup !== null;
+    gateResults['G15'] = {
+      passed: g15Pass,
+      label: 'Pullback',
+      message: g15Pass ? undefined : 'PULLBACK ASSENTE (regime o conferma)',
+    };
+  }
+
+  // Sprint 5.3: target dinamici senza trend dichiarato -> nessun trade.
+  if (TRADING_PARAMS.DYNAMIC_TARGETS_ENABLED) {
+    const g16Pass = dynamicT1 !== null && dynamicT1 > 0;
+    gateResults['G16'] = {
+      passed: g16Pass,
+      label: 'Trend dinamico',
+      message: g16Pass ? undefined : 'TREND ASSENTE (target dinamici)',
+    };
+  }
+
+  const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11', 'G14', 'G15', 'G16'].filter(
+    (k) => k in gateResults
+  );
   const firstFailedKey = gateKeys.find((k) => !gateResults[k].passed);
 
   const decision: 'TRADE' | 'NESSUN_TRADE' = firstFailedKey ? 'NESSUN_TRADE' : 'TRADE';
@@ -2944,7 +3188,16 @@ export function calculateKnockOutSafety(
   // Estimated loss per certificate if stop triggers
   const lossRatioOnCert = stopDistance / entryPrice; // percentage drop on underlying
   const estimatedLossPerCert = certPrice * lossRatioOnCert * input.leverage;
-  const validLossPerCert = Math.max(estimatedLossPerCert, 0.2);
+  // Sprint 5.2: se la barriera e' piu' vicina dello stop, il rischio reale per
+  // certificato e' la perdita alla barriera, non quella allo stop. Il 5% di
+  // margine (KO_BARRIER_SAFETY_BUFFER 0.95) resta fuori dal calcolo.
+  const barrierLossRatio =
+    entryPrice > 0
+      ? (barrierDistance * TRADING_PARAMS.KO_BARRIER_SAFETY_BUFFER) / entryPrice
+      : 0;
+  const estimatedLossAtBarrierPerCert = certPrice * barrierLossRatio * input.leverage;
+  const maxRiskPerCert = Math.min(estimatedLossPerCert, estimatedLossAtBarrierPerCert);
+  const validLossPerCert = Math.max(maxRiskPerCert, 0.2);
 
   const suggestedCertificates = Math.max(1, Math.floor(maxRiskEur / validLossPerCert));
   const totalInvestedEur = +(suggestedCertificates * certPrice).toFixed(2);

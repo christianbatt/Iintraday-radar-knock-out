@@ -52,6 +52,9 @@ export interface TradingParamsConfig {
   // Soglie Safety Ratio Barriera KO vs Stop Distance
   KO_SAFETY_RATIO_CRITICAL: number;
   KO_SAFETY_RATIO_WARNING: number;
+  // Sprint 5.2: quota della distanza barriera usata come rischio massimo per
+  // certificato. 1 = tutta la distanza, 0.95 = il 95% (margine prima della barriera).
+  KO_BARRIER_SAFETY_BUFFER: number;
 
   // Parametri di Costo Operativo e Commissioni
   SPREAD_EUR: number;
@@ -178,6 +181,18 @@ export interface TradingParamsConfig {
   WARMUP_INCOMPLETE: 'WARMUP_INCOMPLETE'; // flag del candidato con Supertrend/ADX/StochRSI UNKNOWN
   VWAP_VETO_ENABLED: boolean; // veto se VWAP contraria con volume confermato
 
+  // Sprint 5.1: setup di pullback (ritracciamento a VWAP/EMA9 dentro un trend).
+  // Disattivato di default: entra in produzione solo dopo la validazione.
+  PULLBACK_ENABLED: boolean;
+  PULLBACK_MAX_DEPTH_PCT: number; // profondita' massima del ritracciamento dal massimo recente (%)
+  PULLBACK_MIN_OF_CONF: number; // CLV minimo della barra di conferma (0..1)
+  PULLBACK_USE_EMA9: boolean; // EMA9 come livello secondario oltre alla VWAP
+  PULLBACK_LOOKBACK_BARS: number; // barre 5m entro cui cercare il ritracciamento
+  PULLBACK_LEVEL_ATR: number; // tolleranza del contatto con il livello, in ATR 5m
+
+  // Sprint 5.3: target T1/T2 adattivi in base ad ADX e regime. Default off.
+  DYNAMIC_TARGETS_ENABLED: boolean;
+
   // Pesi dello score (somma = 100, TUTTE IPOTESI)
   W_GAP: number;
   W_RVOL: number;
@@ -234,6 +249,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   // Soglie Safety Ratio Barriera KO vs Stop Distance
   KO_SAFETY_RATIO_CRITICAL: 1.6, // Ratio minimo barriera/stop al di sotto del quale il margine è critico
   KO_SAFETY_RATIO_WARNING: 2.2, // Ratio prudente consigliato
+  KO_BARRIER_SAFETY_BUFFER: 0.95, // Sprint 5.2: rischio massimo per certificato = 95% della distanza barriera
 
   // Parametri di Costo Operativo e Commissioni
   SPREAD_EUR: 0.02, // Spread tipico Knock-Out Turbo per certificato (0.02 €)
@@ -346,6 +362,17 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   WARMUP_MAX_PRIOR_SESSIONS: 5, // IPOTESI
   WARMUP_INCOMPLETE: 'WARMUP_INCOMPLETE',
   VWAP_VETO_ENABLED: true,
+
+  // Sprint 5.1 (IPOTESI, da validare con scripts/ablation_pullback.ts)
+  PULLBACK_ENABLED: false,
+  PULLBACK_MAX_DEPTH_PCT: 0.5,
+  PULLBACK_MIN_OF_CONF: 0.1,
+  PULLBACK_USE_EMA9: true,
+  PULLBACK_LOOKBACK_BARS: 3,
+  PULLBACK_LEVEL_ATR: 0.25,
+
+  // Sprint 5.3 (IPOTESI, da validare in isolamento)
+  DYNAMIC_TARGETS_ENABLED: false,
 
   // Pesi dello score (Sprint 3, Decisione 1): news a 0 finche' il feed notizie
   // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 100.

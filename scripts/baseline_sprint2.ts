@@ -401,7 +401,10 @@ export type ParamKey =
   | 'MIN_RVOL_EU'
   | 'MIN_RVOL_US'
   | 'VWAP_HARD_GATE'
-  | 'LEVE_US';
+  | 'LEVE_US'
+  | 'PULLBACK_ENABLED'
+  | 'DYNAMIC_TARGETS_ENABLED'
+  | 'KO_BARRIER_SAFETY_BUFFER';
 
 export type Overrides = Partial<Pick<typeof TRADING_PARAMS, ParamKey>>;
 
@@ -444,6 +447,9 @@ export interface TradeRow {
   emitted: boolean;
   blockedGate: string | null;
   stopPct: number | null;
+  /** Livelli del setup emesso: servono alla verifica di sizing KO (Sprint 5.2). */
+  entry: number | null;
+  stop: number | null;
   r: number | null;
   stopped: boolean;
   /** Primo ticker scelto dal ranking; null = nessun candidato idoneo. */
@@ -480,6 +486,24 @@ function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** Ultime `count` barre con timestamp <= decisionTs (ricerca binaria, nessuna copia). */
+function trailingBars(bars: readonly Bar[], decisionTs: number, count = 40): Bar[] {
+  let lo = 0;
+  let hi = bars.length - 1;
+  let last = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].t <= decisionTs) {
+      last = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (last < 0) return [];
+  return bars.slice(Math.max(0, last - count + 1), last + 1);
+}
+
 function strOrNull(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
@@ -493,11 +517,13 @@ export function runEngine(dataset: Dataset): TradeRow[] {
   const rows: TradeRow[] = [];
   for (const point of dataset.points) {
     let result: Record<string, unknown>;
+    const seriesBars = dataset.barsBySymbol.get(point.symbol) ?? [];
     try {
       result = runPipeline([point.quote], {
         currentTime: new Date(point.decisionTs * 1000),
         entryMode: 'SNAPSHOT_0915',
         futuresChange: { EU: 0, US: 0 },
+        bars5m: { [point.symbol]: trailingBars(seriesBars, point.decisionTs) },
       });
     } catch {
       continue;
@@ -528,8 +554,7 @@ export function runEngine(dataset: Dataset): TradeRow[] {
     let r: number | null = null;
     let stopped = false;
     if (emitted && entry !== null && stop !== null && target !== null && direction !== 'NESSUNA') {
-      const bars = dataset.barsBySymbol.get(point.symbol) ?? [];
-      const outcome = realizedR(bars, point.decisionTs, direction === 'SHORT' ? -1 : 1, entry, stop, target);
+      const outcome = realizedR(seriesBars, point.decisionTs, direction === 'SHORT' ? -1 : 1, entry, stop, target);
       r = outcome.r;
       stopped = outcome.stopped;
     }
@@ -541,6 +566,8 @@ export function runEngine(dataset: Dataset): TradeRow[] {
       emitted,
       blockedGate,
       stopPct: entry !== null && stop !== null && entry > 0 ? (Math.abs(entry - stop) / entry) * 100 : null,
+      entry,
+      stop,
       r,
       stopped,
       topTicker: strOrNull(branch.topTicker),

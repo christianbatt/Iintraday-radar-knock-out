@@ -167,6 +167,8 @@ export type PipelineOptions = {
   currentTime?: Date;
   entryMode?: 'SNAPSHOT_0915' | 'UNFROZEN_LATE' | 'MANUAL_FREEZE' | null;
   futuresChange?: number | { EU: number; US: number };
+  /** Sprint 5.1: barre 5m troncate all'istante di decisione, per il pullback. */
+  bars5m?: Record<string, Bar5m[]>;
 };
 
 /**
@@ -184,9 +186,12 @@ export function runPipeline(
 
   const build = (market: 'EU' | 'US') => {
     const top = market === 'EU' ? dual.topEU : dual.topUS;
+    const pullbackBars =
+      options.bars5m !== undefined && top !== null ? options.bars5m[top.quote.ticker] : undefined;
     const setup = buildExecutionSetup(top, null, market, params, {
       entryMode: options.entryMode ?? 'SNAPSHOT_0915',
       currentTime,
+      ...(pullbackBars !== undefined ? { pullbackBars } : {}),
     });
     return {
       topTicker: top?.quote.ticker ?? null,
