@@ -16,10 +16,13 @@
 #   PROJECT_ID=... LOCATION=europe-west2 APP_URL=https://... ./scripts/run_news_check.sh
 #   PROJECT_ID=... LOCATION=europe-west2 SERVICE=nome-servizio ./scripts/run_news_check.sh
 #   LOG_FILE=/tmp/check.log ...      # altro log (default ./news_job_check.log)
-#   RUN_WAIT_SECONDS=30 ...          # attesa dopo il giro (default 20)
+#   RUN_WAIT_SECONDS=30 ...          # tetto di attesa dopo il giro (default 60)
+#   POLL_SECONDS=5 ...                # ogni quanto rileggere (default 5)
 #
 # Il giro manuale è asincrono: `jobs run` risponde subito e il servizio lavora
-# dopo, per questo c'è una breve attesa prima della rilettura.
+# dopo. Per non rileggere il tentativo precedente, il passo 3 aspetta che
+# `lastAttemptTime` cambi, fino a `RUN_WAIT_SECONDS` secondi. Se non cambia,
+# lo dice: la lettura può essere quella del tentativo precedente.
 #
 # Esce 0 solo se i primi tre passi riescono; la diagnostica riporta e non
 # fallisce, il suo output è il risultato. Il codice di uscita non è nel log.
@@ -27,7 +30,8 @@ set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_FILE="${LOG_FILE:-$PWD/news_job_check.log}"
-RUN_WAIT_SECONDS="${RUN_WAIT_SECONDS:-20}"
+RUN_WAIT_SECONDS="${RUN_WAIT_SECONDS:-60}"
+POLL_SECONDS="${POLL_SECONDS:-5}"
 PROJECT_ID="${PROJECT_ID:-}"
 LOCATION="${LOCATION:-}"
 APP_URL="${APP_URL:-}"
@@ -35,6 +39,37 @@ SERVICE="${SERVICE:-}"
 SECRET_NAME="${SECRET_NAME:-news-api-key}"
 
 say() { printf '%s\n' "$*"; }
+
+# Ora dell'ultimo tentativo, senza errore: un gcloud che fallisce dà stringa
+# vuota, non un'ora inventata.
+job_attempt_time() {
+  gcloud scheduler jobs describe news-refresh --location="$LOCATION" \
+    --project="$PROJECT_ID" --format='value(lastAttemptTime)' 2>/dev/null || true
+}
+
+# Aspetta che l'ora dell'ultimo tentativo sia diversa da `before`, al massimo
+# RUN_WAIT_SECONDS secondi. Senza questa attesa il passo 3 rilegge il giro di
+# prima e ne mostra un esito vecchio, che sembra il risultato del giro nuovo.
+wait_for_new_attempt() {
+  local before="$1" start now seen elapsed
+  start="$(date +%s)"
+  while :; do
+    seen="$(job_attempt_time)"
+    seen="${seen%%$'\n'*}"
+    now="$(date +%s)"
+    elapsed=$(( now - start ))
+    if [ -n "$seen" ] && [ "$seen" != "$before" ]; then
+      say "nuovo tentativo registrato dopo ${elapsed}s: $seen"
+      return 0
+    fi
+    if [ "$elapsed" -ge "$RUN_WAIT_SECONDS" ]; then
+      say "ATTENZIONE: nessun nuovo tentativo entro ${RUN_WAIT_SECONDS}s (letto: ${seen:-nessuno})."
+      say "  il passo 3 può mostrare ancora il tentativo precedente: guarda i log del servizio."
+      return 1
+    fi
+    sleep "$POLL_SECONDS"
+  done
+}
 
 # Fermata prima di toccare qualunque cosa: un messaggio dice cosa manca e come
 # si ricava, senza mai un valore inventato.
@@ -44,7 +79,7 @@ stop() {
 }
 
 run_check() {
-  local failed=0 create_status=0 run_status=0 describe_status=0
+  local failed=0 create_status=0 run_status=0 describe_status=0 before=""
 
   say "log: $LOG_FILE"
   say "progetto: ${PROJECT_ID:-n/d}  regione: ${LOCATION:-n/d}  url: ${APP_URL:-n/d}  servizio: ${SERVICE:-n/d}"
@@ -52,6 +87,15 @@ run_check() {
   if ! command -v gcloud >/dev/null 2>&1; then
     stop "gcloud non è installato o non è nel PATH: senza gcloud i quattro passi non si possono eseguire."
     return 2
+  fi
+
+  if ! [[ "$RUN_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+    say "RUN_WAIT_SECONDS non è un numero: uso 60." >&2
+    RUN_WAIT_SECONDS=60
+  fi
+  if ! [[ "$POLL_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    say "POLL_SECONDS non è un numero positivo: uso 5." >&2
+    POLL_SECONDS=5
   fi
 
   if [ -z "$PROJECT_ID" ]; then
@@ -96,11 +140,16 @@ run_check() {
     say "passo 2 saltato: il job non è stato creato o aggiornato (vedi passo 1)."
     failed=1
   else
-    say "il giro è asincrono: attendo ${RUN_WAIT_SECONDS}s prima di rileggere il job."
+    before="$(job_attempt_time)"
+    before="${before%%$'\n'*}"
+    say "ultimo tentativo prima del giro: ${before:-nessuno}"
     gcloud scheduler jobs run news-refresh --location="$LOCATION" --project="$PROJECT_ID" || run_status=$?
     say "passo 2: exit $run_status"
     [ "$run_status" -eq 0 ] || failed=1
-    sleep "$RUN_WAIT_SECONDS"
+    if [ "$run_status" -eq 0 ]; then
+      say "attendo il nuovo tentativo, al massimo ${RUN_WAIT_SECONDS}s."
+      wait_for_new_attempt "$before" || true
+    fi
   fi
 
   say
@@ -123,9 +172,9 @@ run_check() {
     if [ -n "${last_code:-}" ] && [ "$last_code" != "0" ]; then
       say "  ATTENZIONE: l'ultimo tentativo non è riuscito. La diagnostica qui sotto dice la causa probabile."
     fi
-    # Un esito 0 può essere ancora quello del tentativo precedente: il nuovo
-    # giro impiega qualche secondo a comparire.
-    say "  nota: se l'ora non è cambiata, il giro è ancora in corso o non è ancora registrato."
+    # L'ora è già stata attesa al passo 2: se qui è vecchia, il giro è lento o
+    # non è partito davvero.
+    say "  nota: se l'ora è quella di prima del giro, il tentativo nuovo non è stato registrato."
   fi
   say "passo 3: exit $describe_status"
   [ "$describe_status" -eq 0 ] || failed=1

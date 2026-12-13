@@ -68,6 +68,15 @@ const NEWS_DESCRIBE_LINE = [
   '2026-12-12T23:20:00Z',
   '0',
 ].join('\t');
+// Stessa riga dopo un giro manuale: un'ora più recente, esito ancora 0.
+const NEWS_DESCRIBE_LINE_AFTER_RUN = [
+  'ENABLED',
+  '*/5 7-22 * * 1-5',
+  'https://svc.run.app/api/news/refresh',
+  '180s',
+  '2026-12-13T00:05:00Z',
+  '0',
+].join('\t');
 const CI_PATH = path.join(process.cwd(), '.github', 'workflows', 'param-sync-test.yml');
 
 interface JobDefinition {
@@ -134,13 +143,22 @@ function runScript(scriptPath: string, env: Record<string, string>): RunResult {
     '    printf "%s" "${FAKE_SERVICE_JSON:-}"; exit 0;;',
     // `create`/`update` lasciano un segno: da lì in poi il job esiste davvero.
     '  "scheduler jobs create"* | "scheduler jobs update"*) touch "$FAKE_LOG.job"; exit 0;;',
+    // `scheduler jobs run` lascia un segno: da lì la finta describe può dare
+    // un'ora diversa (`FAKE_DESCRIBE_LINE_AFTER_RUN`), come un giro vero che
+    // si registra dopo pochi secondi.
+    '  "scheduler jobs run"*) touch "$FAKE_LOG.run"; exit 0;;',
     '  "scheduler jobs describe")',
     '    count=$(( $(cat "$FAKE_LOG.describe" 2>/dev/null || echo 0) + 1 ))',
     '    printf "%s" "$count" > "$FAKE_LOG.describe"',
     // `FAKE_REREAD_EXIT` fa fallire la rilettura dopo la creazione.
     '    if [ "$count" -gt 1 ] && [ -n "${FAKE_REREAD_EXIT:-}" ]; then exit "$FAKE_REREAD_EXIT"; fi',
     '    if [ -f "$FAKE_LOG.job" ] || [ "${FAKE_DESCRIBE_EXIT:-1}" = "0" ]; then',
-    '      printf "%b\\n" "${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\t0}"',
+    '      line="${FAKE_DESCRIBE_LINE:-ENABLED\\t*/10 * * * *\\thttps://svc.run.app/api/shadow/v1-live/collect\\t180s\\t2026-12-03T00:50:00Z\\t0}"',
+    '      if [ -f "$FAKE_LOG.run" ] && [ -n "${FAKE_DESCRIBE_LINE_AFTER_RUN:-}" ]; then line="$FAKE_DESCRIBE_LINE_AFTER_RUN"; fi',
+    // Il passo 2 chiede solo `lastAttemptTime`: la finta risponde con quel
+    // campo, non con la riga intera.
+    '      if [[ "$*" == *"value(lastAttemptTime)"* ]]; then printf "%b\\n" "$line" | cut -f5; exit 0; fi',
+    '      printf "%b\\n" "$line"',
     '      exit 0',
     '    fi',
     '    exit 1;;',
@@ -1453,8 +1471,11 @@ test('controllo reale notizie: con SERVICE ricava APP_URL e fa i quattro passi i
       PROJECT_ID: 'proj',
       SERVICE: 'svc',
       LOG_FILE: logPath,
-      RUN_WAIT_SECONDS: '0',
+      RUN_WAIT_SECONDS: '60',
       FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+      // Dopo `jobs run` l'ora del tentativo cambia: il passo 3 deve leggere
+      // questa, non quella di prima del giro.
+      FAKE_DESCRIBE_LINE_AFTER_RUN: NEWS_DESCRIBE_LINE_AFTER_RUN,
       FAKE_SERVICE_JSON: serviceJson([
         { name: 'NEWS_INGEST', value: '1' },
         { name: 'VALID_API_KEYS', value: 'fake-key-123' },
@@ -1468,7 +1489,14 @@ test('controllo reale notizie: con SERVICE ricava APP_URL e fa i quattro passi i
     assert.match(run.stdout, /== 1\/4 — crea o aggiorna il job news-refresh ==/);
     assert.match(run.stdout, /passo 1: exit 0/);
     assert.match(run.stdout, /== 2\/4 — giro manuale ==/);
+    assert.match(run.stdout, /ultimo tentativo prima del giro: 2026-12-12T23:20:00Z/);
     assert.match(run.stdout, /passo 2: exit 0/);
+    assert.match(run.stdout, /nuovo tentativo registrato dopo 0s: 2026-12-13T00:05:00Z/);
+    assert.ok(
+      !/nessun nuovo tentativo/.test(run.stdout),
+      'quando l\'ora cambia non serve un avviso'
+    );
+    assert.match(run.stdout, /ultimo tentativo: 2026-12-13T00:05:00Z/, 'il passo 3 legge il giro nuovo');
     assert.match(run.stdout, /== 3\/4 — stato del job ==/);
     assert.match(run.stdout, /schedule: \*\/5 7-22 \* \* 1-5/);
     assert.match(run.stdout, /uri: https:\/\/svc\.run\.app\/api\/news\/refresh/);
@@ -1513,6 +1541,37 @@ test('controllo reale notizie: con APP_URL non cerca nessun servizio', () => {
     assert.equal(run.status, 0);
     assert.ok(!/APP_URL risolta/.test(run.stdout), 'APP_URL data non viene riscritta');
     assert.match(run.stdout, /== 4\/4 — diagnostica completa/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('controllo reale notizie: se il nuovo tentativo non appare lo dice', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-check-'));
+  const logPath = path.join(dir, 'news_job_check.log');
+  try {
+    const run = runScript(NEWS_CHECK_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      LOG_FILE: logPath,
+      // Tetto a zero: nessuna attesa, il test non dorme. L'ora non cambia mai:
+      // è il caso di un giro che non si registra.
+      RUN_WAIT_SECONDS: '0',
+      FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+      FAKE_SERVICE_JSON: serviceJson([
+        { name: 'NEWS_INGEST', value: '1' },
+        { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+      ]),
+      FAKE_STATUS_BODY: JSON.stringify({ ingestEnabled: true }),
+      FAKE_FEED_BODY: JSON.stringify({ generatedAtMs: 1, tickers: [] }),
+    });
+
+    assert.equal(run.status, 0, 'un tentativo lento avvisa, non fa fallire il comando');
+    assert.match(run.stdout, /ultimo tentativo prima del giro: 2026-12-12T23:20:00Z/);
+    assert.match(run.stdout, /nessun nuovo tentativo entro 0s/);
+    assert.match(run.stdout, /può mostrare ancora il tentativo precedente/);
+    assert.match(run.stdout, /== 3\/4 — stato del job ==/, 'il passo 3 rilegge lo stesso');
+    assert.match(run.stdout, /ultimo tentativo: 2026-12-12T23:20:00Z/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
