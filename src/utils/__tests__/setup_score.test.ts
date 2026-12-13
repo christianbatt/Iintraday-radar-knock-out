@@ -122,7 +122,7 @@ const shortQuote = (over: Partial<RawQuoteData> = {}): RawQuoteData => ({
 });
 
 describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
-  it('S1: la somma dei pesi W_* e 102 (news a 0), il totale resta limitato a 100', () => {
+  it('S1: la somma dei pesi W_* e esattamente 100 (news a 0)', () => {
     const sum =
       P.W_GAP +
       P.W_RVOL +
@@ -139,7 +139,7 @@ describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
       P.W_RSI +
       P.W_TREND;
     assert.strictEqual(P.W_NEWS, 0, 'W_NEWS deve essere 0: nessun feed notizie reale');
-    assert.strictEqual(sum, 102, `somma pesi = ${sum}`);
+    assert.strictEqual(sum, 100, `somma pesi = ${sum}`);
   });
 
   it('S2: SCORE_MAX_COMPONENTS coerente con i pesi e tetto 100', () => {
@@ -160,10 +160,10 @@ describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
     assert.strictEqual(P.VWAP_SCORE_WEIGHT, P.W_VWAP);
   });
 
-  it('S3: tutti i componenti al massimo -> raw 102 tagliato a total 100, nessun veto', () => {
+  it('S3: tutti i componenti al massimo -> raw 100 e total 100, nessun veto', () => {
     const score = calculateCandidateScore(longQuote(), 0.5, 15);
     const expected: Record<string, number> = {
-      gap: 15,
+      gap: 13,
       rvol: 18,
       vwap: 15,
       supertrend: 12,
@@ -179,7 +179,7 @@ describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
       trend: 0,
     };
     assert.deepStrictEqual(score.scoreBreakdown, expected);
-    assert.strictEqual(score.rawTotal, 102);
+    assert.strictEqual(score.rawTotal, 100);
     assert.strictEqual(score.total, 100);
     assert.strictEqual(score.veto, null);
   });
@@ -214,8 +214,8 @@ describe('Setup score - dati assenti e conversioni', () => {
   });
 
   it('S7: conversione proporzionale legacy -> nuovo peso', () => {
-    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 15);
-    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 12);
+    assert.strictEqual(scaleComponentToWeight(25, P.W_GAP, 25), 13);
+    assert.strictEqual(scaleComponentToWeight(20, P.W_GAP, 25), 10);
     assert.strictEqual(scaleComponentToWeight(25, P.W_RVOL, 25), 18);
     assert.strictEqual(scaleComponentToWeight(10, P.W_LEVELS, 10), 6);
     assert.strictEqual(scaleComponentToWeight(20, P.W_FUTURES, 20), 12);

@@ -63,12 +63,12 @@ const AGED = read('pipeline_snapshot_aged.json');
 // aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
 // senza override segue BASELINE_ON / BASELINE_ON_AGED.
 // Rigenerati il 13/12/2026 (Sprint 3): nuovi pesi dello score (W_NEWS 0,
-// W_GAP 15, W_RVOL 18, W_VWAP 15), MIN_SCORE 52/62 e rimozione dei gate
-// G9, G12, G13. Valori Sprint 2: e347eb9c... (normale) e 518699d3... (aged).
-const BASELINE_OFF = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
-const BASELINE_ON = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
+// W_GAP 13, W_RVOL 18, W_VWAP 15, somma 100), MIN_SCORE 52/62 e rimozione
+// dei gate G9, G12, G13. Valori Sprint 2: e347eb9c... (normale) e 518699d3... (aged).
+const BASELINE_OFF = '33d0684b6155698b304e77b00f301c8c370e24855dd626c9b147812fad4694d1';
+const BASELINE_ON = '33d0684b6155698b304e77b00f301c8c370e24855dd626c9b147812fad4694d1';
 // Senza G13 la fixture aged produce lo stesso output canonico di quella normale.
-const BASELINE_ON_AGED = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
+const BASELINE_ON_AGED = '33d0684b6155698b304e77b00f301c8c370e24855dd626c9b147812fad4694d1';
 
 function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
   return canonical(

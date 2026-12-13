@@ -288,7 +288,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   ORDER_FLOW_STRONG_PCT: 58,
   ORDER_FLOW_MOD_PCT: 53,
   SCORE_MAX_COMPONENTS: {
-    GAP: 15,
+    GAP: 13,
     RVOL: 18,
     LIQUIDITY: 0,
     FUTURES: 12,
@@ -348,9 +348,8 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   VWAP_VETO_ENABLED: true,
 
   // Pesi dello score (Sprint 3, Decisione 1): news a 0 finche' il feed notizie
-  // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 102 e il
-  // totale resta limitato da SCORE_MAX_COMPONENTS.CAPPED_MAX = 100.
-  W_GAP: 15,
+  // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 100.
+  W_GAP: 13,
   W_RVOL: 18,
   W_VWAP: 15,
   W_SUPERTREND: 12,
