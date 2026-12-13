@@ -256,20 +256,20 @@ function runAllTests() {
     );
   }
 
-  // T06 | H_sess = 100.64 (uguale a T1) | G6 T1 RAGGIUNTO
+  // T06 | H_sess = 100.54 (uguale a T1) | G6 T1 RAGGIUNTO
   {
-    const q = createBaseFixtureQuote({ todayHigh: 100.64 });
+    const q = createBaseFixtureQuote({ todayHigh: 100.54 });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
     const g6 = setup.gateResults?.['G6'];
     const passed =
-      setup.target1Level === 100.64 &&
+      setup.target1Level === 100.54 &&
       g6?.passed === false &&
       g6?.message === 'T1 RAGGIUNTO' &&
       setup.blockedGate === 'G6';
     recordTest(
       'T06',
-      'H_sess = 100.64 (uguale a T1) -> G6 T1 RAGGIUNTO',
+      'H_sess = 100.54 (uguale a T1) -> G6 T1 RAGGIUNTO',
       { H_sess: q.todayHigh, T1: setup.target1Level },
       { g6Pass: false, message: 'T1 RAGGIUNTO', blockedGate: 'G6' },
       { g6Pass: g6?.passed, message: g6?.message, blockedGate: setup.blockedGate },
@@ -277,16 +277,16 @@ function runAllTests() {
     );
   }
 
-  // T07 | H_sess = 100.63 | G6 passa
+  // T07 | H_sess = 100.53 | G6 passa
   {
-    const q = createBaseFixtureQuote({ todayHigh: 100.63 });
+    const q = createBaseFixtureQuote({ todayHigh: 100.53 });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
     const g6 = setup.gateResults?.['G6'];
-    const passed = setup.target1Level === 100.64 && g6?.passed === true && setup.decision === 'TRADE';
+    const passed = setup.target1Level === 100.54 && g6?.passed === true && setup.decision === 'TRADE';
     recordTest(
       'T07',
-      'H_sess = 100.63 (< T1 100.64) -> G6 passa',
+      'H_sess = 100.53 (< T1 100.54) -> G6 passa',
       { H_sess: q.todayHigh, T1: setup.target1Level },
       { g6Pass: true, decision: 'TRADE' },
       { g6Pass: g6?.passed, decision: setup.decision },
@@ -719,10 +719,11 @@ function runAllTests() {
     );
   }
 
-  // T27 | score senza liquidità = 47 | G11 PUNTEGGIO SOTTO SOGLIA
+  // T27 | score senza liquidità = 59 (uno sotto MIN_SCORE_EU 60) | G11 PUNTEGGIO SOTTO SOGLIA
   {
     // Nuovi pesi: gap=12 (ratio 0.80), rvol=8 (1.20), fut=12 (+0.30 allineato), lvl=6 (breakout prevHigh),
-    // news=9 (bonus legacy 14 scalato su W_NEWS 10), indicatori/VWAP assenti -> Totale = 47
+    // news=9 (bonus legacy 14 scalato su W_NEWS 10), Supertrend LONG=12, VWAP/ADX/StochRSI assenti
+    // -> Totale = 59
     const q47 = createBaseFixtureQuote({
       prevClose: 100.00,
       todayOpen: 100.60,
@@ -736,7 +737,15 @@ function runAllTests() {
       rsi14: null,
       ema20Daily: null,
       orderFlow: null,
-      setupIndicators: null,
+      // Solo Supertrend LONG (+12pt): porta la fixture a 59 punti, un punto sotto MIN_SCORE_EU.
+      setupIndicators: {
+        barsUsed: 120,
+        atr: { value: 1.3, status: 'OK', reason: null },
+        supertrend: { status: 'OK', reason: null, direction: 1, barsSinceFlip: 2, value: 99.5 },
+        adx: { status: 'UNKNOWN', reason: 'NAN', value: null, plusDI: null, minusDI: null },
+        stochRsi: { status: 'UNKNOWN', reason: 'NAN', k: null, d: null, lastCross: 'NONE', barsSinceCross: null },
+        psar: { status: 'UNKNOWN', reason: 'NAN', value: null, direction: 0, barsSinceFlip: null },
+      },
       vwapState: null,
     });
     const cand47 = buildCandidateFromQuote(q47, 0.30, 14);
@@ -750,7 +759,7 @@ function runAllTests() {
       setup.blockedGate === 'G11';
     recordTest(
       'T27',
-      'score senza liquidità = 47 -> G11 PUNTEGGIO SOTTO SOGLIA',
+      'score senza liquidità = 59 -> G11 PUNTEGGIO SOTTO SOGLIA',
       { calculatedScore: cand47.score.total, minScoreEU: TRADING_PARAMS.MIN_SCORE_EU },
       { score: targetScore, g11Pass: false, message: 'PUNTEGGIO SOTTO SOGLIA', blockedGate: 'G11' },
       { score: cand47.score.total, g11Pass: g11?.passed, message: g11?.message, blockedGate: setup.blockedGate },
@@ -758,10 +767,11 @@ function runAllTests() {
     );
   }
 
-  // T28 | score senza liquidità = 48 | G11 passa
+  // T28 | score senza liquidità = 60 (= MIN_SCORE_EU) | G11 passa
   {
     // Nuovi pesi: gap=12, rvol=8 (1.20), fut=12 (+0.30 allineato), lvl=6 (breakout prevHigh),
-    // news=10 (bonus legacy 15 scalato su W_NEWS 10), indicatori/VWAP assenti -> Totale = 48
+    // news=10 (bonus legacy 15 scalato su W_NEWS 10), Supertrend LONG=12, VWAP/ADX/StochRSI assenti
+    // -> Totale = 60
     const q48 = createBaseFixtureQuote({
       prevClose: 100.00,
       todayOpen: 100.60,
@@ -775,7 +785,15 @@ function runAllTests() {
       rsi14: null,
       ema20Daily: null,
       orderFlow: null,
-      setupIndicators: null,
+      // Solo Supertrend LONG (+12pt): porta la fixture a 60 punti, esattamente sulla soglia.
+      setupIndicators: {
+        barsUsed: 120,
+        atr: { value: 1.3, status: 'OK', reason: null },
+        supertrend: { status: 'OK', reason: null, direction: 1, barsSinceFlip: 2, value: 99.5 },
+        adx: { status: 'UNKNOWN', reason: 'NAN', value: null, plusDI: null, minusDI: null },
+        stochRsi: { status: 'UNKNOWN', reason: 'NAN', k: null, d: null, lastCross: 'NONE', barsSinceCross: null },
+        psar: { status: 'UNKNOWN', reason: 'NAN', value: null, direction: 0, barsSinceFlip: null },
+      },
       vwapState: null,
     });
     const cand48 = buildCandidateFromQuote(q48, 0.30, 15);
@@ -787,7 +805,7 @@ function runAllTests() {
       setup.decision === 'TRADE';
     recordTest(
       'T28',
-      'score senza liquidità = 48 -> G11 passa',
+      'score senza liquidità = 60 -> G11 passa',
       { calculatedScore: cand48.score.total, minScoreEU: TRADING_PARAMS.MIN_SCORE_EU },
       { score: TRADING_PARAMS.MIN_SCORE_EU, g11Pass: true, decision: 'TRADE' },
       { score: cand48.score.total, g11Pass: g11?.passed, decision: setup.decision },
@@ -1341,7 +1359,7 @@ function runAllTests() {
     );
   }
 
-  // T46 | TRADING_PARAMS.MIN_SCORE_EU impostato a 50 nel test | la soglia cambia sia in buildExecutionSetup sia in DualExecutionHero, senza valori 48 cablati
+  // T46 | TRADING_PARAMS.MIN_SCORE_EU portato da 48 a 50 nel test | la soglia cambia sia in buildExecutionSetup sia in DualExecutionHero, senza valori cablati
   {
     const originalMinEU = TRADING_PARAMS.MIN_SCORE_EU;
     try {
@@ -1364,6 +1382,8 @@ function runAllTests() {
         vwapState: null,
       });
       const cand49 = buildCandidateFromQuote(q49, 0.30, 8);
+      // Baseline esplicita del test: 48 ammette il candidato a 49 punti.
+      TRADING_PARAMS.MIN_SCORE_EU = 48;
       const setupBefore = buildExecutionSetup(cand49, null, 'EU', undefined, {
         currentTime: BASE_NOW_ROME,
       });
@@ -1380,7 +1400,7 @@ function runAllTests() {
       const passed =
         cand49.score.total === 49 &&
         setupBefore.decision === 'TRADE' &&
-        heroMinBefore === originalMinEU &&
+        heroMinBefore === 48 &&
         setupAfter.decision === 'NESSUN_TRADE' &&
         setupAfter.blockedGate === 'G11' &&
         setupAfter.reasonNoTrade === 'PUNTEGGIO SOTTO SOGLIA' &&
@@ -1411,8 +1431,8 @@ function runAllTests() {
 
   // -------------------------------------------------------------
   // T47: Sistema Ottimizzazione - target1Multiplier dinamico in buildExecutionSetup
-  // Quando l'utente accetta la proposta del motore di ottimizzazione (es. target1Multiplier = 1.35),
-  // buildExecutionSetup calcola Target 1 = E + 1.35 * R e riskRewardRatio = 1.35 (invece del default 1.60)
+  // Quando l'utente accetta la proposta del motore di ottimizzazione (es. target1Multiplier = 1.50),
+  // buildExecutionSetup calcola Target 1 = E + 1.50 * R e riskRewardRatio = 1.50 (invece del default 1.35)
   // -------------------------------------------------------------
   {
     const cand = buildCandidateFromQuote(createBaseFixtureQuote());
@@ -1422,27 +1442,27 @@ function runAllTests() {
 
     const acceptedParams = {
       ...DEFAULT_SYSTEM_PARAMETERS,
-      target1Multiplier: 1.35,
+      target1Multiplier: 1.5,
     };
     const setupOptimized = buildExecutionSetup(cand, null, 'EU', acceptedParams, {
       currentTime: BASE_NOW_ROME,
     });
 
     const passed =
-      setupDefault.target1Level === 100.64 &&
-      setupDefault.riskRewardRatio === 1.6 &&
-      setupOptimized.target1Level === 100.54 &&
-      setupOptimized.riskRewardRatio === 1.35;
+      setupDefault.target1Level === 100.54 &&
+      setupDefault.riskRewardRatio === 1.35 &&
+      setupOptimized.target1Level === 100.6 &&
+      setupOptimized.riskRewardRatio === 1.5;
 
     recordTest(
       'T47',
       'Ottimizzazione parametri: target1Multiplier dinamico applicato a Target 1 e Risk/Reward',
-      { defaultTarget1Mult: 1.6, acceptedTarget1Mult: 1.35 },
+      { defaultTarget1Mult: 1.35, acceptedTarget1Mult: 1.5 },
       {
-        defaultT1: 100.64,
-        defaultRR: 1.6,
-        optimizedT1: 100.54,
-        optimizedRR: 1.35,
+        defaultT1: 100.54,
+        defaultRR: 1.35,
+        optimizedT1: 100.6,
+        optimizedRR: 1.5,
       },
       {
         defaultT1: setupDefault.target1Level,
@@ -1456,55 +1476,39 @@ function runAllTests() {
 
   // -------------------------------------------------------------
   // T48: Sistema Ottimizzazione - minScore dinamico in Gate G11 e isCandidateCompliantWithParameters
-  // Quando i parametri accettati alzano minScoreEurope a 52, un candidato con punteggio 49
+  // Quando i parametri accettati alzano minScoreEurope a 94, un candidato con punteggio 93
   // viene bloccato da Gate G11 e isCandidateCompliantWithParameters restituisce false
   // -------------------------------------------------------------
   {
-    // Punteggio reale 49 con i nuovi pesi (stessa costruzione di T46)
-    const q49 = createBaseFixtureQuote({
-      prevClose: 100.00,
-      todayOpen: 100.60,
-      gapPercent: 0.80,
-      atr14: 1.00,
-      rvol: 2.00,
-      rvol20m: null,
-      prevHigh: 100.00,
-      prevLow: 99.00,
-      rsi5m: 35,
-      rsi14: 35,
-      ema20Daily: null,
-      orderFlow: null,
-      setupIndicators: null,
-      vwapState: null,
-    });
-    const cand49 = buildCandidateFromQuote(q49, 0.30, 8);
+    // Fixture base: punteggio 93, sopra la soglia di default (60).
+    const cand = buildCandidateFromQuote(createBaseFixtureQuote());
 
-    const setupDefault = buildExecutionSetup(cand49, null, 'EU', DEFAULT_SYSTEM_PARAMETERS, {
+    const setupDefault = buildExecutionSetup(cand, null, 'EU', DEFAULT_SYSTEM_PARAMETERS, {
       currentTime: BASE_NOW_ROME,
     });
     const compliantDefault = isCandidateCompliantWithParameters(
-      cand49.quote,
-      cand49.score.total,
+      cand.quote,
+      cand.score.total,
       DEFAULT_SYSTEM_PARAMETERS,
       false
     ).compliant;
 
     const acceptedParams = {
       ...DEFAULT_SYSTEM_PARAMETERS,
-      minScoreEurope: 52,
+      minScoreEurope: 94,
     };
-    const setupWithAccepted = buildExecutionSetup(cand49, null, 'EU', acceptedParams, {
+    const setupWithAccepted = buildExecutionSetup(cand, null, 'EU', acceptedParams, {
       currentTime: BASE_NOW_ROME,
     });
     const compliantWithAccepted = isCandidateCompliantWithParameters(
-      cand49.quote,
-      cand49.score.total,
+      cand.quote,
+      cand.score.total,
       acceptedParams,
       false
     ).compliant;
 
     const passed =
-      cand49.score.total === 49 &&
+      cand.score.total >= TRADING_PARAMS.MIN_SCORE_EU &&
       setupDefault.decision === 'TRADE' &&
       compliantDefault === true &&
       setupWithAccepted.decision === 'NESSUN_TRADE' &&
@@ -1515,7 +1519,7 @@ function runAllTests() {
     recordTest(
       'T48',
       'Ottimizzazione parametri: minScoreEurope dinamico blocca Gate G11 e compliance',
-      { candidateScore: cand49.score.total, defaultMin: 48, acceptedMin: 52 },
+      { candidateScore: cand.score.total, defaultMin: TRADING_PARAMS.MIN_SCORE_EU, acceptedMin: 94 },
       {
         defaultDecision: 'TRADE',
         defaultCompliant: true,
@@ -1660,7 +1664,14 @@ function runAllTests() {
       makeUSTrade('us2'),
     ];
 
-    const dual = evaluateDualSystemOptimization(mixedTrades, DEFAULT_SYSTEM_PARAMETERS, 5);
+    // Parametri correnti sotto i tetti del motore (60 pt / 1.10x): così l'inasprimento
+    // è ancora proponibile. Con i default nuovi la proposta sarebbe satura e il test
+    // non misurerebbe più l'isolamento Europa/Usa.
+    const dual = evaluateDualSystemOptimization(
+      mixedTrades,
+      { ...DEFAULT_SYSTEM_PARAMETERS, minScoreEurope: 52, minRvolEurope: 0.95 },
+      5
+    );
 
     const euValid = dual.eu !== null;
     const usValid = dual.us !== null;
@@ -1769,43 +1780,46 @@ function runAllTests() {
   }
 
   // --------------------------------------------------------------------------
-  // TEST T54: Soglia effettiva RVOL Europa di pre-screening pari a 0.85
+  // TEST T54: Soglia effettiva RVOL Europa di pre-screening (MIN_RVOL_EU)
   // --------------------------------------------------------------------------
   {
     const paramVal = TRADING_PARAMS.MIN_RVOL_EU;
+    const belowRvol = 1.09;
 
-    // Candidato EU con RVOL = 0.84 (sotto soglia 0.85) -> respinto per RVOL
+    // Candidato EU con RVOL sotto la soglia -> respinto per RVOL
     const quoteEuBelow = createBaseFixtureQuote({
       market: 'EU',
-      rvol: 0.84,
+      rvol: belowRvol,
     });
     const checkBelow = isCandidateCompliantWithParameters(
       quoteEuBelow,
-      60,
+      80,
       DEFAULT_SYSTEM_PARAMETERS,
       false
     );
-    const belowBlocked = !checkBelow.compliant && checkBelow.reasons.some((r) => r.includes('RVOL 0.84x < 0.85x (EU)'));
+    const belowBlocked = !checkBelow.compliant && checkBelow.reasons.some((r) =>
+      r.includes(`RVOL ${belowRvol.toFixed(2)}x < ${paramVal}x (EU)`)
+    );
 
-    // Candidato EU con RVOL = 0.85 (alla soglia 0.85) -> ammesso (nessun motivo RVOL)
+    // Candidato EU con RVOL esattamente alla soglia -> ammesso (nessun motivo RVOL)
     const quoteEuPass = createBaseFixtureQuote({
       market: 'EU',
-      rvol: 0.85,
+      rvol: paramVal,
     });
     const checkPass = isCandidateCompliantWithParameters(
       quoteEuPass,
-      60,
+      80,
       DEFAULT_SYSTEM_PARAMETERS,
       false
     );
     const passAllowed = !checkPass.reasons.some((r) => r.includes('RVOL'));
 
-    const passed = paramVal === 0.85 && belowBlocked && passAllowed;
+    const passed = paramVal === 1.10 && belowBlocked && passAllowed;
     recordTest(
       'T54',
-      'Verifica soglia EU effettiva RVOL di pre-screening pari a 0.85 (0.84x respinto, 0.85x ammesso)',
-      { expectedThreshold: 0.85, belowRvol: 0.84, passRvol: 0.85 },
-      { paramVal: 0.85, belowBlocked: true, passAllowed: true },
+      'Verifica soglia EU effettiva RVOL di pre-screening pari a 1.10 (1.09x respinto, 1.10x ammesso)',
+      { expectedThreshold: 1.1, belowRvol, passRvol: paramVal },
+      { paramVal: 1.1, belowBlocked: true, passAllowed: true },
       { paramVal, belowBlocked, passAllowed },
       passed
     );

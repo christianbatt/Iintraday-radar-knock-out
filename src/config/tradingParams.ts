@@ -222,7 +222,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   STOP_BUF: 0.002, // Buffer di sicurezza oltre il minimo/massimo ORB per posizionare lo stop S (0.2%) [Provvisorio]
 
   // Moltiplicatori di Target e Uscita
-  T1_R: 1.6, // Target 1 espresso in multipli di R (1.6R)
+  T1_R: 1.35, // Target 1 raggiungibile entro ADR residuo + cutoff 11:30
   T2_R: 2.8, // Target 2 espresso in multipli di R (2.8R)
   EXIT_T1_PCT: 70, // Percentuale di monetizzazione della posizione raggiunta su T1 (70%)
 
@@ -240,14 +240,14 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   BROKER_FEE_PER_SIDE_EUR: 1.00, // Commissione Trade Republic per lato (1.00 € entrata + 1.00 € uscita)
 
   // Soglie Minime di RVOL per Mercato
-  MIN_RVOL_EU: 0.85, // Soglia minima RVOL per Europa (0.85x)
-  MIN_RVOL_US: 1.15, // Soglia minima RVOL per USA (1.15x)
+  MIN_RVOL_EU: 1.10, // Soglia minima RVOL per Europa (1.10x)
+  MIN_RVOL_US: 1.40, // Soglia minima RVOL per USA (1.40x)
   // IPOTESI: rapporto minRvolUSA / minRvolEurope (calculator e UI). Valore storico 1.35, non validato empiricamente.
   RVOL_USA_MULTIPLIER: 1.35,
 
   // Soglie Minime di Punteggio per Mercato (Unica Fonte di Verità)
-  MIN_SCORE_EU: 48, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
-  MIN_SCORE_US: 58, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
+  MIN_SCORE_EU: 60, // Punteggio minimo qualificazione Top Pick Europa (senza punti liquidità)
+  MIN_SCORE_US: 70, // Punteggio minimo qualificazione Top Pick USA (senza punti liquidità)
 
   // Banda di Neutralità Futures Benchmark
   FUT_NEUTRAL_BAND: 0.15, // Percentuale futures considerata neutrale (|chg| <= 0.15% -> 12pt)
