@@ -28,7 +28,8 @@
  */
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------- argomenti
 
@@ -171,8 +172,8 @@ function tCrit(df: number) {
 
 // ---------------------------------------------------------------- tipi
 
-interface Bar { t: number; o: number; h: number; l: number; c: number; }
-interface Setup {
+export interface Bar { t: number; o: number; h: number; l: number; c: number; }
+export interface Setup {
   raw: any; symbol: string; dir: 1 | -1;
   entry: number; stop: number; target: number;
   entryTs: number; date: string; key: string;
@@ -224,7 +225,7 @@ function normBars(raw: any): Bar[] {
 
 const BAR_CACHE = new Map<string, Bar[] | null>();
 const BAR_FILE = new Map<string, string>();
-function loadBars(symbol: string): Bar[] | null {
+export function loadBars(symbol: string): Bar[] | null {
   if (BAR_CACHE.has(symbol)) return BAR_CACHE.get(symbol)!;
   let result: Bar[] | null = null;
   if (existsSync(BARSD)) {
@@ -343,7 +344,7 @@ function markRAt(s: Setup, bars: Bar[], horizonSec: number,
  *   R    = dir*(exit - entry)/(entry - stop)                     (rMultiple)
  * Chiamata originale: delay_replay.ts:349-350, priceAt(bars, decisionTs + HORIZON_SEC).
  */
-function markRReplay(s: Setup, bars: Bar[]): number | null {
+export function markRReplay(s: Setup, bars: Bar[]): number | null {
   const risk = Math.abs(s.entry - s.stop);
   if (!(risk > 0)) return null;
   const tgt = s.entryTs + MARK_HORIZON * 1000;
@@ -370,7 +371,7 @@ type BarrierResult = {
   exitTs: number | null; sameBar: boolean;
 };
 
-function barrierR(s: Setup, bars: Bar[], horizonSec: number, beTrigger: number | null): BarrierResult {
+export function barrierR(s: Setup, bars: Bar[], horizonSec: number, beTrigger: number | null): BarrierResult {
   const risk = Math.abs(s.entry - s.stop);
   if (!(risk > 0)) return { r: null, exit: 'unresolved', nBars: 0, exitTs: null, sameBar: false };
   const bounded = Number.isFinite(horizonSec);
@@ -1015,4 +1016,5 @@ function main() {
   log(`i3_barrier — fine ${new Date().toISOString()} (Europe/Rome: ${romeNow()})`);
 }
 
-main();
+const invokedPath = process.argv[1] ? resolve(process.argv[1]) : '';
+if (invokedPath === fileURLToPath(import.meta.url)) main();

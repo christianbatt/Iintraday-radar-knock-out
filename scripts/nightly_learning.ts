@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { getApps as getFirebaseAdminApps, initializeApp as initializeFirebaseAdminApp } from 'firebase-admin/app';
 import { getFirestore as getFirebaseAdminFirestore } from 'firebase-admin/firestore';
+import type { Firestore } from 'firebase-admin/firestore';
 import { ExcludedSetupRecord, TradeJournalEntry } from '../src/types/radar';
 import { LearningResult, validateLearningPattern } from '../src/utils/learningValidator';
 import { updateAIMemory } from '../src/utils/memoryUpdater';
@@ -59,19 +61,33 @@ function loadSharedStateFromDisk(filePath: string): SharedState {
   }
 }
 
-async function loadSharedStateFromFirestore(): Promise<SharedState> {
+/**
+ * Apre il database Firestore con l'SDK admin, oppure `null` se il progetto non
+ * e' configurato. Usata in lettura e in scrittura: una sola inizializzazione.
+ */
+function openAdminFirestore(): Firestore | null {
   const projectId =
     process.env.FIREBASE_PROJECT_ID ||
     process.env.GOOGLE_CLOUD_PROJECT ||
     process.env.GCLOUD_PROJECT ||
     process.env.VITE_FIREBASE_PROJECT_ID;
-  if (!projectId) return { journalEntries: [], excludedRecords: [] };
-
+  if (!projectId) return null;
   try {
     const adminApp = getFirebaseAdminApps().find((candidate) => candidate.options.projectId === projectId) ||
       initializeFirebaseAdminApp({ projectId }, 'nightly-learning');
     const databaseId = process.env.FIRESTORE_DATABASE_ID || '(default)';
-    const database = getFirebaseAdminFirestore(adminApp, databaseId);
+    return getFirebaseAdminFirestore(adminApp, databaseId);
+  } catch (error) {
+    console.warn('[Nightly Learning] Firestore non inizializzabile:', error);
+    return null;
+  }
+}
+
+async function loadSharedStateFromFirestore(): Promise<SharedState> {
+  const database = openAdminFirestore();
+  if (!database) return { journalEntries: [], excludedRecords: [] };
+
+  try {
     const [tradesSnapshot, excludedSnapshot] = await Promise.all([
       database.collectionGroup('trades').get(),
       database.collectionGroup('excludedSetups').get(),
@@ -105,6 +121,97 @@ export async function loadSharedState(filePath = SHARED_STATE_FILE): Promise<Sha
     journalEntries: Array.from(journalById.values()),
     excludedRecords: Array.from(excludedById.values()),
   };
+}
+
+interface DiskStore {
+  version: number;
+  users: Record<string, Record<string, unknown>>;
+}
+
+/** `userId:recordId` -> parti separate. Un id senza prefisso e' `legacy`. */
+function splitPrefixedId(prefixed: string): { userId: string; recordId: string } {
+  const index = prefixed.indexOf(':');
+  if (index <= 0) return { userId: 'legacy', recordId: prefixed };
+  return { userId: prefixed.slice(0, index), recordId: prefixed.slice(index + 1) };
+}
+
+function readDiskStore(filePath: string): DiskStore {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!isRecord(parsed)) return { version: 1, users: {} };
+    const version = typeof parsed.version === 'number' ? parsed.version : 1;
+    if (isRecord(parsed.users)) {
+      const users: Record<string, Record<string, unknown>> = {};
+      for (const [userId, value] of Object.entries(parsed.users)) {
+        if (isRecord(value)) users[userId] = { ...value };
+      }
+      return { version, users };
+    }
+    // Forma storica senza `users`: lo stato radice appartiene a `legacy`.
+    return { version, users: { legacy: { ...parsed } } };
+  } catch {
+    return { version: 1, users: {} };
+  }
+}
+
+/**
+ * Scrive i soli record risolti, in merge per id: lo stato locale non perde
+ * campi scritti dal client e non crea duplicati se il job gira due volte.
+ * Se Firestore e' configurato aggiorna anche `users/{uid}/excludedSetups/{sha256(id)}`,
+ * la stessa chiave usata da POST /api/sync/state (server.ts).
+ */
+export async function saveSharedState(
+  records: ExcludedSetupRecord[],
+  filePath = SHARED_STATE_FILE
+): Promise<{ disk: number; firestore: number; firestoreError: string | null }> {
+  const store = readDiskStore(filePath);
+  let disk = 0;
+
+  for (const record of records) {
+    const { userId, recordId } = splitPrefixedId(record.id);
+    const userState = store.users[userId] ? { ...store.users[userId] } : {};
+    const existing = Array.isArray(userState.excludedRecords)
+      ? (userState.excludedRecords as ExcludedSetupRecord[])
+      : [];
+    const byId = new Map<string, ExcludedSetupRecord>();
+    for (const item of existing) {
+      const itemId = typeof item?.id === 'string' ? splitPrefixedId(item.id).recordId : '';
+      if (itemId) byId.set(itemId, item);
+    }
+    byId.set(recordId, { ...record, id: recordId });
+    userState.excludedRecords = Array.from(byId.values());
+    store.users[userId] = userState;
+    disk++;
+  }
+
+  if (disk > 0) {
+    const temporaryPath = `${filePath}.tmp-${process.pid}`;
+    fs.writeFileSync(temporaryPath, JSON.stringify({ version: store.version, users: store.users }, null, 2), 'utf8');
+    fs.renameSync(temporaryPath, filePath);
+  }
+
+  let firestore = 0;
+  let firestoreError: string | null = null;
+  const database = openAdminFirestore();
+  if (database && records.length > 0) {
+    try {
+      const batch = database.batch();
+      for (const record of records) {
+        const { userId, recordId } = splitPrefixedId(record.id);
+        const documentId = createHash('sha256').update(recordId).digest('hex');
+        const reference = database.collection('users').doc(userId).collection('excludedSetups').doc(documentId);
+        batch.set(reference, { ...record, id: recordId }, { merge: true });
+        firestore++;
+      }
+      await batch.commit();
+    } catch (error) {
+      firestore = 0;
+      firestoreError = error instanceof Error ? error.message : String(error);
+      console.warn('[Nightly Learning] Scrittura Firestore fallita:', firestoreError);
+    }
+  }
+
+  return { disk, firestore, firestoreError };
 }
 
 function sessionWindow(timestamp: string, market: 'EU' | 'US' | 'GLOBAL'): string {
