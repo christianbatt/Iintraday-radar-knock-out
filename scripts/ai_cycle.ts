@@ -25,6 +25,12 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { TRADING_PARAMS } from '../src/config/tradingParams';
 import { calculateOrbFromIntradayBars } from '../src/utils/calculator';
+import {
+  runWalkForward,
+  validateWalkForwardResults,
+  DEFAULT_WALKFORWARD_CONFIG,
+  DEFAULT_PARAM_SPACE,
+} from './walkforward';
 
 const ARGS = new Map<string, string>();
 for (const a of process.argv.slice(2)) {
@@ -988,7 +994,7 @@ function postmortem() {
 
 // ---------------------------------------------------------------- train
 
-function train() {
+async function train() {
   log('=== SELETTORE — validazione out-of-sample ===');
   const pp = join(ART, 'ai_payoff.json');
   if (!existsSync(pp)) fail(2, 'manca artifacts/ai_payoff.json: esegui prima `payoff`');
@@ -1011,6 +1017,41 @@ function train() {
   }
   // Percorso di addestramento: 3 parametri (stopPctMax, oraMin, oraMax), split temporale.
   const setups = loadSetups(0, true);
+
+  // --- WALK-FORWARD VALIDATION GATE (Sprint 1) ---
+  // Sta prima della griglia: se la validazione walk-forward non passa, nessuna
+  // modifica ai parametri viene proposta. Le barre si prendono con `bars()`,
+  // perché `loadSetups` restituisce setup, non barre 5 minuti.
+  log('');
+  log('🔄 Running walk-forward validation...');
+  const dataForWF = new Map<string, Bar[]>();
+  for (const sym of [...new Set(setups.map((s) => s.sym))]) {
+    const serie = bars(sym);
+    if (serie && serie.length > 0) dataForWF.set(sym, serie);
+  }
+  const wfReport = await runWalkForward(
+    dataForWF,
+    DEFAULT_WALKFORWARD_CONFIG,
+    DEFAULT_PARAM_SPACE
+  );
+  const validation = validateWalkForwardResults(wfReport);
+  log(`📊 Walk-Forward Results:`);
+  log(`   Folds executed: ${wfReport.folds.length}/${wfReport.config.nFolds}`);
+  log(`   Total trades: ${wfReport.summary.totalTrades}`);
+  log(`   Avg netR: ${wfReport.summary.avgNetR.toFixed(4)}`);
+  log(`   Positive folds: ${wfReport.summary.positiveFolds}/${wfReport.summary.totalFolds}`);
+  log(`   Validation: ${validation.passed ? '✅ PASSED' : '❌ FAILED'}`);
+  log(`   Reason: ${validation.reason}`);
+  if (!validation.passed) {
+    log('');
+    log('🛑 GATE INVALICABILE: Walk-forward validation failed.');
+    log('   Nessuna modifica parametri proposta.');
+    log(`   Reason: ${validation.reason}`);
+    return { trained: false, verdict: `walk-forward-failed: ${validation.reason}` };
+  }
+  log('');
+  log('✅ Walk-forward validation passed. Proceeding with parameter analysis...');
+  // --- FINE WALK-FORWARD GATE ---
   const rows: Array<{ s: Setup; w: Walk }> = [];
   for (const s of setups) {
     const b = bars(s.sym);
@@ -1102,13 +1143,13 @@ function promote() {
 
 // ---------------------------------------------------------------- cycle
 
-function cycle() {
+async function cycle() {
   log(`i3_barrier/ai_cycle — inizio ${new Date().toISOString()}`);
   const p = payoff();
   const g = g4fill();
   const u = upstream();
   const pm = postmortem();
-  const t = train();
+  const t = await train();
   log('');
   log('=== RIEPILOGO CICLO ===');
   log(`  payoff        : ${p.anyPositiveK ? `k=${p.bestK} meanR=${num(p.bestMean)}` : 'nessun k positivo'}`);
@@ -2830,8 +2871,8 @@ switch (CMD) {
   case 'daysneeded': daysneeded(); break;
   case 'fillaudit': fillaudit(); break;
   case 'postmortem': postmortem(); break;
-  case 'train':    train(); break;
-  case 'cycle':    cycle(); break;
+  case 'train':    await train(); break;
+  case 'cycle':    await cycle(); break;
   case 'promote':  promote(); break;
   default: fail(2, `sottocomando sconosciuto: ${CMD}. Usa payoff|surface|population|deathcheck|g4fill|upstream|postmortem|train|cycle|promote|perimeter|symbols|reason9|daysneeded|tests|persymbol`);
 }
