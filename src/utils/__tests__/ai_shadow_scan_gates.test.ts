@@ -28,7 +28,7 @@ import {
   type ScanCandidateSnapshot,
 } from '../../server/aiScanEvaluation';
 
-const GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
+const GATES = ['G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
 
 function snapshot(count: number): ScanCandidateSnapshot[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -184,7 +184,7 @@ describe('gate G1-G13 nel log AI', () => {
       assert.doesNotMatch(line, /motivo: n\.d\./);
     }
     const distinctGates = new Set(lines.map((line) => line.split('gate: ')[1].split(' | ')[0]));
-    assert.equal(distinctGates.size, 13);
+    assert.equal(distinctGates.size, GATES.length);
     console.log('RIGHE_PROMPT_E1:\n' + lines.slice(0, 3).join('\n'));
 
     const result = await evaluateScanCandidates(resolved.candidates, 'specialize', makeMockLlm(), 10, {

@@ -62,12 +62,12 @@ const AGED = read('pipeline_snapshot_aged.json');
 // (marketTs fresco: G13 passa in entrambe le modalita'), mentre sulla fixture
 // aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
 // senza override segue BASELINE_ON / BASELINE_ON_AGED.
-// Rigenerati il 13/12/2026 (Sprint 2, Soluzione 6): con VWAP_HARD_GATE = true
-// il filtro VWAP toglie un candidato dallo snapshot e la catena emette un setup
-// diverso. I valori precedenti erano 3ea7044a... (normale) e 728e93d2... (aged).
-const BASELINE_OFF = '66d31dd635504f91f70afeb334f94b1fae541203e4044e7215a6301f672988ec';
-const BASELINE_ON = '66d31dd635504f91f70afeb334f94b1fae541203e4044e7215a6301f672988ec';
-const BASELINE_ON_AGED = '3ead40b12b25fa58e653f27dd10078455bf48ce192ede720b779c1359501cae4';
+// Rigenerati il 13/12/2026 (Sprint 2): VWAP_HARD_GATE = true e rimozione dei
+// gate inerti G1, G3, G5, G6 cambiano l'output canonico dell'harness.
+// Valori precedenti: 3ea7044a... (normale) e 728e93d2... (aged).
+const BASELINE_OFF = 'e347eb9cfd6bfdfde7312760d545c5196744ccec0e91eaf10c3728958e171d9b';
+const BASELINE_ON = 'e347eb9cfd6bfdfde7312760d545c5196744ccec0e91eaf10c3728958e171d9b';
+const BASELINE_ON_AGED = '518699d3cdad67d121cd86aec3b1b0c2d5f7ce23d5be702fe8db59b2c8bfd8dc';
 
 function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
   return canonical(
@@ -93,10 +93,10 @@ describe('I0 — harinnes deterministico e baseline', () => {
     assert.equal(sha256(run(SNAP)), BASELINE_OFF);
   });
 
-  it('la pipeline esercita davvero i gate (G1..G13 presenti)', () => {
+  it('la pipeline esercita davvero i gate attivi (G2..G13)', () => {
     const setup = euSetup(run(SNAP));
     const keys = Object.keys(setup.gateResults);
-    for (const g of ['G1', 'G2', 'G4', 'G11', 'G12', 'G13']) {
+    for (const g of ['G2', 'G4', 'G11', 'G12', 'G13']) {
       assert.ok(keys.includes(g), `gate ${g} assente: ${keys.join(',')}`);
     }
     assert.ok(setup.ticker !== null, 'nessun Top Pick: la fixture non esercita la pipeline');

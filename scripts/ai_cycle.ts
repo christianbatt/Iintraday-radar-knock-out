@@ -140,7 +140,7 @@ type Setup = {
   sym: string; ts: number; dir: 1 | -1; entry: number; stop: number; target: number;
   date: string; gates: string[]; emitted: boolean; blocked: string | null;
 };
-const GATE_ORDER = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
+const GATE_ORDER = ['G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
 function firstMissingGate(passed: string[]): string | null {
   const s = new Set(passed);
   for (const g of GATE_ORDER) if (!s.has(g)) return g;

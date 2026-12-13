@@ -2251,7 +2251,6 @@ export function buildExecutionSetup(
       : direction === 'SHORT'
       ? (quote.orbBreakoutTimeShort ?? null)
       : null;
-  const marketTime = getMarketTime(marketType, currentTime);
   // I2b: G13 non e' piu' cieco. Con il flag 'on' legge quote.marketTs (tempo di
   // mercato); con 'off' resta esattamente il comportamento storico.
   const g13UseMarketTs =
@@ -2260,24 +2259,15 @@ export function buildExecutionSetup(
       : options.stalenessFlag === 'on';
   const staleness = checkQuoteStaleness(quote, currentTime, { useMarketTs: g13UseMarketTs });
 
-  // 8. Evaluation of Gates G1 to G11 in exact sequence
+  // 8. Valutazione dei gate attivi (G2, G4, G7-G13): dallo Sprint 2 i gate
+  // G1 (liquidità), G3 (orario ORB), G5 (freschezza) e G6 (target raggiunto)
+  // sono stati tolti perché non filtravano nulla (Soluzione 7).
   const gateResults: Record<string, { passed: boolean; label: string; message?: string }> = {};
 
-  // G1 Liquidità: Liq€ < LIQ_MIN_EUR → LIQUIDITÀ INSUFFICIENTE
-  // Se mancano le 20 barre complete o Liq€ è assente, cade in G2 (DATI INSUFFICIENTI), non in G1.
   const liqEur = quote.liqEur20d ?? null;
   const hasInsufficientBarsForLiq =
     quote.completedBarsCount != null &&
     quote.completedBarsCount < TRADING_PARAMS.LIQ_BARS_REQUIRED;
-  const g1Pass =
-    liqEur == null || hasInsufficientBarsForLiq
-      ? true
-      : liqEur + eps >= TRADING_PARAMS.LIQ_MIN_EUR;
-  gateResults['G1'] = {
-    passed: g1Pass,
-    label: 'Liquidità',
-    message: g1Pass ? undefined : 'LIQUIDITÀ INSUFFICIENTE',
-  };
 
   // G2 Dati: manca ORB, ATR14, ADR14, C_ieri, volume, prezzo, gap, o barre complete insufficienti → DATI INSUFFICIENTI
   const g2Pass =
@@ -2303,45 +2293,12 @@ export function buildExecutionSetup(
     message: g2Pass ? undefined : 'DATI INSUFFICIENTI',
   };
 
-  // G3 Orario: t < chiusura ORB → ATTENDERE CHIUSURA ORB
-  const g3Pass = !marketTime.isBeforeOrb;
-  gateResults['G3'] = {
-    passed: g3Pass,
-    label: 'Orario ORB',
-    message: g3Pass ? undefined : 'ATTENDERE CHIUSURA ORB',
-  };
-
   // G4 Estensione: Estensione(t) > EST_MAX → TRIGGER GIÀ SUPERATO
   const g4Pass = extensionFraction <= TRADING_PARAMS.EST_MAX + eps;
   gateResults['G4'] = {
     passed: g4Pass,
     label: 'Estensione',
     message: g4Pass ? undefined : 'TRIGGER GIÀ SUPERATO',
-  };
-
-  // G5 Freschezza: Tb esiste e (t − Tb) > FRESH_MIN minuti → TRIGGER SCADUTO
-  let g5Pass = true;
-  if (Tb != null) {
-    const diffMin = (currentTime.getTime() - new Date(Tb).getTime()) / 60000;
-    if (diffMin > TRADING_PARAMS.FRESH_MIN + eps) {
-      g5Pass = false;
-    }
-  }
-  gateResults['G5'] = {
-    passed: g5Pass,
-    label: 'Freschezza',
-    message: g5Pass ? undefined : 'TRIGGER SCADUTO',
-  };
-
-  // G6 Target: H_sess(t) >= T1 (long) o L_sess(t) <= T1 (short) → T1 RAGGIUNTO
-  const g6Pass =
-    direction === 'LONG'
-      ? !(highToday != null && highToday + eps >= target1Level)
-      : !(lowToday != null && lowToday - eps <= target1Level);
-  gateResults['G6'] = {
-    passed: g6Pass,
-    label: 'Target',
-    message: g6Pass ? undefined : 'T1 RAGGIUNTO',
   };
 
   // G7 ADR: Consumo_ADR(t) > ADR_MAX → RANGE ESAURITO
@@ -2457,7 +2414,7 @@ export function buildExecutionSetup(
   }
 
   const gateKeys = [
-    'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14',
+    'G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14',
   ].filter((k) => k in gateResults);
   const firstFailedKey = gateKeys.find((k) => !gateResults[k].passed);
 

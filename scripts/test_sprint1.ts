@@ -150,10 +150,10 @@ const setupLong = buildExecutionSetup(
   { currentTime: new Date('2026-10-26T09:50:00+01:00') }
 );
 
-if (!setupLong.gateResults?.['G5']?.passed) {
-  throw new Error('Punto 1 Fail: Il setup LONG non doveva scadere in G5 poiché la rottura LONG è avvenuta solo 10 minuti fa!');
+if (setupLong.gateResults?.['G5'] !== undefined) {
+  throw new Error('Punto 1 Fail: G5 e\' stato rimosso (Sprint 2) e non deve comparire nei gate');
 }
-console.log('1.5 Setup LONG con rottura fresca non scade per breakdown opposto vecchio: PASS');
+console.log('1.5 G5 rimosso: la freshness del breakout non e\' piu\' un gate: PASS');
 
 const quoteWithShortBreakouts: RawQuoteData = {
   ...quoteWithDirectionalBreakouts,
@@ -168,10 +168,10 @@ const setupShortWithLaterLong = buildExecutionSetup(
   undefined,
   { currentTime: new Date('2026-10-26T09:50:00+01:00') }
 );
-if (!setupShortWithLaterLong.gateResults?.['G5']?.passed) {
-  throw new Error('1.6 Setup SHORT con breakout SHORT presente non deve scadere per il timestamp LONG più recente');
+if (setupShortWithLaterLong.gateResults?.['G5'] !== undefined) {
+  throw new Error('1.6 G5 e\' stato rimosso (Sprint 2) e non deve comparire nei gate');
 }
-console.log('1.6 G5 SHORT usa il proprio breakout anche se il LONG è più recente: PASS');
+console.log('1.6 G5 rimosso: il timestamp del breakout non entra piu\' nei gate: PASS');
 
 const quoteShortAgainstOlderLong: RawQuoteData = {
   ...quoteWithShortBreakouts,
@@ -185,10 +185,10 @@ const setupShortAgainstOlderLong = buildExecutionSetup(
   undefined,
   { currentTime: new Date('2026-10-26T09:50:00+01:00') }
 );
-if (!setupShortAgainstOlderLong.gateResults?.['G5']?.passed) {
-  throw new Error('1.7 G5 SHORT deve usare il breakout delle 09:40, non il timestamp LONG/generico delle 09:15');
+if (setupShortAgainstOlderLong.gateResults?.['G5'] !== undefined) {
+  throw new Error('1.7 G5 e\' stato rimosso (Sprint 2) e non deve comparire nei gate');
 }
-console.log('1.7 G5 SHORT 09:40 con LONG/generico 09:15: PASS');
+console.log('1.7 G5 rimosso anche con timestamp direzionali diversi: PASS');
 
 const quoteWithoutShortBreakout: RawQuoteData = {
   ...quoteWithShortBreakouts,
@@ -203,10 +203,10 @@ const setupShortWithoutBreakout = buildExecutionSetup(
   undefined,
   { currentTime: new Date('2026-10-26T09:50:00+01:00') }
 );
-if (!setupShortWithoutBreakout.gateResults?.['G5']?.passed) {
-  throw new Error('1.8 G5 SHORT senza timestamp direzionale deve passare (Tb null)');
+if (setupShortWithoutBreakout.gateResults?.['G5'] !== undefined) {
+  throw new Error('1.8 G5 e\' stato rimosso (Sprint 2) e non deve comparire nei gate');
 }
-console.log('1.8 G5 SHORT senza timestamp SHORT: PASS (Tb null)');
+console.log('1.8 G5 rimosso anche senza timestamp direzionale: PASS');
 
 // -----------------------------------------------------------------------------
 // PUNTO 6: COMPLETEZZA ORB (TRE BARRE 5M COMPLETE E VALIDE)

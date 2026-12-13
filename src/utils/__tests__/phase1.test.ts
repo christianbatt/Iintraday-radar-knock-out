@@ -188,32 +188,28 @@ function runAllTests() {
     );
   }
 
-  // T03 | now = 11:30 | G5 TRIGGER SCADUTO
+  // T03 | now = 11:30 | G5 rimosso (Sprint 2): la freschezza non blocca piu'
   {
     const now1130 = new Date('2026-10-26T11:30:00+01:00');
-    // G5 LONG usa il timestamp direzionale, non il campo generico legacy.
     const q = createBaseFixtureQuote({
       orbBreakoutTimeLong: new Date('2026-10-26T09:30:00+01:00').toISOString(),
     });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now1130 });
     const g5 = setup.gateResults?.['G5'];
-    const passed =
-      g5?.passed === false &&
-      g5?.message === 'TRIGGER SCADUTO' &&
-      setup.decision === 'NESSUN_TRADE' &&
-      setup.blockedGate === 'G5';
+    // A 11:30 la quota della fixture e' vecchia: il blocco arriva da G13, non da G5.
+    const passed = g5 === undefined && setup.blockedGate === 'G13';
     recordTest(
       'T03',
-      'now = 11:30 Rome (120 min da Tb 09:30) -> G5 TRIGGER SCADUTO',
+      'now = 11:30 Rome (120 min da Tb 09:30) -> G5 assente, blocca G13',
       { now: '11:30 Rome', Tb: '09:30 Rome', elapsedMin: 120 },
-      { g5Pass: false, message: 'TRIGGER SCADUTO', blockedGate: 'G5' },
-      { g5Pass: g5?.passed, message: g5?.message, blockedGate: setup.blockedGate },
+      { g5: 'assente', blockedGate: 'G13' },
+      { g5: g5 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
   }
 
-  // T04 | now = 10:30 (60 min) | G5 passa
+  // T04 | now = 10:30 (60 min) | G5 rimosso, il setup resta emesso
   {
     const now1030 = new Date('2026-10-26T10:30:00+01:00');
     const q = createBaseFixtureQuote({
@@ -223,40 +219,37 @@ function runAllTests() {
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now1030 });
     const g5 = setup.gateResults?.['G5'];
-    const passed = g5?.passed === true && setup.decision === 'TRADE';
+    const passed = g5 === undefined && setup.decision === 'TRADE';
     recordTest(
       'T04',
-      'now = 10:30 Rome (esattamente 60 min da Tb 09:30) -> G5 passa',
+      'now = 10:30 Rome (60 min da Tb 09:30) -> G5 assente, decisione TRADE',
       { now: '10:30 Rome', Tb: '09:30 Rome', elapsedMin: 60 },
-      { g5Pass: true, decision: 'TRADE' },
-      { g5Pass: g5?.passed, decision: setup.decision },
+      { g5: 'assente', decision: 'TRADE' },
+      { g5: g5 === undefined ? 'assente' : 'presente', decision: setup.decision },
       passed
     );
   }
 
-  // T05 | now = 10:31 (61 min) | G5 TRIGGER SCADUTO
+  // T05 | now = 10:31 (61 min) | G5 rimosso: nessun blocco per freschezza
   {
     const now1031 = new Date('2026-10-26T10:31:00+01:00');
     const q = createBaseFixtureQuote({ orbBreakoutTimeLong: new Date('2026-10-26T09:30:00+01:00').toISOString() });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now1031 });
     const g5 = setup.gateResults?.['G5'];
-    const passed =
-      g5?.passed === false &&
-      g5?.message === 'TRIGGER SCADUTO' &&
-      setup.decision === 'NESSUN_TRADE' &&
-      setup.blockedGate === 'G5';
+    // A 10:31 la quota della fixture e' vecchia: il blocco arriva da G13, non da G5.
+    const passed = g5 === undefined && setup.blockedGate === 'G13';
     recordTest(
       'T05',
-      'now = 10:31 Rome (61 min da Tb 09:30) -> G5 TRIGGER SCADUTO',
+      'now = 10:31 Rome (61 min da Tb 09:30) -> G5 assente, blocca G13',
       { now: '10:31 Rome', Tb: '09:30 Rome', elapsedMin: 61 },
-      { g5Pass: false, message: 'TRIGGER SCADUTO', blockedGate: 'G5' },
-      { g5Pass: g5?.passed, message: g5?.message, blockedGate: setup.blockedGate },
+      { g5: 'assente', blockedGate: 'G13' },
+      { g5: g5 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
   }
 
-  // T06 | H_sess = 100.54 (uguale a T1) | G6 T1 RAGGIUNTO
+  // T06 | H_sess = 100.54 (uguale a T1) | G6 rimosso: T1 raggiunto non blocca piu'
   {
     const q = createBaseFixtureQuote({ todayHigh: 100.54 });
     const cand = buildCandidateFromQuote(q);
@@ -264,32 +257,32 @@ function runAllTests() {
     const g6 = setup.gateResults?.['G6'];
     const passed =
       setup.target1Level === 100.54 &&
-      g6?.passed === false &&
-      g6?.message === 'T1 RAGGIUNTO' &&
-      setup.blockedGate === 'G6';
+      g6 === undefined &&
+      setup.blockedGate !== 'G6' &&
+      setup.decision === 'TRADE';
     recordTest(
       'T06',
-      'H_sess = 100.54 (uguale a T1) -> G6 T1 RAGGIUNTO',
+      'H_sess = 100.54 (uguale a T1) -> G6 assente, nessun blocco per target',
       { H_sess: q.todayHigh, T1: setup.target1Level },
-      { g6Pass: false, message: 'T1 RAGGIUNTO', blockedGate: 'G6' },
-      { g6Pass: g6?.passed, message: g6?.message, blockedGate: setup.blockedGate },
+      { g6: 'assente', blockedGate: null, decision: 'TRADE' },
+      { g6: g6 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
   }
 
-  // T07 | H_sess = 100.53 | G6 passa
+  // T07 | H_sess = 100.53 | G6 rimosso, il setup resta emesso
   {
     const q = createBaseFixtureQuote({ todayHigh: 100.53 });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
     const g6 = setup.gateResults?.['G6'];
-    const passed = setup.target1Level === 100.54 && g6?.passed === true && setup.decision === 'TRADE';
+    const passed = setup.target1Level === 100.54 && g6 === undefined && setup.decision === 'TRADE';
     recordTest(
       'T07',
-      'H_sess = 100.53 (< T1 100.54) -> G6 passa',
+      'H_sess = 100.53 (< T1 100.54) -> G6 assente, decisione TRADE',
       { H_sess: q.todayHigh, T1: setup.target1Level },
-      { g6Pass: true, decision: 'TRADE' },
-      { g6Pass: g6?.passed, decision: setup.decision },
+      { g6: 'assente', decision: 'TRADE' },
+      { g6: g6 === undefined ? 'assente' : 'presente', decision: setup.decision },
       passed
     );
   }
@@ -392,7 +385,7 @@ function runAllTests() {
     );
   }
 
-  // T13 | barre complete per volume = 19 | G2 DATI INSUFFICIENTI, non G1
+  // T13 | barre complete per volume = 19 | G2 DATI INSUFFICIENTI (G1 rimosso)
   {
     const bars19: DailyBarInput[] = Array.from({ length: 19 }, (_, idx) => ({
       date: `2026-10-${String(idx + 1).padStart(2, '0')}`,
@@ -412,16 +405,16 @@ function runAllTests() {
     const g2 = setup.gateResults?.['G2'];
     const passed =
       computedLiq === null &&
-      g1?.passed === true &&
+      g1 === undefined &&
       g2?.passed === false &&
       g2?.message === 'DATI INSUFFICIENTI' &&
       setup.blockedGate === 'G2';
     recordTest(
       'T13',
-      'barre complete per volume = 19 -> G2 DATI INSUFFICIENTI, non G1',
+      'barre complete per volume = 19 -> G2 DATI INSUFFICIENTI (G1 rimosso)',
       { completedBarsCount: bars19.length, computedLiqEur: computedLiq },
-      { g1Pass: true, g2Pass: false, blockedGate: 'G2', message: 'DATI INSUFFICIENTI' },
-      { g1Pass: g1?.passed, g2Pass: g2?.passed, blockedGate: setup.blockedGate, message: setup.reasonNoTrade },
+      { g1: 'assente', g2Pass: false, blockedGate: 'G2', message: 'DATI INSUFFICIENTI' },
+      { g1: g1 === undefined ? 'assente' : 'presente', g2Pass: g2?.passed, blockedGate: setup.blockedGate, message: setup.reasonNoTrade },
       passed
     );
   }
@@ -444,39 +437,36 @@ function runAllTests() {
     );
   }
 
-  // T15 | Liq€ = 2,900,000 | G1 LIQUIDITÀ INSUFFICIENTE
+  // T15 | Liq€ = 2,900,000 | G1 rimosso: la liquidità non blocca piu'
   {
     const q = createBaseFixtureQuote({ liqEur20d: 2_900_000 });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
     const g1 = setup.gateResults?.['G1'];
-    const passed =
-      g1?.passed === false &&
-      g1?.message === 'LIQUIDITÀ INSUFFICIENTE' &&
-      setup.blockedGate === 'G1';
+    const passed = g1 === undefined && setup.blockedGate !== 'G1' && setup.decision === 'TRADE';
     recordTest(
       'T15',
-      'Liq€ = 2,900,000 -> G1 LIQUIDITÀ INSUFFICIENTE',
+      'Liq€ = 2,900,000 -> G1 assente, nessun blocco per liquidità',
       { liqEur20d: q.liqEur20d },
-      { g1Pass: false, message: 'LIQUIDITÀ INSUFFICIENTE', blockedGate: 'G1' },
-      { g1Pass: g1?.passed, message: g1?.message, blockedGate: setup.blockedGate },
+      { g1: 'assente', blockedGate: null, decision: 'TRADE' },
+      { g1: g1 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
   }
 
-  // T16 | Liq€ = 3,100,000 | G1 passa
+  // T16 | Liq€ = 3,100,000 | G1 rimosso, il setup resta emesso
   {
     const q = createBaseFixtureQuote({ liqEur20d: 3_100_000 });
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: BASE_NOW_ROME });
     const g1 = setup.gateResults?.['G1'];
-    const passed = g1?.passed === true && setup.decision === 'TRADE';
+    const passed = g1 === undefined && setup.decision === 'TRADE';
     recordTest(
       'T16',
-      'Liq€ = 3,100,000 -> G1 passa',
+      'Liq€ = 3,100,000 -> G1 assente, decisione TRADE',
       { liqEur20d: q.liqEur20d },
-      { g1Pass: true, decision: 'TRADE' },
-      { g1Pass: g1?.passed, decision: setup.decision },
+      { g1: 'assente', decision: 'TRADE' },
+      { g1: g1 === undefined ? 'assente' : 'presente', decision: setup.decision },
       passed
     );
   }
@@ -951,28 +941,25 @@ function runAllTests() {
     );
   }
 
-  // T34 | now = 09:14:59 Rome | ATTENDERE CHIUSURA ORB
+  // T34 | now = 09:14:59 Rome | G3 rimosso: l'orario ORB non blocca piu'
   {
     const now091459 = new Date('2026-10-26T09:14:59+01:00');
     const q = createBaseFixtureQuote();
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now091459 });
     const g3 = setup.gateResults?.['G3'];
-    const passed =
-      g3?.passed === false &&
-      g3?.message === 'ATTENDERE CHIUSURA ORB' &&
-      setup.blockedGate === 'G3';
+    const passed = g3 === undefined && setup.blockedGate !== 'G3' && setup.decision === 'TRADE';
     recordTest(
       'T34',
-      'now = 09:14:59 Rome -> G3 ATTENDERE CHIUSURA ORB',
+      'now = 09:14:59 Rome -> G3 assente, nessun blocco per orario ORB',
       { now: getMarketTime('EU', now091459).timeFormatted },
-      { g3Pass: false, message: 'ATTENDERE CHIUSURA ORB', blockedGate: 'G3' },
-      { g3Pass: g3?.passed, message: g3?.message, blockedGate: setup.blockedGate },
+      { g3: 'assente', blockedGate: null, decision: 'TRADE' },
+      { g3: g3 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
   }
 
-  // T35 | now = 09:15:00 Rome | G3 passa
+  // T35 | now = 09:15:00 Rome | G3 rimosso, il setup resta emesso
   {
     const now091500 = new Date('2026-10-26T09:15:00+01:00');
     const q = createBaseFixtureQuote({
@@ -981,13 +968,13 @@ function runAllTests() {
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now091500 });
     const g3 = setup.gateResults?.['G3'];
-    const passed = g3?.passed === true && setup.decision === 'TRADE';
+    const passed = g3 === undefined && setup.decision === 'TRADE';
     recordTest(
       'T35',
-      'now = 09:15:00 Rome -> G3 passa',
+      'now = 09:15:00 Rome -> G3 assente, decisione TRADE',
       { now: getMarketTime('EU', now091500).timeFormatted },
-      { g3Pass: true, decision: 'TRADE' },
-      { g3Pass: g3?.passed, decision: setup.decision },
+      { g3: 'assente', decision: 'TRADE' },
+      { g3: g3 === undefined ? 'assente' : 'presente', decision: setup.decision },
       passed
     );
   }
@@ -1323,7 +1310,7 @@ function runAllTests() {
           r.barrierRecommended === 96.00 &&
           r.selectedLeverage === 25 &&
           r.gateResults != null &&
-          Object.keys(r.gateResults).length === 13
+          Object.keys(r.gateResults).length === 9
       );
 
     recordTest(
@@ -1342,7 +1329,7 @@ function runAllTests() {
         S: 99.6,
         B_rec: 96,
         L_sel: 25,
-        gatesCount: 13,
+        gatesCount: 9,
       },
       {
         missingThrows: missingModeError !== null,

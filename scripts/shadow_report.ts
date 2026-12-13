@@ -37,7 +37,7 @@ const BARSD = join(ART, 'bars');
 const REG = join('registry', 'ai_registry.jsonl');
 const PARAMETRIC_PCT = 0.1; // banda di frizione usata nei passi I/J (percentuale del prezzo)
 const GRID = [0.5, 1.0, 1.6, 2.0];
-const GATES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
+const GATES = ['G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
 
 function fail(code: number, msg: string): never {
   console.error(`\n[STOP exit ${code}] ${msg}\n`);
