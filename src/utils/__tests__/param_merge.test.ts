@@ -22,6 +22,11 @@ check('T2_partial_keeps_saved', (() => {
   return r.minScoreEurope === 65 && r.target1Multiplier === 1.35;
 })());
 check('T3_invalid_json', eq(loadParameters('{not json', BASE), BASE));
+// Sprint 4: un salvataggio di una versione precedente non tiene soglie vecchie.
+check('T12_old_version_resets_to_baseline', (() => {
+  const r = loadParameters(JSON.stringify({ version: 111, minScoreEurope: 60 }), BASE);
+  return eq(r, BASE);
+})());
 check('T4_same_version_conflict', (() => {
   const r = resolveRemoteParameters(BASE, { ...BASE, minScore: 70 }, BASE);
   return r.conflict && eq(r.result, BASE);

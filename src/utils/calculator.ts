@@ -43,7 +43,6 @@ import { TRADING_PARAMS, adxThresholds, vwapMaxStaleMin, vwapMaxZeroVolumeBars }
 export { adxThresholds };
 import { getMarketTime, getExchangeDateStr } from './timezone';
 import { SETUP_SELECTOR_LIVE } from '../config/liveSelector';
-import { STALENESS_USE_MARKET_TS } from '../config/stalenessFlag';
 import { applyCalendarSelector } from './setupSelector';
 import { buildShadowV1LiveDecisionVector } from './shadowV1LiveDecisionVector';
 
@@ -612,7 +611,9 @@ export function createJournalEntryFromSetup(
 
 // Default Adaptive System Parameters (Sincronizzati dinamicamente con TRADING_PARAMS)
 export const DEFAULT_SYSTEM_PARAMETERS: SystemParameters = {
-  version: 1,
+  // Sprint 4: la versione sale cosi' i client con parametri salvati vecchi
+  // ricadono sulla baseline nuova (soglie 46/56, pesi aggiornati).
+  version: 2,
   lastUpdated: TRADING_PARAMS.LAST_MODIFIED,
   minScore: 55,
   get minScoreEurope() {
@@ -2074,9 +2075,6 @@ export function buildExecutionSetup(
     macroCalendar?: MacroCalendarState;
     adrMax?: number;
     minScoreOverride?: number;
-    // I2b: override per-esecuzione del flag STALENESS_USE_MARKET_TS. Assente =
-    // si legge la costante di config (default 'off').
-    stalenessFlag?: 'on' | 'off';
   }
 ): ExecutionSetup {
   const currentTime = options?.currentTime || new Date();

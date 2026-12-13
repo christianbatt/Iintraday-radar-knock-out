@@ -15,6 +15,14 @@ export function loadParameters(saved: string | null, baseline: any): any {
     try {
       const parsed: unknown = JSON.parse(saved);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const stored = parsed as { version?: unknown };
+        const baselineVersion = typeof baseline?.version === 'number' ? baseline.version : 0;
+        // Un salvataggio con versione precedente non deve tenere soglie vecchie:
+        // si riparte dalla baseline corrente. Senza `version` resta il merge
+        // parziale storico (compatibilita' con i salvataggi vecchi).
+        if (typeof stored.version === 'number' && stored.version < baselineVersion) {
+          return { ...baseline };
+        }
         return { ...baseline, ...parsed };
       }
     } catch {

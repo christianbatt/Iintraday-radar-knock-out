@@ -167,8 +167,6 @@ export type PipelineOptions = {
   currentTime?: Date;
   entryMode?: 'SNAPSHOT_0915' | 'UNFROZEN_LATE' | 'MANUAL_FREEZE' | null;
   futuresChange?: number | { EU: number; US: number };
-  /** I2b: forza il valore del flag STALENESS_USE_MARKET_TS per questa esecuzione. */
-  stalenessFlag?: 'on' | 'off';
 };
 
 /**
@@ -186,17 +184,10 @@ export function runPipeline(
 
   const build = (market: 'EU' | 'US') => {
     const top = market === 'EU' ? dual.topEU : dual.topUS;
-    // Le opzioni sono costruite come variabile (non come literal) perche'
-    // `stalenessFlag` viene aggiunto alla firma in I2b: cosi' l'harness compila
-    // sia prima sia dopo, senza cambiare l'output con flag assente.
-    const buildOptions: NonNullable<Parameters<typeof buildExecutionSetup>[4]> = {
+    const setup = buildExecutionSetup(top, null, market, params, {
       entryMode: options.entryMode ?? 'SNAPSHOT_0915',
       currentTime,
-    };
-    if (options.stalenessFlag !== undefined) {
-      (buildOptions as { stalenessFlag?: 'on' | 'off' }).stalenessFlag = options.stalenessFlag;
-    }
-    const setup = buildExecutionSetup(top, null, market, params, buildOptions);
+    });
     return {
       topTicker: top?.quote.ticker ?? null,
       topScore: top?.score.total ?? null,
@@ -459,7 +450,6 @@ async function main(): Promise<void> {
   const appBase = arg('app-base', 'http://localhost:3000');
   const fixture = resolve(arg('fixture', FIXTURE_PATH));
   const outPath = arg('out', '');
-  const stalenessFlag = arg('staleness-flag', '') as '' | 'on' | 'off';
 
   if (flag('record')) {
     await record(appBase, fixture);
@@ -494,9 +484,6 @@ async function main(): Promise<void> {
       currentTime: asOf,
       entryMode: 'SNAPSHOT_0915',
       futuresChange: { EU: 0, US: 0 },
-      ...(stalenessFlag === 'on' || stalenessFlag === 'off'
-        ? { stalenessFlag }
-        : {}),
     })
   );
 

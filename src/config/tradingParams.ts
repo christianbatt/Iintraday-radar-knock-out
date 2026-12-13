@@ -198,7 +198,7 @@ export interface TradingParamsConfig {
 export const TRADING_PARAMS: TradingParamsConfig = {
   // Data e versione della specifica
   SPEC_VERSION: '1.0.0-phase1-final',
-  LAST_MODIFIED: '2026-10-26T00:45:00Z',
+  LAST_MODIFIED: '2026-12-13T00:00:00Z',
   EPSILON: 1e-9, // Tolleranza confronti floating point ai confini
 
   // Parametri di Rischio e Derivati Turbo Knock-Out

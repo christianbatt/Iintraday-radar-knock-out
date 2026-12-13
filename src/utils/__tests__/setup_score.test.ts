@@ -139,6 +139,8 @@ describe('Setup score - pesi e tetto 100 (Sprint 3, Decisione 1)', () => {
       P.W_RSI +
       P.W_TREND;
     assert.strictEqual(P.W_NEWS, 0, 'W_NEWS deve essere 0: nessun feed notizie reale');
+    assert.strictEqual(P.MIN_SCORE_EU, 46, 'soglia EU fissata dallo Sprint 4');
+    assert.strictEqual(P.MIN_SCORE_US, 56, 'soglia US fissata dallo Sprint 4');
     assert.strictEqual(sum, 100, `somma pesi = ${sum}`);
   });
 

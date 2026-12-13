@@ -56,26 +56,19 @@ const read = (name: string): Snapshot =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')) as Snapshot;
 
 const SNAP = read('pipeline_snapshot.json');
-const AGED = read('pipeline_snapshot_aged.json');
 
-// Valori asseriti. BASELINE_ON coincide con BASELINE_OFF sullo snapshot normale
-// (marketTs fresco: G13 passa in entrambe le modalita'), mentre sulla fixture
-// aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
-// senza override segue BASELINE_ON / BASELINE_ON_AGED.
-// Rigenerati il 13/12/2026 (Sprint 4): pesi W_GAP 14, W_FUTURES 11, W_NEWS 0
-// (somma 100), MIN_SCORE 46/56. Valori Sprint 2: e347eb9c... e 518699d3... (aged).
+// Valori asseriti. Rigenerati il 13/12/2026 (Sprint 4): pesi W_GAP 14,
+// W_FUTURES 11, W_NEWS 0 (somma 100), MIN_SCORE 46/56. Il blocco I2b sul flag
+// STALENESS_USE_MARKET_TS e' stato tolto: senza G13 confrontava hash uguali per
+// costruzione, quindi non provava nulla.
 const BASELINE_OFF = '9e5920e6ecbf9139025a3c2aa2b799d4cac1966345dc56f57d13b6db9424b8e1';
-const BASELINE_ON = '9e5920e6ecbf9139025a3c2aa2b799d4cac1966345dc56f57d13b6db9424b8e1';
-// Senza G13 la fixture aged produce lo stesso output canonico di quella normale.
-const BASELINE_ON_AGED = '9e5920e6ecbf9139025a3c2aa2b799d4cac1966345dc56f57d13b6db9424b8e1';
 
-function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
+function run(snapshot: Snapshot): string {
   return canonical(
     runPipeline(quotesAtRecordedInstant(snapshot), {
       currentTime: new Date(snapshot.recordedAt),
       entryMode: 'SNAPSHOT_0915',
       futuresChange: { EU: 0, US: 0 },
-      ...(stalenessFlag === undefined ? {} : { stalenessFlag }),
     }),
   );
 }
@@ -115,34 +108,4 @@ describe('I0 — harinnes deterministico e baseline', () => {
   });
 });
 
-describe('I2b — flag STALENESS_USE_MARKET_TS', () => {
-  it('PROVA A: flag off/assente -> BASELINE_OFF', () => {
-    assert.equal(sha256(run(SNAP)), BASELINE_OFF);
-    assert.equal(sha256(run(SNAP, 'off')), BASELINE_OFF);
-  });
 
-  it('PROVA A bis: con flag off la fixture aged non cambia nulla', () => {
-    assert.equal(sha256(run(AGED, 'off')), BASELINE_OFF);
-  });
-
-  it('default di config: come il flag on (dal 30/11/2026)', () => {
-    // Il default e' 'on': l'output senza override deve coincidere con quello
-    // esplicito 'on', sia sullo snapshot normale sia su quello invecchiato.
-    assert.equal(sha256(run(SNAP)), BASELINE_ON);
-    assert.equal(sha256(run(AGED)), BASELINE_ON_AGED);
-  });
-
-  it('PROVA B: flag on sullo snapshot normale -> BASELINE_ON, G13 assente', () => {
-    assert.equal(sha256(run(SNAP, 'on')), BASELINE_ON);
-    assert.equal(euSetup(run(SNAP, 'on')).gateResults.G13, undefined);
-  });
-
-  it('PROVA C: fixture aged -> G13 rimosso, il setup resta bloccato da G4', () => {
-    const text = run(AGED, 'on');
-    assert.equal(sha256(text), BASELINE_ON_AGED);
-    const setup = euSetup(text);
-    assert.equal(setup.gateResults.G13, undefined);
-    // La quote vecchia non e' piu' un gate: il blocco arriva da G4.
-    assert.equal(setup.blockedGate, 'G4');
-  });
-});

@@ -73,13 +73,13 @@ for (let i = 0; i < FOLDS; i += 1) {
   const points = dataset.points.filter((p) => block.includes(p.day));
   const rows = runEngine({ points, barsBySymbol: dataset.barsBySymbol, missing: [] });
   const m = metrics(rows);
-  const netR = rows.reduce((acc, r) => acc + (r.emitted && r.r != null ? r.r : 0), 0);
-  if (netR > 0) positiveFolds += 1;
+  const netR = m.sumR;
+  if (netR !== null && netR > 0) positiveFolds += 1;
   if (m.trades >= MIN_TRADES) foldsWithEnoughTrades += 1;
   const fmt = (v: number | null, digits = 2): string => (v === null ? 'n/d' : v.toFixed(digits));
   console.log(
     `  ${i + 1}   ${block[0]}..${block[block.length - 1]}  ${String(m.trades).padStart(5)}  ` +
-      `${netR.toFixed(2).padStart(6)}  ${fmt(m.meanR, 3).padStart(6)}  ${fmt(m.winRatePct, 1).padStart(6)}%  ` +
+      `${fmt(netR).padStart(6)}  ${fmt(m.meanR, 3).padStart(6)}  ${fmt(m.winRatePct, 1).padStart(6)}%  ` +
       `${fmt(m.profitFactor).padStart(5)}  ${fmt(m.maxDdPct).padStart(5)}%`
   );
 }

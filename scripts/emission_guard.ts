@@ -66,21 +66,15 @@ export function applyEmissionGuard<T extends Row>(rows: T[]): T[] {
 }
 
 /** Le sette cause, nella stessa partizione usata dal lavoro. */
+// Sprint 3-4: restano solo i gate che la catena puo' ancora fallire.
 export const CAUSE_BY_GATE: Record<string, string> = {
-  G1: 'liquidita',
   G2: 'struttura',
-  G3: 'struttura',
   G4: 'leva',
-  G5: 'rischio',
-  G6: 'rischio',
   G7: 'orario',
   G8: 'barriera',
-  G9: 'barriera',
   G10: 'vari',
   G11: 'vari',
   G14: 'costi',
-  G12: 'vari',
-  G13: 'vari',
 };
 
 export const CAUSES = ['liquidita', 'struttura', 'leva', 'rischio', 'orario', 'barriera', 'vari'] as const;

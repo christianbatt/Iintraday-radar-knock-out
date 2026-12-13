@@ -142,12 +142,13 @@ describe('P — keptRow strong: R della riga tenuta == R della prima riga del gr
 });
 
   it('la mappatura gate -> causa e’ quella dichiarata', () => {
-    assert.equal(reasonFromGates({ G1: { passed: false } }), 'liquidita');
-    assert.equal(reasonFromGates({ G4: { passed: false }, G1: { passed: true } }), 'leva');
-    assert.equal(reasonFromGates({ G3: { passed: false }, G2: { passed: false } }), 'struttura');
-    assert.equal(reasonFromGates({ G9: { passed: false }, G8: { passed: false } }), 'barriera');
-    assert.equal(reasonFromGates({ G12: { passed: false } }), 'vari');
+    assert.equal(reasonFromGates({ G2: { passed: false } }), 'struttura');
+    assert.equal(reasonFromGates({ G4: { passed: false }, G2: { passed: true } }), 'leva');
+    assert.equal(reasonFromGates({ G7: { passed: false } }), 'orario');
+    assert.equal(reasonFromGates({ G8: { passed: false }, G10: { passed: false } }), 'barriera');
+    assert.equal(reasonFromGates({ G11: { passed: false } }), 'vari');
+    assert.equal(reasonFromGates({ G14: { passed: false } }), 'costi');
     assert.equal(reasonFromGates(null), null);
-    assert.equal(reasonFromGates({ G1: { passed: true } }), null);
+    assert.equal(reasonFromGates({ G2: { passed: true } }), null);
   });
 });
