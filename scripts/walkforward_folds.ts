@@ -6,10 +6,10 @@
  * pipeline reale su ogni blocco e riporta per fold trade, somma R, R medio,
  * Profit Factor, MaxDD e win rate.
  *
- * Cosa NON fa: non ottimizza i parametri. `runWalkForward` in
- * scripts/walkforward.ts e' ancora uno skeleton (zero fold), quindi qui i
- * parametri sono fissi e il test misura solo la stabilita' nel tempo. Il gate
- * `minTestTrades` e' applicato a ogni fold.
+ * Cosa NON fa: non ottimizza i parametri. Qui i parametri sono fissi e il
+ * test misura solo la stabilita' nel tempo. Il gate `minTestTrades` e'
+ * applicato a ogni fold. Per la versione con grid search su train e
+ * valutazione su test (Sprint 5, Task 5.4) vedi scripts/walkforward_real.ts.
  *
  * Uso:
  *   npx tsx scripts/walkforward_folds.ts --days=60 --step=15
