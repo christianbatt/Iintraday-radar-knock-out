@@ -197,13 +197,13 @@ function runAllTests() {
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now1130 });
     const g5 = setup.gateResults?.['G5'];
-    // A 11:30 la quota della fixture e' vecchia: il blocco arriva da G13, non da G5.
-    const passed = g5 === undefined && setup.blockedGate === 'G13';
+    // Dal Sprint 3 anche G13 e' stato rimosso: la quota vecchia non blocca piu'.
+    const passed = g5 === undefined && setup.blockedGate === null && setup.decision === 'TRADE';
     recordTest(
       'T03',
-      'now = 11:30 Rome (120 min da Tb 09:30) -> G5 assente, blocca G13',
+      'now = 11:30 Rome (120 min da Tb 09:30) -> G5 e G13 assenti, decisione TRADE',
       { now: '11:30 Rome', Tb: '09:30 Rome', elapsedMin: 120 },
-      { g5: 'assente', blockedGate: 'G13' },
+      { g5: 'assente', blockedGate: null, decision: 'TRADE' },
       { g5: g5 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
@@ -237,13 +237,13 @@ function runAllTests() {
     const cand = buildCandidateFromQuote(q);
     const setup = buildExecutionSetup(cand, null, 'EU', undefined, { currentTime: now1031 });
     const g5 = setup.gateResults?.['G5'];
-    // A 10:31 la quota della fixture e' vecchia: il blocco arriva da G13, non da G5.
-    const passed = g5 === undefined && setup.blockedGate === 'G13';
+    // Dal Sprint 3 anche G13 e' stato rimosso: la quota vecchia non blocca piu'.
+    const passed = g5 === undefined && setup.blockedGate === null && setup.decision === 'TRADE';
     recordTest(
       'T05',
-      'now = 10:31 Rome (61 min da Tb 09:30) -> G5 assente, blocca G13',
+      'now = 10:31 Rome (61 min da Tb 09:30) -> G5 e G13 assenti, decisione TRADE',
       { now: '10:31 Rome', Tb: '09:30 Rome', elapsedMin: 61 },
-      { g5: 'assente', blockedGate: 'G13' },
+      { g5: 'assente', blockedGate: null, decision: 'TRADE' },
       { g5: g5 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null, decision: setup.decision },
       passed
     );
@@ -615,7 +615,7 @@ function runAllTests() {
     );
   }
 
-  // T23 | LEVE forzato a [25], S = 99.50 | LEVA NON COMPATIBILE (test di ramo, dichiarato)
+  // T23 | LEVE forzato a [25], S = 99.50 | G9 rimosso: la leva non blocca piu'
   {
     const q = createBaseFixtureQuote({ S: 99.50 });
     const cand = buildCandidateFromQuote(q);
@@ -624,16 +624,13 @@ function runAllTests() {
       customLeve: [25],
     });
     const g9 = setup.gateResults?.['G9'];
-    const passed =
-      g9?.passed === false &&
-      g9?.message === 'LEVA NON COMPATIBILE' &&
-      setup.blockedGate === 'G9';
+    const passed = g9 === undefined && setup.blockedGate !== 'G9';
     recordTest(
       'T23',
-      'LEVE forzato a [25], S = 99.50 (test di ramo dichiarato) -> G9 LEVA NON COMPATIBILE',
+      'LEVE forzato a [25], S = 99.50 -> G9 assente, nessun blocco per leva',
       { S: q.S, customLeve: [25] },
-      { g9Pass: false, message: 'LEVA NON COMPATIBILE', blockedGate: 'G9' },
-      { g9Pass: g9?.passed, message: g9?.message, blockedGate: setup.blockedGate },
+      { g9: 'assente', blockedGate: null },
+      { g9: g9 === undefined ? 'assente' : 'presente', blockedGate: setup.blockedGate ?? null },
       passed
     );
   }
@@ -1317,7 +1314,7 @@ function runAllTests() {
           r.barrierRecommended === 96.00 &&
           r.selectedLeverage === 25 &&
           r.gateResults != null &&
-          Object.keys(r.gateResults).length === 9
+          Object.keys(r.gateResults).length === 6
       );
 
     recordTest(
@@ -1336,7 +1333,7 @@ function runAllTests() {
         S: 99.6,
         B_rec: 96,
         L_sel: 25,
-        gatesCount: 9,
+        gatesCount: 6,
       },
       {
         missingThrows: missingModeError !== null,

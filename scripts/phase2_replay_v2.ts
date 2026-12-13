@@ -270,7 +270,7 @@ export async function runFullReplay() {
         entryMode: 'SNAPSHOT_0915',
       });
 
-      const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11'];
+      const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11'];
       const passedGates = gateKeys.filter((k) => setup.gateResults?.[k]?.passed);
       const blockedGate = gateKeys.find((k) => !setup.gateResults?.[k]?.passed) || null;
       const blockedGateMessage = blockedGate ? setup.gateResults?.[blockedGate]?.message : undefined;

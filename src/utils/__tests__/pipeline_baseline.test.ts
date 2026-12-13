@@ -63,11 +63,12 @@ const AGED = read('pipeline_snapshot_aged.json');
 // aged i due valori differiscono. Dal 30/11/2026 il default e' 'on': l'output
 // senza override segue BASELINE_ON / BASELINE_ON_AGED.
 // Rigenerati il 13/12/2026 (Sprint 3): nuovi pesi dello score (W_NEWS 0,
-// W_GAP 15, W_RVOL 18, W_VWAP 15) e MIN_SCORE 52/62 cambiano l'output
-// canonico dell'harness. Valori Sprint 2: e347eb9c... (normale) e 518699d3... (aged).
-const BASELINE_OFF = 'f3387f99e62c9938645dc3be03d730b79c109452895180617217b7ce88157ae0';
-const BASELINE_ON = 'f3387f99e62c9938645dc3be03d730b79c109452895180617217b7ce88157ae0';
-const BASELINE_ON_AGED = '1b3db7baad23660d53c4d03ccad06dd9b769aef09b2749830893c8dc6b10c8c1';
+// W_GAP 15, W_RVOL 18, W_VWAP 15), MIN_SCORE 52/62 e rimozione dei gate
+// G9, G12, G13. Valori Sprint 2: e347eb9c... (normale) e 518699d3... (aged).
+const BASELINE_OFF = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
+const BASELINE_ON = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
+// Senza G13 la fixture aged produce lo stesso output canonico di quella normale.
+const BASELINE_ON_AGED = 'e762b7d8a28097537f6dffd3933787ebeedf6405decb922b29998b8c4557c5fb';
 
 function run(snapshot: Snapshot, stalenessFlag?: 'on' | 'off'): string {
   return canonical(
@@ -96,7 +97,7 @@ describe('I0 — harinnes deterministico e baseline', () => {
   it('la pipeline esercita davvero i gate attivi (G2..G13)', () => {
     const setup = euSetup(run(SNAP));
     const keys = Object.keys(setup.gateResults);
-    for (const g of ['G2', 'G4', 'G11', 'G12', 'G13']) {
+    for (const g of ['G2', 'G4', 'G7', 'G8', 'G10', 'G11']) {
       assert.ok(keys.includes(g), `gate ${g} assente: ${keys.join(',')}`);
     }
     assert.ok(setup.ticker !== null, 'nessun Top Pick: la fixture non esercita la pipeline');
@@ -132,18 +133,17 @@ describe('I2b — flag STALENESS_USE_MARKET_TS', () => {
     assert.equal(sha256(run(AGED)), BASELINE_ON_AGED);
   });
 
-  it('PROVA B: flag on sullo snapshot normale -> BASELINE_ON', () => {
+  it('PROVA B: flag on sullo snapshot normale -> BASELINE_ON, G13 assente', () => {
     assert.equal(sha256(run(SNAP, 'on')), BASELINE_ON);
-    assert.equal(euSetup(run(SNAP, 'on')).gateResults.G13.passed, true);
+    assert.equal(euSetup(run(SNAP, 'on')).gateResults.G13, undefined);
   });
 
-  it('PROVA C: flag on sulla fixture aged -> G13 rifiuta', () => {
+  it('PROVA C: fixture aged -> G13 rimosso, il setup resta bloccato da G4', () => {
     const text = run(AGED, 'on');
     assert.equal(sha256(text), BASELINE_ON_AGED);
     const setup = euSetup(text);
-    assert.equal(setup.gateResults.G13.passed, false, 'G13 non ha rifiutato la quota invecchiata');
-    assert.match(String(setup.gateResults.G13.message), /ritardo/i);
-    // Onesta' del dato: il setup era gia' bloccato prima di G13.
+    assert.equal(setup.gateResults.G13, undefined);
+    // La quote vecchia non e' piu' un gate: il blocco arriva da G4.
     assert.equal(setup.blockedGate, 'G4');
   });
 });

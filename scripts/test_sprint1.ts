@@ -366,13 +366,13 @@ const setupAdrBlocked = setupForSprint2Gate({
 });
 if (
   setupAdrBlocked.gateResults?.['G7']?.passed !== true ||
-  setupAdrBlocked.gateResults?.['G12']?.passed !== false ||
-  setupAdrBlocked.blockedGate !== 'G12' ||
-  setupAdrBlocked.decision !== 'NESSUN_TRADE'
+  setupAdrBlocked.gateResults?.['G12'] !== undefined ||
+  setupAdrBlocked.blockedGate !== null ||
+  setupAdrBlocked.decision !== 'TRADE'
 ) {
-  throw new Error(`S2.4 T1 fuori ADR residuo deve bloccare G12, ottenuto ${setupAdrBlocked.blockedGate}`);
+  throw new Error(`S2.4 G12 e' stato rimosso (Sprint 3): nessun blocco atteso, ottenuto ${setupAdrBlocked.blockedGate}`);
 }
-console.log('S2.4 T1 fuori ADR residuo blocca G12: PASS');
+console.log('S2.4 G12 rimosso: T1 fuori ADR residuo non blocca piu: PASS');
 
 const setupStaleBlocked = setupForSprint2Gate({
   ...quoteAuth,
@@ -386,14 +386,18 @@ const setupStaleBlocked = setupForSprint2Gate({
   timestamp: new Date(stalenessNow.getTime() - 6 * 60000).toISOString(),
 });
 if (
-  setupStaleBlocked.gateResults?.['G12']?.passed !== true ||
-  setupStaleBlocked.gateResults?.['G13']?.passed !== false ||
-  setupStaleBlocked.blockedGate !== 'G13' ||
-  setupStaleBlocked.decision !== 'NESSUN_TRADE'
+  setupStaleBlocked.gateResults?.['G12'] !== undefined ||
+  setupStaleBlocked.gateResults?.['G13'] !== undefined ||
+  setupStaleBlocked.blockedGate !== null ||
+  setupStaleBlocked.decision !== 'TRADE'
 ) {
-  throw new Error(`S2.5 Quote stantia deve bloccare G13, ottenuto ${setupStaleBlocked.blockedGate}`);
+  throw new Error(`S2.5 G13 e' stato rimosso (Sprint 3): nessun blocco atteso, ottenuto ${setupStaleBlocked.blockedGate}`);
 }
-console.log('S2.5 Quote EU stantia blocca G13: PASS');
+// La freschezza resta controllabile con checkQuoteStaleness (test S2.1-S2.3).
+if (!checkQuoteStaleness(setupStaleBlocked.candidate, stalenessNow).isStale) {
+  throw new Error('S2.5 checkQuoteStaleness deve ancora segnalare la quota stantia');
+}
+console.log('S2.5 G13 rimosso: la quota stantia non blocca il setup, checkQuoteStaleness la segnala: PASS');
 
 // 3.1 Long setup canonico
 const guardLong = calculateKnockOutBarrierGuard(quoteAuth, 'LONG');

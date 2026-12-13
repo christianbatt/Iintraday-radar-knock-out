@@ -28,7 +28,7 @@ import {
   type ScanCandidateSnapshot,
 } from '../../server/aiScanEvaluation';
 
-const GATES = ['G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13'];
+const GATES = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11'];
 
 function snapshot(count: number): ScanCandidateSnapshot[] {
   return Array.from({ length: count }, (_, i) => ({

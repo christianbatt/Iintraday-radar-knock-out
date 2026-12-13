@@ -2231,11 +2231,6 @@ export function buildExecutionSetup(
       : null;
   const adrConsumptionPct =
     adrConsumptionFraction != null ? +(adrConsumptionFraction * 100).toFixed(1) : null;
-  let adrRemainingPriceSpace: number | null = null;
-  if (adrConsumptionFraction != null && quote.adr14 != null && quote.adr14 > 0) {
-    const consumedRange = quote.adr14 * adrConsumptionFraction;
-    adrRemainingPriceSpace = +(quote.adr14 - consumedRange).toFixed(4);
-  }
 
   const extensionFraction =
     entryLevel > 0
@@ -2251,17 +2246,9 @@ export function buildExecutionSetup(
       : direction === 'SHORT'
       ? (quote.orbBreakoutTimeShort ?? null)
       : null;
-  // I2b: G13 non e' piu' cieco. Con il flag 'on' legge quote.marketTs (tempo di
-  // mercato); con 'off' resta esattamente il comportamento storico.
-  const g13UseMarketTs =
-    options?.stalenessFlag === undefined
-      ? STALENESS_USE_MARKET_TS === 'on'
-      : options.stalenessFlag === 'on';
-  const staleness = checkQuoteStaleness(quote, currentTime, { useMarketTs: g13UseMarketTs });
-
-  // 8. Valutazione dei gate attivi (G2, G4, G7-G13): dallo Sprint 2 i gate
-  // G1 (liquidità), G3 (orario ORB), G5 (freschezza) e G6 (target raggiunto)
-  // sono stati tolti perché non filtravano nulla (Soluzione 7).
+  // 8. Valutazione dei gate attivi (G2, G4, G7, G8, G10, G11): dallo Sprint 2 i
+  // gate G1 (liquidità), G3 (orario ORB), G5 (freschezza) e G6 (target
+  // raggiunto) sono stati tolti; dallo Sprint 3 anche G9, G12 e G13.
   const gateResults: Record<string, { passed: boolean; label: string; message?: string }> = {};
 
   const liqEur = quote.liqEur20d ?? null;
@@ -2324,30 +2311,9 @@ export function buildExecutionSetup(
     message: g8Pass ? undefined : 'STOP TROPPO LONTANO',
   };
 
-  // G9 Leva e barriera:
-  // L_sel = max{ L in LEVE : dS × L <= LMAX e 1/L >= dS + BUF_BAR }. Se vuoto → LEVA NON COMPATIBILE.
-  // Controllo: long S − B_rec >= BUF_BAR × E; short B_rec − S >= BUF_BAR × E; altrimenti → BARRIERA NON VALIDA.
-  let g9Pass = false;
-  let g9Message: string | undefined = undefined;
-  if (selectedLeverage == null || barrierRecommended == null) {
-    g9Pass = false;
-    g9Message = 'LEVA NON COMPATIBILE';
-  } else {
-    const barrierCheck = validateBarrierSafety(
-      direction,
-      entryLevel,
-      stopLossLevel,
-      barrierRecommended,
-      TRADING_PARAMS.BUF_BAR
-    );
-    g9Pass = barrierCheck.valid;
-    g9Message = barrierCheck.message;
-  }
-  gateResults['G9'] = {
-    passed: g9Pass,
-    label: 'Leva e barriera',
-    message: g9Message,
-  };
+  // Sprint 3, Decisione 3: G9 (leva e barriera) e' stato tolto. La sicurezza
+  // della barriera resta disponibile con validateBarrierSafety, chiamata dal
+  // controllo dedicato, e G8 limita comunque la distanza dello stop.
 
   // G10 Stop già toccato: P_t <= S (long) o P_t >= S (short) → STOP GIÀ RAGGIUNTO. Usa solo P_t.
   const g10Pass =
@@ -2370,24 +2336,9 @@ export function buildExecutionSetup(
     message: g11Pass ? undefined : 'PUNTEGGIO SOTTO SOGLIA',
   };
 
-  // G12: T1 raggiungibile entro lo spazio ADR residuo
-  const t1Distance = Math.abs(target1Level - entryLevel);
-  const g12Pass =
-    adrRemainingPriceSpace == null ||
-    t1Distance <= adrRemainingPriceSpace + TRADING_PARAMS.EPSILON;
-  gateResults['G12'] = {
-    passed: g12Pass,
-    label: 'T1 vs ADR Residuo',
-    message: g12Pass ? undefined : 'T1 FUORI PORTATA ADR',
-  };
-
-  // G13: quote non stantia
-  const g13Pass = !staleness.isStale;
-  gateResults['G13'] = {
-    passed: g13Pass,
-    label: 'Freshness Dati',
-    message: g13Pass ? undefined : staleness.warning ?? 'DATI NON FRESCHI',
-  };
+  // Sprint 3, Decisione 3: G12 (T1 vs ADR residuo) e G13 (freschezza quota)
+  // sono stati tolti. Il consumo ADR resta in G7 e checkQuoteStaleness resta
+  // disponibile come controllo a se stante.
 
   // G14 Costi: con un rischio reale noto, un setup il cui attrito supera il 12% di 1R
   // non e' piu' un trade a expectancy positiva: la commissione si mangia il target.
@@ -2413,9 +2364,7 @@ export function buildExecutionSetup(
     };
   }
 
-  const gateKeys = [
-    'G2', 'G4', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14',
-  ].filter((k) => k in gateResults);
+  const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11', 'G14'].filter((k) => k in gateResults);
   const firstFailedKey = gateKeys.find((k) => !gateResults[k].passed);
 
   const decision: 'TRADE' | 'NESSUN_TRADE' = firstFailedKey ? 'NESSUN_TRADE' : 'TRADE';
