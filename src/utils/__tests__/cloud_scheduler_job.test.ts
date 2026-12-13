@@ -868,6 +868,112 @@ test('diagnostica notizie: il comando unico indica lo script di creazione se il 
   assert.match(run.stdout, /create_cloud_scheduler_news\.sh/);
 });
 
+test('diagnostica notizie: il comando unico segnala l\'ultimo tentativo fallito', () => {
+  const failed = [
+    'ENABLED',
+    '*/5 7-22 * * 1-5',
+    'https://svc.run.app/api/news/refresh',
+    '180s',
+    '2026-12-12T23:20:00Z',
+    '500',
+  ].join('\t');
+  const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: failed,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+  });
+
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /esito: 500 — il servizio ha risposto con errore/);
+  assert.match(run.stdout, /l'ultimo tentativo del job è fallito \(codice HTTP 500\)/);
+  assert.match(run.stdout, /gcloud scheduler jobs run news-refresh --location=/);
+  assert.ok(
+    !/job, flag e chiave risultano a posto/.test(run.stdout),
+    'un tentativo fallito non deve risultare a posto'
+  );
+});
+
+test('diagnostica notizie: con 401 o 404 il riepilogo dice la causa probabile', () => {
+  for (const [code, hint] of [
+    ['401', /con 401 la causa probabile è la chiave/],
+    ['404', /con 404 la causa probabile è il flag/],
+  ] as const) {
+    const line = [
+      'ENABLED',
+      '*/5 7-22 * * 1-5',
+      'https://svc.run.app/api/news/refresh',
+      '180s',
+      '2026-12-12T23:20:00Z',
+      code,
+    ].join('\t');
+    const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      FAKE_DESCRIBE_EXIT: '0',
+      FAKE_DESCRIBE_LINE: line,
+      FAKE_SERVICE_JSON: serviceJson([
+        { name: 'NEWS_INGEST', value: '1' },
+        { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+      ]),
+    });
+
+    assert.match(run.stdout, new RegExp(`è fallito \\(codice HTTP ${code}\\)`));
+    assert.match(run.stdout, hint);
+  }
+});
+
+test('diagnostica notizie: un esito a 0 non viene segnalato come fallito', () => {
+  const ok = [
+    'ENABLED',
+    '*/5 7-22 * * 1-5',
+    'https://svc.run.app/api/news/refresh',
+    '180s',
+    '2026-12-12T23:20:00Z',
+    '0',
+  ].join('\t');
+  const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: ok,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+  });
+  assert.ok(!/è fallito/.test(run.stdout), 'un esito 0 non è un fallimento');
+  assert.match(run.stdout, /job, flag e chiave risultano a posto/);
+});
+
+test('diagnostica notizie: NEWS_INGEST 12 o 10 non vale come acceso', () => {
+  for (const value of ['12', '10']) {
+    const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+      PROJECT_ID: 'proj',
+      APP_URL: 'https://svc.run.app',
+      FAKE_DESCRIBE_EXIT: '0',
+      FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+      FAKE_SERVICE_JSON: serviceJson([
+        { name: 'NEWS_INGEST', value },
+        { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+      ]),
+    });
+
+    assert.equal(run.status, 0);
+    assert.match(run.stdout, new RegExp(`NEWS_INGEST: ${value} — spento`));
+    assert.match(run.stdout, /NEWS_INGEST non vale 1: la route risponde 404/);
+    assert.match(run.stdout, /--update-env-vars=NEWS_INGEST=1/);
+    assert.ok(
+      !/job, flag e chiave risultano a posto/.test(run.stdout),
+      `NEWS_INGEST=${value} non deve risultare acceso`
+    );
+  }
+});
+
 test('job scheduler: senza risposta il controllo della route stampa 000 una volta sola', () => {
   // Stessa regola dello script notizie: `curl -w` scrive già `000`, quindi il
   // fallback non deve aggiungerne un secondo ("000000"), e un output vuoto

@@ -31,6 +31,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${PROJECT_ID:?PROJECT_ID mancante}"
 : "${LOCATION:?LOCATION mancante (la regione del servizio, es. europe-west2)}"
 : "${APP_URL:?APP_URL mancante (es. https://servizio.run.app)}"
+SECRET_NAME="${SECRET_NAME:-news-api-key}"
 
 JOB_SCRIPT="$ROOT_DIR/scripts/diagnose_cloud_scheduler_news.sh"
 FEED_SCRIPT="$ROOT_DIR/scripts/diagnose_news_feed.sh"
@@ -65,37 +66,58 @@ echo
 echo "== Riepilogo: cosa fare adesso =="
 echo "job=news-refresh location=$LOCATION uri=$APP_URL/api/news/refresh"
 
+# Passi numerati nell'ordine in cui vanno fatti: il primo che compare è la
+# causa più probabile. Ogni passo consuma un numero, così l'elenco resta
+# leggibile anche quando ci sono più problemi.
+STEP=0
+next_step() {
+  STEP=$((STEP + 1))
+  printf '%s. %s\n' "$STEP" "$1"
+}
+
 if printf '%s' "$JOB_OUT" | grep -q "gcloud: ASSENTE"; then
-  echo "0. gcloud non è disponibile in questo ambiente: i controlli su job, secret e chiave sono saltati."
+  next_step "gcloud non è disponibile in questo ambiente: i controlli su job, secret e chiave sono saltati."
 fi
 
 if printf '%s' "$JOB_OUT" | grep -q "job: NON esiste"; then
-  echo "1. il job non esiste: crealo con"
-  echo "   PROJECT_ID=$PROJECT_ID LOCATION=$LOCATION APP_URL=$APP_URL ./scripts/create_cloud_scheduler_news.sh"
-elif printf '%s' "$JOB_OUT" | grep -q "NEWS_INGEST: 1"; then
-  : # flag acceso
-elif printf '%s' "$JOB_OUT" | grep -q "NEWS_INGEST:"; then
-  echo "1. NEWS_INGEST non vale 1: la route risponde 404. Accendilo con"
-  echo "   gcloud run services update ${SERVICE:-NOME_SERVIZIO} --region=$LOCATION --project=$PROJECT_ID --update-env-vars=NEWS_INGEST=1"
+  next_step "il job non esiste: crealo con PROJECT_ID=$PROJECT_ID LOCATION=$LOCATION APP_URL=$APP_URL ./scripts/create_cloud_scheduler_news.sh"
+fi
+
+# `NEWS_INGEST: 1 (giro attivo)` è l'unico valore acceso: senza il confronto
+# esatto, "12" o "10" sarebbero scambiati per un flag attivo.
+if printf '%s' "$JOB_OUT" | grep -qF "NEWS_INGEST: 1 (giro attivo)"; then
+  : # flag acceso, nessun passo
+elif printf '%s' "$JOB_OUT" | grep -qE "NEWS_INGEST: (ASSENTE|[0-9]+ — spento)"; then
+  next_step "NEWS_INGEST non vale 1: la route risponde 404. Accendilo con gcloud run services update ${SERVICE:-NOME_SERVIZIO} --region=$LOCATION --project=$PROJECT_ID --update-env-vars=NEWS_INGEST=1"
 fi
 
 if printf '%s' "$JOB_OUT" | grep -qE "NON presente in VALID_API_KEYS|VALID_API_KEYS: ASSENTE|secret: ASSENTE|senza una versione leggibile"; then
-  echo "2. la chiave non è allineata al servizio: aggiorna il secret news-api-key o aggiungi la sua chiave a VALID_API_KEYS, poi rilancia questo comando."
-elif printf '%s' "$JOB_OUT" | grep -q "chiave del secret: ACCETTATA"; then
-  echo "2. chiave allineata a VALID_API_KEYS."
+  next_step "la chiave non è allineata al servizio: aggiorna il secret news-api-key o aggiungi la sua chiave a VALID_API_KEYS, poi rilancia questo comando."
 fi
 
 if printf '%s' "$JOB_OUT" | grep -q "DIVERGE dalla definizione"; then
-  echo "3. il job diverge dalla definizione: allinealo con scripts/create_cloud_scheduler_news.sh."
+  next_step "il job diverge dalla definizione: allinealo con scripts/create_cloud_scheduler_news.sh."
 fi
 
-if ! printf '%s' "$JOB_OUT" | grep -q "job: NON esiste" \
-  && ! printf '%s' "$JOB_OUT" | grep -q "DIVERGE" \
-  && ! printf '%s' "$JOB_OUT" | grep -qE "NON presente in VALID_API_KEYS|VALID_API_KEYS: ASSENTE|secret: ASSENTE" \
-  && printf '%s' "$JOB_OUT" | grep -q "NEWS_INGEST: 1"; then
-  echo "4. job, flag e chiave risultano a posto: se il feed è vuoto, l'ultimo giro non ha trovato notizie nella finestra di 72 ore o non ha un archivio durevole (Firestore)."
+# Ultimo tentativo fallito: 0 è l'unico esito buono, `n/d` non è un esito.
+LAST_CODE="$(printf '%s' "$JOB_OUT" | grep -oE 'esito: [0-9]+' | head -1 | sed 's/^esito: //')"
+if [ -n "$LAST_CODE" ] && [ "$LAST_CODE" != "0" ]; then
+  next_step "l'ultimo tentativo del job è fallito (codice HTTP $LAST_CODE): guarda i log del servizio su Cloud Run, poi rilancia gcloud scheduler jobs run news-refresh --location=$LOCATION --project=$PROJECT_ID"
+  if [ "$LAST_CODE" = "401" ] || [ "$LAST_CODE" = "403" ]; then
+    next_step "con $LAST_CODE la causa probabile è la chiave: allinea il secret $SECRET_NAME a VALID_API_KEYS."
+  elif [ "$LAST_CODE" = "404" ]; then
+    next_step "con 404 la causa probabile è il flag: NEWS_INGEST non vale 1 o APP_URL punta a un altro servizio."
+  fi
+fi
+
+if printf '%s' "$JOB_OUT" | grep -q "chiave del secret: ACCETTATA"; then
+  echo "chiave allineata a VALID_API_KEYS."
+fi
+
+if [ "$STEP" -eq 0 ]; then
+  next_step "job, flag e chiave risultano a posto: se il feed è vuoto, l'ultimo giro non ha trovato notizie nella finestra di 72 ore o non ha un archivio durevole (Firestore)."
 fi
 
 if printf '%s' "$FEED_OUT" | grep -qE "feed: (vuoto|0/)"; then
-  echo "5. il feed servito è vuoto: guarda la sezione 2/2 per quota e heartbeat."
+  next_step "il feed servito è vuoto: guarda la sezione 2/2 per quota e heartbeat."
 fi
