@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync, appendFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { TRADING_PARAMS } from '../src/config/tradingParams';
 import { calculateOrbFromIntradayBars } from '../src/utils/calculator';
@@ -2835,6 +2836,11 @@ function daysneeded() {
   log(`  leva: elasticita 0 -> ${cal62.toFixed(1)} gg ; elasticita 1 -> ${(setups62/2/0.5).toFixed(1)} gg ; differenza ${(cal62 - setups62/2/0.5).toFixed(1)} gg`);
 }
 
+// Il comando parte solo quando questo file e' l'entry point: importarlo da un
+// test deve poter usare `train()` senza eseguire il ciclo.
+const IS_ENTRY = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (IS_ENTRY) {
 switch (CMD) {
   case 'payoff':   payoff(); break;
   case 'g4fill':   g4fill(); break;
@@ -2876,3 +2882,7 @@ switch (CMD) {
   case 'promote':  promote(); break;
   default: fail(2, `sottocomando sconosciuto: ${CMD}. Usa payoff|surface|population|deathcheck|g4fill|upstream|postmortem|train|cycle|promote|perimeter|symbols|reason9|daysneeded|tests|persymbol`);
 }
+}
+
+// Esporti per i test: `train` e `cycle` non devono partire all'import.
+export { train, cycle };
