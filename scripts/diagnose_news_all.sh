@@ -121,3 +121,19 @@ fi
 if printf '%s' "$FEED_OUT" | grep -qE "feed: (vuoto|0/)"; then
   next_step "il feed servito è vuoto: guarda la sezione 2/2 per quota e heartbeat."
 fi
+
+# Heartbeat fermo: il file è quello dell'ultimo giro visto da questa cartella.
+# Se il job risulta attivo con esito 0, il file parla di un'altra istanza o è
+# vecchio; il passo dice entrambe le cose invece di allarmare e basta.
+if printf '%s' "$FEED_OUT" | grep -q "heartbeat FERMO da"; then
+  STOPPED_MIN="$(printf '%s' "$FEED_OUT" | grep -oE 'heartbeat FERMO da [0-9]+ min' | head -1 | grep -oE '[0-9]+')"
+  next_step "l'ultimo giro registrato nell'heartbeat è fermo da ${STOPPED_MIN:-?} min: se il job è ENABLED con esito 0, il file riguarda un'altra istanza; altrimenti guarda i log del servizio e rilancia gcloud scheduler jobs run news-refresh --location=$LOCATION --project=$PROJECT_ID"
+fi
+
+# Quota AI del giro: chiusa o quasi chiusa. Le notizie non si perdono, restano
+# con l'etichetta deterministica fino al rientro.
+if printf '%s' "$FEED_OUT" | grep -q "quota CHIUSA"; then
+  next_step "la quota oraria AI del giro è chiusa: le notizie restano con l'etichetta deterministica fino al rientro. Alza NEWS_LLM_MAX_CALLS_PER_HOUR o aspetta che la finestra si liberi."
+elif printf '%s' "$FEED_OUT" | grep -q "quota quasi chiusa"; then
+  next_step "la quota oraria AI del giro è quasi chiusa: alza NEWS_LLM_MAX_CALLS_PER_HOUR se prevedi altri giri con classificazione AI."
+fi

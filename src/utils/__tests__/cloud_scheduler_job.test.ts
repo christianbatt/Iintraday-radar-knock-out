@@ -950,6 +950,85 @@ test('diagnostica notizie: un esito a 0 non viene segnalato come fallito', () =>
   assert.match(run.stdout, /job, flag e chiave risultano a posto/);
 });
 
+test('diagnostica notizie: heartbeat fermo e quota AI chiusa entrano nel riepilogo', () => {
+  // Heartbeat vecchio di 30 minuti contro una cadenza di 5: tre giri saltati.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-heartbeat-'));
+  const heartbeat = path.join(dir, 'heartbeat.json');
+  fs.writeFileSync(
+    heartbeat,
+    JSON.stringify({
+      version: 1,
+      runAtMs: Date.now() - 30 * 60_000,
+      status: 'ok',
+      tickers: 1,
+      fetched: 2,
+      newItems: 1,
+      lastNewsAtMs: Date.now() - 20 * 60_000,
+    }),
+    'utf8'
+  );
+
+  const run = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    CADENCE_MIN: '5',
+    HEARTBEAT: heartbeat,
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+    FAKE_STATUS_BODY: JSON.stringify({
+      ingestEnabled: true,
+      hourly: {
+        used: 12,
+        limit: 12,
+        remaining: 0,
+        windowMs: 3_600_000,
+        resetsAtMs: null,
+        source: 'shared',
+      },
+    }),
+  });
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /heartbeat FERMO da \d+ min/);
+  assert.match(run.stdout, /l'ultimo giro registrato nell'heartbeat è fermo da \d+ min/);
+  assert.match(run.stdout, /quota CHIUSA/);
+  assert.match(run.stdout, /la quota oraria AI del giro è chiusa/);
+  assert.match(run.stdout, /Alza NEWS_LLM_MAX_CALLS_PER_HOUR/);
+
+  // Stessa scena, ma quota quasi chiusa: resta un posto su dodici.
+  const nearly = runScript(NEWS_ALL_SCRIPT_PATH, {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    CADENCE_MIN: '5',
+    HEARTBEAT: heartbeat,
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+    FAKE_STATUS_BODY: JSON.stringify({
+      ingestEnabled: true,
+      hourly: {
+        used: 11,
+        limit: 12,
+        remaining: 1,
+        windowMs: 3_600_000,
+        resetsAtMs: null,
+        source: 'shared',
+      },
+    }),
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  assert.match(nearly.stdout, /quota quasi chiusa/);
+  assert.match(nearly.stdout, /la quota oraria AI del giro è quasi chiusa/);
+  assert.ok(!/la quota oraria AI del giro è chiusa/.test(nearly.stdout), 'quasi chiusa non è chiusa');
+});
+
 test('diagnostica notizie: NEWS_INGEST 12 o 10 non vale come acceso', () => {
   for (const value of ['12', '10']) {
     const run = runScript(NEWS_ALL_SCRIPT_PATH, {
