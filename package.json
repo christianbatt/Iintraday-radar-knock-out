@@ -22,6 +22,7 @@
     "test:sprint3": "tsx scripts/test_sprint3.ts",
     "test:sprint5": "tsx src/utils/__tests__/sprint5.test.ts",
     "test:sprint6": "tsx src/utils/__tests__/sprint6.test.ts",
+    "test:sprint7": "tsx src/utils/__tests__/sprint7.test.ts",
     "test:firebase-sync": "tsx src/services/__tests__/firebaseSync.test.ts",
     "test:shadow": "tsx src/utils/__tests__/shadow_route.test.ts && tsx src/utils/__tests__/knowledge_rules.test.ts && tsx src/utils/__tests__/shadow_panel_honesty.test.tsx",
     "test:shadow-panel": "tsx src/components/__tests__/shadowPanel.test.tsx && tsx src/components/__tests__/shadowModal.test.tsx",

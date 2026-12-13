@@ -493,7 +493,7 @@ function numOrNull(v: unknown): number | null {
 }
 
 /** Ultime `count` barre con timestamp <= decisionTs (ricerca binaria, nessuna copia). */
-function trailingBars(bars: readonly Bar[], decisionTs: number, count = 40): Bar[] {
+export function trailingBars(bars: readonly Bar[], decisionTs: number, count = 40): Bar[] {
   let lo = 0;
   let hi = bars.length - 1;
   let last = -1;
@@ -559,7 +559,10 @@ export function runEngine(dataset: Dataset): TradeRow[] {
     const emitted = decision === 'TRADE';
     let r: number | null = null;
     let stopped = false;
-    if (emitted && entry !== null && stop !== null && target !== null && direction !== 'NESSUNA') {
+    // Sprint 7: l'esito si misura anche sui setup bloccati (hanno comunque
+    // livelli): servono come etichetta per il selector ML. `metrics` continua a
+    // contare solo i trade emessi, quindi i numeri storici non cambiano.
+    if (entry !== null && stop !== null && target !== null && direction !== 'NESSUNA') {
       const outcome = realizedR(seriesBars, point.decisionTs, direction === 'SHORT' ? -1 : 1, entry, stop, target);
       r = outcome.r;
       stopped = outcome.stopped;
