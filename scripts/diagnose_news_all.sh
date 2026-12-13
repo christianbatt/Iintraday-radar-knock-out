@@ -122,10 +122,14 @@ if printf '%s' "$FEED_OUT" | grep -qE "feed: (vuoto|0/)"; then
   next_step "il feed servito è vuoto: guarda la sezione 2/2 per quota e heartbeat."
 fi
 
-# Heartbeat fermo: il file è quello dell'ultimo giro visto da questa cartella.
-# Se il job risulta attivo con esito 0, il file parla di un'altra istanza o è
-# vecchio; il passo dice entrambe le cose invece di allarmare e basta.
-if printf '%s' "$FEED_OUT" | grep -q "heartbeat FERMO da"; then
+# Ultimo giro: prima il dato del servizio (`lastRun` da /api/news/status, uguale
+# per tutte le istanze). Il file locale si guarda solo quando quel dato manca,
+# perché su Cloud Run vive sul disco di una sola istanza.
+if printf '%s' "$FEED_OUT" | grep -q "giri del servizio FERMI da"; then
+  SERVICE_STOPPED_MIN="$(printf '%s' "$FEED_OUT" | grep -oE 'giri del servizio FERMI da [0-9]+ min' | head -1 | grep -oE '[0-9]+')"
+  next_step "l'ultimo giro del servizio è fermo da ${SERVICE_STOPPED_MIN:-?} min: controlla i log di Cloud Run e rilancia gcloud scheduler jobs run news-refresh --location=$LOCATION --project=$PROJECT_ID"
+elif ! printf '%s' "$FEED_OUT" | grep -qE "ultimo giro \(servizio\): [0-9]{4}-" \
+  && printf '%s' "$FEED_OUT" | grep -q "heartbeat FERMO da"; then
   STOPPED_MIN="$(printf '%s' "$FEED_OUT" | grep -oE 'heartbeat FERMO da [0-9]+ min' | head -1 | grep -oE '[0-9]+')"
   next_step "l'ultimo giro registrato nell'heartbeat è fermo da ${STOPPED_MIN:-?} min: se il job è ENABLED con esito 0, il file riguarda un'altra istanza; altrimenti guarda i log del servizio e rilancia gcloud scheduler jobs run news-refresh --location=$LOCATION --project=$PROJECT_ID"
 fi

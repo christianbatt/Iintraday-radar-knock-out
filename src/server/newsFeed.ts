@@ -42,7 +42,7 @@ import {
   type NewsStorePort,
   type StoredNewsItem,
 } from './newsStore';
-import type { NewsJobHourlyUsage } from './newsBudget';
+import { newsStatusCacheMs, type NewsJobHourlyUsage } from './newsBudget';
 
 export const NEWS_INGEST_ENV = 'NEWS_INGEST';
 export const NEWS_FEED_PATH = '/api/news/feed';
@@ -494,6 +494,32 @@ export function registerNewsRoutes(
 ): { enabled: boolean } {
   const now = options.now ?? (() => Date.now());
 
+  // L'ora dell'ultimo giro viene dall'archivio: senza cache, un polling ogni
+  // pochi secondi leggerebbe tutte le schede ogni volta. Qui resta in cache per
+  // la stessa finestra della quota (`NEWS_STATUS_CACHE_MS`, 0 la spegne); l'età
+  // viene invece ricalcolata a ogni risposta, così non invecchia con la cache.
+  const lastRunCacheMs = newsStatusCacheMs(options.env ?? process.env);
+  let lastRunCache:
+    | { computedAtMs: number; base: Omit<NewsLastRun, 'ageMs'> }
+    | null = null;
+  const loadLastRun = async (nowMs: number): Promise<NewsLastRun> => {
+    const withAge = (base: Omit<NewsLastRun, 'ageMs'>): NewsLastRun => ({
+      ...base,
+      ageMs: base.atMs === null ? null : Math.max(0, nowMs - base.atMs),
+    });
+    if (lastRunCache && nowMs - lastRunCache.computedAtMs < lastRunCacheMs) {
+      return withAge(lastRunCache.base);
+    }
+    const fresh = await resolveNewsLastRun({
+      store: options.store,
+      rootDir: options.rootDir,
+      nowMs,
+    });
+    const { ageMs: _ageMs, ...base } = fresh;
+    lastRunCache = { computedAtMs: nowMs, base };
+    return fresh;
+  };
+
   app.get(NEWS_FEED_PATH, (req: MinimalRequest, res: MinimalResponse) => {
     const raw = typeof req.query?.tickers === 'string' ? req.query.tickers : '';
     const tickers = raw
@@ -521,12 +547,9 @@ export function registerNewsRoutes(
     };
     void (async () => {
       // L'ora dell'ultimo giro viene dall'archivio condiviso: un file locale
-      // direbbe solo se ha girato questa istanza.
-      const lastRun = await resolveNewsLastRun({
-        store: options.store,
-        rootDir: options.rootDir,
-        nowMs: generatedAtMs,
-      }).catch(() => null);
+      // direbbe solo se ha girato questa istanza. La lettura resta in cache per
+      // pochi secondi, come la quota.
+      const lastRun = await loadLastRun(generatedAtMs).catch(() => null);
       let hourly: NewsJobHourlyUsage | null = null;
       let error: string | null = null;
       if (options.hourlyUsage) {

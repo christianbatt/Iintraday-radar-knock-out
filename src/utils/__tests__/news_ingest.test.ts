@@ -976,6 +976,58 @@ describe('quota oraria nella diagnostica', () => {
     assert.equal(body.hourly, null);
   });
 
+  it('GET /api/news/status tiene in cache lastRun e ricalcola l\'età', async () => {
+    const inner = createMemoryNewsStore([
+      { ticker: 'ISP.MI', updatedAtMs: NOW - 5 * 60_000, items: [] },
+    ]);
+    let loadAllCalls = 0;
+    const store = {
+      ...inner,
+      loadAll: async () => {
+        loadAllCalls += 1;
+        return inner.loadAll();
+      },
+    };
+    const handlers = new Map<string, (req: unknown, res: unknown) => void>();
+    const app = {
+      get: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+      post: (routePath: string, ...fns: any[]) => void handlers.set(routePath, fns[fns.length - 1]),
+    };
+    let nowMs = NOW;
+    registerNewsRoutes(app, {
+      rootDir: tempRoot(),
+      env: { NEWS_INGEST: '1' },
+      store,
+      targets: () => [],
+      now: () => nowMs,
+    });
+
+    const call = async () => {
+      let body: any = null;
+      const res = {
+        status: () => ({ json: (value: unknown) => void (body = value) }),
+        json: (value: unknown) => void (body = value),
+      };
+      handlers.get(NEWS_STATUS_PATH)!({}, res);
+      await new Promise((resolve) => setImmediate(resolve));
+      return body;
+    };
+
+    const first = await call();
+    nowMs += 2_000; // dentro la finestra della cache (5s)
+    const second = await call();
+
+    assert.equal(loadAllCalls, 1, 'due letture ravvicinate fanno una sola scansione dell archivio');
+    assert.equal(second.lastRun.atMs, first.lastRun.atMs, 'l ora del giro non cambia dentro la cache');
+    assert.equal(first.lastRun.ageMs, 5 * 60_000);
+    assert.equal(second.lastRun.ageMs, 5 * 60_000 + 2_000, 'l età si ricalcola a ogni risposta');
+
+    nowMs += 10_000; // oltre il TTL
+    const third = await call();
+    assert.equal(loadAllCalls, 2, 'scaduta la cache si rilegge l archivio');
+    assert.equal(third.lastRun.ageMs, 5 * 60_000 + 12_000);
+  });
+
   it('lo script mostra la quota locale e avvisa quando è chiusa', () => {
     const dir = tempRoot();
     const budgetFile = path.join(dir, 'ai_llm_budget.json');

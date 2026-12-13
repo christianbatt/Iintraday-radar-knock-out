@@ -1081,6 +1081,60 @@ test('diagnostica notizie: heartbeat fermo e quota AI chiusa entrano nel riepilo
   assert.ok(!/la quota oraria AI del giro è chiusa/.test(nearly.stdout), 'quasi chiusa non è chiusa');
 });
 
+test('diagnostica notizie: il riepilogo usa l\'ultimo giro del servizio, non il file locale', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-lastrun-'));
+  const heartbeat = path.join(dir, 'heartbeat.json');
+  // File locale vecchio di 60 minuti: da solo direbbe "fermo".
+  fs.writeFileSync(
+    heartbeat,
+    JSON.stringify({ version: 1, runAtMs: Date.now() - 60 * 60_000, status: 'ok' }),
+    'utf8'
+  );
+
+  const baseEnv = {
+    PROJECT_ID: 'proj',
+    APP_URL: 'https://svc.run.app',
+    CADENCE_MIN: '5',
+    HEARTBEAT: heartbeat,
+    FAKE_DESCRIBE_EXIT: '0',
+    FAKE_DESCRIBE_LINE: NEWS_DESCRIBE_LINE,
+    FAKE_SERVICE_JSON: serviceJson([
+      { name: 'NEWS_INGEST', value: '1' },
+      { name: 'VALID_API_KEYS', value: 'fake-key-123' },
+    ]),
+  };
+
+  // Servizio fermo: il passo arriva da `lastRun`, con i minuti del servizio.
+  const stopped = runScript(NEWS_ALL_SCRIPT_PATH, {
+    ...baseEnv,
+    FAKE_STATUS_BODY: JSON.stringify({
+      ingestEnabled: true,
+      lastRun: { atMs: 1, ageMs: 40 * 60_000, staleMs: 15 * 60_000, source: 'store' },
+      hourly: null,
+    }),
+  });
+  assert.match(stopped.stdout, /ultimo giro \(servizio\): .* \(40 min fa, archivio condiviso\)/);
+  assert.match(stopped.stdout, /l'ultimo giro del servizio è fermo da 40 min/);
+  assert.ok(
+    !/l'ultimo giro registrato nell'heartbeat è fermo/.test(stopped.stdout),
+    'col dato del servizio il file locale non decide'
+  );
+
+  // Servizio fresco ma file locale vecchio: nessun allarme di giro fermo.
+  const fresh = runScript(NEWS_ALL_SCRIPT_PATH, {
+    ...baseEnv,
+    FAKE_STATUS_BODY: JSON.stringify({
+      ingestEnabled: true,
+      lastRun: { atMs: Date.now() - 2 * 60_000, ageMs: 2 * 60_000, staleMs: 15 * 60_000, source: 'store' },
+      hourly: null,
+    }),
+  });
+  const summary = fresh.stdout.split('== Riepilogo: cosa fare adesso ==')[1] ?? '';
+  assert.match(summary, /job, flag e chiave risultano a posto/);
+  assert.ok(!/è fermo da/.test(summary), 'il file locale vecchio non deve allarmare il riepilogo');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('diagnostica notizie: NEWS_INGEST 12 o 10 non vale come acceso', () => {
   for (const value of ['12', '10']) {
     const run = runScript(NEWS_ALL_SCRIPT_PATH, {
