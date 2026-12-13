@@ -180,6 +180,7 @@ export interface TradingParamsConfig {
   WARMUP_MAX_PRIOR_SESSIONS: number; // IPOTESI: massimo sessioni regolari precedenti usate nel warm-up
   WARMUP_INCOMPLETE: 'WARMUP_INCOMPLETE'; // flag del candidato con Supertrend/ADX/StochRSI UNKNOWN
   VWAP_VETO_ENABLED: boolean; // veto se VWAP contraria con volume confermato
+  SUPERTREND_VETO_ENABLED: boolean; // Sprint 6: veto se il Supertrend e' contrario alla direzione
 
   // Sprint 5.1: setup di pullback (ritracciamento a VWAP/EMA9 dentro un trend).
   // Disattivato di default: entra in produzione solo dopo la validazione.
@@ -192,6 +193,13 @@ export interface TradingParamsConfig {
 
   // Sprint 5.3: target T1/T2 adattivi in base ad ADX e regime. Default off.
   DYNAMIC_TARGETS_ENABLED: boolean;
+
+  // Sprint 6.2: mean reversion sulla VWAP in regime RANGE. Default off.
+  MR_ENABLED: boolean;
+  MR_ADX_MAX: number; // ADX sotto questa soglia = regime RANGE
+  MR_STD_MULT: number; // ampiezza della banda in deviazioni standard dalla VWAP
+  MR_STOP_STD: number; // distanza dello stop oltre la banda, in deviazioni standard
+  MR_MIN_CLV: number; // CLV minimo della barra di conferma
 
   // Pesi dello score (somma = 100, TUTTE IPOTESI)
   W_GAP: number;
@@ -362,6 +370,7 @@ export const TRADING_PARAMS: TradingParamsConfig = {
   WARMUP_MAX_PRIOR_SESSIONS: 5, // IPOTESI
   WARMUP_INCOMPLETE: 'WARMUP_INCOMPLETE',
   VWAP_VETO_ENABLED: true,
+  SUPERTREND_VETO_ENABLED: true, // Sprint 6: interruttore del veto Supertrend (default invariato)
 
   // Sprint 5.1 (IPOTESI, da validare con scripts/ablation_pullback.ts)
   PULLBACK_ENABLED: false,
@@ -373,6 +382,13 @@ export const TRADING_PARAMS: TradingParamsConfig = {
 
   // Sprint 5.3 (IPOTESI, da validare in isolamento)
   DYNAMIC_TARGETS_ENABLED: false,
+
+  // Sprint 6.2 (IPOTESI, da validare con scripts/ablation_mr.ts)
+  MR_ENABLED: false,
+  MR_ADX_MAX: 20,
+  MR_STD_MULT: 1.0,
+  MR_STOP_STD: 0.5,
+  MR_MIN_CLV: 0.1,
 
   // Pesi dello score (Sprint 3, Decisione 1): news a 0 finche' il feed notizie
   // non e' reale, punti spostati su gap, RVOL e VWAP. La somma e' 100.

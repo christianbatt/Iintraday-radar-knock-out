@@ -28,6 +28,13 @@ export interface WalkForwardConfig {
   nFolds: number;
   metric: 'netR' | 'grossR' | 'sharpe' | 'profitFactor';
   maxParams: number;
+  /**
+   * Esegue solo il fold indicato (0-based). Serve a dividere un walk-forward
+   * costoso su piu' processi: ogni processo calcola un fold e i risultati si
+   * uniscono fuori dal motore. La validazione dei gate va fatta sul report
+   * unito, non su un fold singolo.
+   */
+  onlyFold?: number;
 }
 
 export const DEFAULT_WALKFORWARD_CONFIG: WalkForwardConfig = {
@@ -299,6 +306,7 @@ export async function runWalkForward(
 
   const folds: FoldResult[] = [];
   for (let i = 0; i < config.nFolds; i += 1) {
+    if (config.onlyFold !== undefined && i !== config.onlyFold) continue;
     const trainEndIdx = config.minTrainDays + i * config.testDays;
     // Senza sedute di test non esiste un fold misurabile: non si inventa nulla.
     if (trainEndIdx <= 0 || trainEndIdx >= days.length) continue;

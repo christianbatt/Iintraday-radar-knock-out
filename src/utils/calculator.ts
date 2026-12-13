@@ -43,6 +43,7 @@ import { TRADING_PARAMS, adxThresholds, vwapMaxStaleMin, vwapMaxZeroVolumeBars }
 export { adxThresholds };
 import { getMarketTime, getExchangeDateStr } from './timezone';
 import { SETUP_SELECTOR_LIVE } from '../config/liveSelector';
+import { detectMRSetup } from '../strategies/mean_reversion';
 import { applyCalendarSelector } from './setupSelector';
 import { buildShadowV1LiveDecisionVector } from './shadowV1LiveDecisionVector';
 
@@ -722,8 +723,15 @@ export function evaluateSetupVetoes(
   const reasons: SetupVetoReason[] = [];
   const dirSign = direction === 'LONG' ? 1 : -1;
 
+  // Sprint 6: il veto del Supertrend ha un interruttore esplicito. Con
+  // SUPERTREND_VETO_ENABLED false il contributo allo score resta, il veto no.
   const st = indicators?.supertrend;
-  if (st?.status === 'OK' && st.direction !== 0 && st.direction !== dirSign) {
+  if (
+    TRADING_PARAMS.SUPERTREND_VETO_ENABLED &&
+    st?.status === 'OK' &&
+    st.direction !== 0 &&
+    st.direction !== dirSign
+  ) {
     reasons.push('SUPERTREND_OPPOSED');
   }
 
@@ -2318,8 +2326,15 @@ export function buildExecutionSetup(
       })
     : null;
 
+  // Sprint 6.2: la mean reversion lavora in regime RANGE. Usa le stesse barre
+  // 5m del pullback e ha la precedenza quando entrambe sono attive (i due
+  // regimi sono complementari: ADX basso contro ADX alto).
+  const mrActive = TRADING_PARAMS.MR_ENABLED && options?.pullbackBars !== undefined;
+  const mrSetup = mrActive ? detectMRSetup(topCandidate, options?.pullbackBars ?? []) : null;
+
   const isGapLong = quote.gapPercent != null ? quote.gapPercent >= 0 : true;
   const direction: 'LONG' | 'SHORT' =
+    mrSetup?.direction ??
     pullbackSetup?.direction ??
     (catalyst?.direzione === 'SHORT'
       ? 'SHORT'
@@ -2334,7 +2349,9 @@ export function buildExecutionSetup(
   const orbHigh = quote.orbHigh ?? null;
   const orbLow = quote.orbLow ?? null;
   const triggerLevel =
-    pullbackSetup !== null
+    mrSetup !== null
+      ? mrSetup.entryLevel
+      : pullbackSetup !== null
       ? pullbackSetup.entryLevel
       : quote.T != null
       ? quote.T
@@ -2344,12 +2361,20 @@ export function buildExecutionSetup(
         : orbLow
       : price;
   const entryLevel =
-    pullbackSetup !== null ? pullbackSetup.entryLevel : quote.E != null ? quote.E : triggerLevel;
+    mrSetup !== null
+      ? mrSetup.entryLevel
+      : pullbackSetup !== null
+      ? pullbackSetup.entryLevel
+      : quote.E != null
+      ? quote.E
+      : triggerLevel;
 
   // 2. Stop Loss S
   // Long: S = min ORB * (1 - STOP_BUF); Short: S = max ORB * (1 + STOP_BUF)
   const stopLossLevel =
-    pullbackSetup !== null
+    mrSetup !== null
+      ? mrSetup.stopLossLevel
+      : pullbackSetup !== null
       ? pullbackSetup.stopLossLevel
       : quote.S != null
       ? quote.S
@@ -2427,16 +2452,28 @@ export function buildExecutionSetup(
     dynamicT1 !== null && dynamicT1 > 0
       ? getDynamicT2(dynamicT1)
       : params?.target2Multiplier ?? TRADING_PARAMS.T2_R;
-  const target1Level = +(
-    direction === 'LONG'
-      ? entryLevel + t1Multiplier * riskDist
-      : entryLevel - t1Multiplier * riskDist
-  ).toFixed(4);
-  const target2Level = +(
-    direction === 'LONG'
-      ? entryLevel + t2Multiplier * riskDist
-      : entryLevel - t2Multiplier * riskDist
-  ).toFixed(4);
+  // Sprint 6.2: per la mean reversion T1 e' la VWAP, non un multiplo di R.
+  // Il multiplo mostrato e' quindi quello effettivo del setup.
+  const effectiveT1 =
+    mrSetup !== null && riskDist > 0
+      ? +(Math.abs(mrSetup.target1Level - entryLevel) / riskDist).toFixed(4)
+      : t1Multiplier;
+  const target1Level =
+    mrSetup !== null
+      ? mrSetup.target1Level
+      : +(
+          direction === 'LONG'
+            ? entryLevel + t1Multiplier * riskDist
+            : entryLevel - t1Multiplier * riskDist
+        ).toFixed(4);
+  const target2Level =
+    mrSetup !== null
+      ? mrSetup.target2Level
+      : +(
+          direction === 'LONG'
+            ? entryLevel + t2Multiplier * riskDist
+            : entryLevel - t2Multiplier * riskDist
+        ).toFixed(4);
 
   // 7. Consumo ADR and Estensione
   const highToday = quote.todayHigh;
@@ -2604,7 +2641,17 @@ export function buildExecutionSetup(
     };
   }
 
-  const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11', 'G14', 'G15', 'G16'].filter(
+  // Sprint 6.2: mean reversion attiva senza banda toccata -> nessun trade.
+  if (mrActive) {
+    const g17Pass = mrSetup !== null;
+    gateResults['G17'] = {
+      passed: g17Pass,
+      label: 'Mean reversion',
+      message: g17Pass ? undefined : 'NESSUN RITORNO DALLA BANDA VWAP',
+    };
+  }
+
+  const gateKeys = ['G2', 'G4', 'G7', 'G8', 'G10', 'G11', 'G14', 'G15', 'G16', 'G17'].filter(
     (k) => k in gateResults
   );
   const firstFailedKey = gateKeys.find((k) => !gateResults[k].passed);
@@ -2688,7 +2735,7 @@ export function buildExecutionSetup(
     marketType,
     target1Level,
     target2Level,
-    riskRewardRatio: t1Multiplier,
+    riskRewardRatio: effectiveT1,
     invalidationConditions,
     cutoffTime,
     catalystAnalysis: catalyst,

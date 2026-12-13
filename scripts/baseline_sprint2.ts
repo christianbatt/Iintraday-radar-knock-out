@@ -404,7 +404,9 @@ export type ParamKey =
   | 'LEVE_US'
   | 'PULLBACK_ENABLED'
   | 'DYNAMIC_TARGETS_ENABLED'
-  | 'KO_BARRIER_SAFETY_BUFFER';
+  | 'KO_BARRIER_SAFETY_BUFFER'
+  | 'SUPERTREND_VETO_ENABLED'
+  | 'MR_ENABLED';
 
 export type Overrides = Partial<Pick<typeof TRADING_PARAMS, ParamKey>>;
 
@@ -450,6 +452,10 @@ export interface TradeRow {
   /** Livelli del setup emesso: servono alla verifica di sizing KO (Sprint 5.2). */
   entry: number | null;
   stop: number | null;
+  target: number | null;
+  direction: string | null;
+  /** Gate falliti al momento della decisione (diagnostica e deduplica). */
+  gates: string[];
   r: number | null;
   stopped: boolean;
   /** Primo ticker scelto dal ranking; null = nessun candidato idoneo. */
@@ -568,6 +574,12 @@ export function runEngine(dataset: Dataset): TradeRow[] {
       stopPct: entry !== null && stop !== null && entry > 0 ? (Math.abs(entry - stop) / entry) * 100 : null,
       entry,
       stop,
+      target,
+      direction,
+      gates: Object.keys(gates).filter((key) => {
+        const gate = gates[key];
+        return isObj(gate) && gate.passed === false;
+      }),
       r,
       stopped,
       topTicker: strOrNull(branch.topTicker),
