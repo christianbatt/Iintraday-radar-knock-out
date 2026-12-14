@@ -18,12 +18,29 @@ interface SharedState {
   excludedRecords?: ExcludedSetupRecord[];
 }
 
-interface PatternGroup {
+export interface PatternGroup {
   trades: TradeJournalEntry[];
   excluded: ExcludedSetupRecord[];
   topic: string;
   market: 'EU' | 'US' | 'GLOBAL';
   contextKey: string;
+}
+
+export interface ContextSharedCheck {
+  contextKey: string;
+  topics: number;
+  excluded: number;
+  /** Quante versioni DIVERSE dell'insieme di controfattuali esistono per questa chiave. */
+  uniqueSets: number;
+  identical: boolean;
+  diffs: string[];
+}
+
+export interface CounterfactualSharedCheck {
+  /** true = ogni chiave di contesto usa lo stesso insieme di controfattuali per tutti i suoi topic. */
+  shared: boolean;
+  groups: number;
+  contexts: ContextSharedCheck[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -291,6 +308,87 @@ export function groupByTopic(
   return groups;
 }
 
+/** Firma stabile di un controfattuale: id, esito, R teorico, R controfattuale, gate. */
+function excludedSignature(record: ExcludedSetupRecord): string {
+  return [
+    record.id,
+    record.outcomeStatus,
+    typeof record.theoreticalRMultiple === 'number' ? record.theoreticalRMultiple : 'null',
+    typeof record.counterfactualR === 'number' ? record.counterfactualR : 'null',
+    record.blockedGate ?? 'null',
+  ].join('|');
+}
+
+function setSignature(records: ExcludedSetupRecord[]): string {
+  // Ordine irrilevante: conta l'insieme, non la sequenza.
+  return records.map(excludedSignature).sort().join('\n');
+}
+
+/**
+ * Verifica l'assunzione `counterfactualShared`.
+ *
+ * `groupByTopic` assegna a ogni topic l'insieme di controfattuali della propria
+ * chiave (mercato + direzione + finestra). L'assunzione e' vera solo se, per
+ * ogni chiave, tutti i topic vedono lo STESSO insieme: stessi id, stesso esito,
+ * stesso R e stesso gate. La funzione non ha effetti collaterali.
+ */
+export function checkCounterfactualShared(groups: PatternGroup[]): CounterfactualSharedCheck {
+  const byContext = new Map<string, PatternGroup[]>();
+  for (const group of groups) {
+    const list = byContext.get(group.contextKey) ?? [];
+    list.push(group);
+    byContext.set(group.contextKey, list);
+  }
+
+  const contexts: ContextSharedCheck[] = [];
+  for (const [contextKey, contextGroups] of byContext) {
+    const signatures = new Map<string, string[]>([]);
+    for (const group of contextGroups) {
+      const signature = setSignature(group.excluded);
+      const topics = signatures.get(signature) ?? [];
+      topics.push(group.topic);
+      signatures.set(signature, topics);
+    }
+
+    const uniqueSets = signatures.size;
+    const diffs: string[] = [];
+    if (uniqueSets > 1) {
+      const variants = Array.from(signatures.entries());
+      const [baseSignature, baseTopics] = variants[0];
+      const baseIds = signatureIds(baseSignature);
+      for (let index = 1; index < variants.length; index++) {
+        const [otherSignature, otherTopics] = variants[index];
+        const otherIds = signatureIds(otherSignature);
+        const missing = baseIds.filter((id) => !otherIds.includes(id));
+        const extra = otherIds.filter((id) => !baseIds.includes(id));
+        diffs.push(
+          `${baseTopics.join(',')} vs ${otherTopics.join(',')}: mancanti=[${missing.join(',')}] in piu=[${extra.join(',')}]`
+        );
+      }
+    }
+
+    contexts.push({
+      contextKey,
+      topics: contextGroups.length,
+      excluded: contextGroups[0]?.excluded.length ?? 0,
+      uniqueSets,
+      identical: uniqueSets <= 1,
+      diffs,
+    });
+  }
+
+  return {
+    shared: contexts.every((context) => context.identical),
+    groups: groups.length,
+    contexts: contexts.sort((left, right) => left.contextKey.localeCompare(right.contextKey)),
+  };
+}
+
+function signatureIds(signature: string): string[] {
+  if (signature.length === 0) return [];
+  return signature.split('\n').map((line) => line.split('|')[0]);
+}
+
 export function benjaminiHochberg(pValues: number[]): number[] {
   const adjusted = new Array<number>(pValues.length).fill(1);
   const ordered = pValues
@@ -322,12 +420,24 @@ export async function runNightlyLearning(dryRun = false): Promise<LearningResult
 
   const candidates: LearningResult[] = [];
   const groups = Array.from(groupByTopic(completedTrades, resolvedExcluded).values());
+  // Validazione (Fase 2.3): il flag non e' piu' hardcoded. Se qualche chiave di
+  // contesto non condivide lo stesso insieme, il flag resta false e si vede nei log.
+  const sharedCheck = checkCounterfactualShared(groups);
+  const counterfactualShared = sharedCheck.shared;
+  if (!counterfactualShared) {
+    const broken = sharedCheck.contexts.filter((context) => !context.identical).map((context) => context.contextKey);
+    console.warn(
+      `[Nightly Learning] Controfattuali NON condivisi per ${broken.length} chiavi: ${broken.join(', ')}`
+    );
+  } else {
+    console.log(
+      `[Nightly Learning] Controfattuali condivisi su ${sharedCheck.contexts.length} chiavi di contesto (${groups.length} topic).`
+    );
+  }
   for (const group of groups) {
-    // IPOTESI: i controfattuali arrivano dal raggruppamento per mercato+direzione+finestra
-    // (condivisi fra i topic della stessa chiave) e T = numero di ipotesi testate stanotte.
-    // Entrambi sono campi informativi: non entrano nei filtri né nelle scritture di memoria.
+    // T = numero di ipotesi testate stanotte: campo informativo, non entra nei filtri.
     const result = validateLearningPattern(group.trades, group.excluded, group.topic, group.market, {
-      counterfactualShared: true,
+      counterfactualShared,
       dsrTrials: groups.length,
     });
     if (result) candidates.push(result);

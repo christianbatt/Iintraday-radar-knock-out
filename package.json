@@ -72,6 +72,8 @@
     "audit:shadowv1live-backdating": "tsx scripts/audit_shadow_v1_live_backdating.ts",
     "news:lift": "tsx scripts/news_bonus_lift.ts",
     "learning:nightly": "tsx scripts/nightly_learning.ts",
+    "validate:counterfactual-shared": "tsx scripts/validate_counterfactual_shared.ts",
+    "test:cf-shared": "tsx src/utils/__tests__/counterfactual_shared.test.ts",
     "nightly:pipeline": "tsx scripts/nightly_pipeline.ts --apply",
     "nightly:pipeline:dry": "tsx scripts/nightly_pipeline.ts",
     "nightly:resolve": "tsx scripts/resolve_excluded.ts",
