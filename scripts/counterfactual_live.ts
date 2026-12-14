@@ -26,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSharedState } from './nightly_learning';
 import { loadBars } from './i3_barrier';
-import { getGateLabel } from '../src/config/setupLabels';
+import { getExclusionCategory, getGateLabel } from '../src/config/setupLabels';
 import type { ExcludedSetupRecord, TradeJournalEntry } from '../src/types/radar';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +38,10 @@ export const LIVE_REPORT_FILE = path.resolve(
 export interface CounterfactualGroup {
   key: string;
   label: string;
+  /** Categoria scritta sul record (la piu' frequente nel gruppo). */
   category: string;
+  /** Categoria dedotta dal mapping centrale per questo gate; `null` se il codice non e' mappato. */
+  mappedCategory: string | null;
   n: number;
   profitable: number;
   losing: number;
@@ -127,6 +130,7 @@ function buildGroups(
       key,
       label: group.label,
       category: group.category,
+      mappedCategory: getExclusionCategory(key),
       n: group.values.length,
       profitable: group.values.filter((value) => value > 0).length,
       losing: group.values.filter((value) => value <= 0).length,

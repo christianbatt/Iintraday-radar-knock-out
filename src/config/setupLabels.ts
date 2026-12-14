@@ -116,14 +116,97 @@ export const GATE_TO_EXCLUSION_CATEGORY: Record<string, ExclusionCategory> = {
   MARKET_CLOSED_OR_STALE: 'PRICE_UNAVAILABLE',
 };
 
+/** Ordine canonico dei gate, lo stesso di scripts/i3_barrier.ts (tabella GATES). */
+export const GATE_ORDER: readonly string[] = [
+  'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7',
+  'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14',
+];
+
+/** Veti tecnici che non sono gate, ma bloccano il setup e finiscono nello stesso mapping. */
+export const GATE_VETO_CODES: readonly string[] = [
+  'SUPERTREND_OPPOSED',
+  'ADX_BELOW_MARKET_THRESHOLD',
+  'VWAP_OPPOSED',
+  'MARKET_CLOSED_OR_STALE',
+];
+
+/** Categoria principale di un gate o veto; `null` se il codice non e' mappato. */
+export function getExclusionCategory(gate?: string | null): ExclusionCategory | null {
+  if (!gate) return null;
+  return GATE_TO_EXCLUSION_CATEGORY[gate] ?? null;
+}
+
 /** Mapping inverso: categoria -> gate che la possono produrre (per la UI). */
 export const EXCLUSION_CATEGORY_TO_GATES: Record<ExclusionCategory, string[]> = {
   RSI_EXTREME: ['G11'],
   GAP_INSUFFICIENT: ['G4'],
-  RVOL_INSUFFICIENT: ['G2', 'G11'],
+  RVOL_INSUFFICIENT: ['G2', 'G11', 'VWAP_OPPOSED'],
   SCORE_BELOW_MIN: ['G11'],
   CATALYST_UNVERIFIED: ['G6', 'G14'],
-  ATR_INSUFFICIENT: ['G1', 'G7', 'G8', 'G9', 'G12'],
+  ATR_INSUFFICIENT: ['G1', 'G7', 'G8', 'G9', 'G12', 'SUPERTREND_OPPOSED', 'ADX_BELOW_MARKET_THRESHOLD'],
   CUTOFF_PASSED: ['G3', 'G5', 'G10', 'G13'],
-  PRICE_UNAVAILABLE: ['G2'],
+  PRICE_UNAVAILABLE: ['G2', 'MARKET_CLOSED_OR_STALE'],
 };
+
+/** Gate associati a una categoria; lista vuota se la categoria non e' mappata. */
+export function getGatesForCategory(category: ExclusionCategory): string[] {
+  return EXCLUSION_CATEGORY_TO_GATES[category] ?? [];
+}
+
+export interface GateCategoryValidation {
+  valid: boolean;
+  errors: string[];
+  gates: number;
+  vetoes: number;
+  categories: number;
+}
+
+/**
+ * Controllo di coerenza del mapping, da eseguire all'avvio del server e nei test.
+ *
+ * Non impone una corrispondenza 1:1: piu' gate possono portare alla stessa
+ * categoria e una categoria puo' elencare piu' gate. Impone invece che:
+ *   - ogni gate G1..G14 e ogni veto abbia etichetta e categoria;
+ *   - la categoria di un gate lo elenchi nel mapping inverso;
+ *   - ogni categoria abbia almeno un gate (nessuna categoria orfana).
+ */
+export function validateGateCategoryMapping(): GateCategoryValidation {
+  const errors: string[] = [];
+
+  for (const gate of GATE_ORDER) {
+    const category = GATE_TO_EXCLUSION_CATEGORY[gate];
+    if (!category) {
+      errors.push(`${gate}: nessuna categoria`);
+      continue;
+    }
+    if (!GATE_LABELS[gate]) errors.push(`${gate}: nessuna etichetta`);
+    const reverse = EXCLUSION_CATEGORY_TO_GATES[category] ?? [];
+    if (!reverse.includes(gate)) {
+      errors.push(`${gate}: categoria ${category} non lo elenca nel mapping inverso`);
+    }
+  }
+
+  for (const veto of GATE_VETO_CODES) {
+    if (!GATE_TO_EXCLUSION_CATEGORY[veto]) errors.push(`${veto}: veto senza categoria`);
+  }
+
+  for (const [category, gates] of Object.entries(EXCLUSION_CATEGORY_TO_GATES)) {
+    if (!Array.isArray(gates) || gates.length === 0) {
+      errors.push(`${category}: categoria orfana (nessun gate)`);
+      continue;
+    }
+    for (const gate of gates) {
+      if (!GATE_TO_EXCLUSION_CATEGORY[gate]) {
+        errors.push(`${category}: elenca ${gate}, che non ha categoria`);
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    gates: GATE_ORDER.length,
+    vetoes: GATE_VETO_CODES.length,
+    categories: Object.keys(EXCLUSION_CATEGORY_TO_GATES).length,
+  };
+}

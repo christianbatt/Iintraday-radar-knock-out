@@ -32,7 +32,7 @@ import { computeVwapDataQuality, formatVwapDataQualityScan, calculateCandidateSc
 import { computeSetupIndicators, filterRegularSessionBars, loadWarmupBars, selectWarmupBars, WarmupSeriesResult } from './src/utils/indicators';
 import { getExchangeDateStr, getMarketTime } from './src/utils/timezone';
 import { TRADING_PARAMS } from './src/config/tradingParams';
-import { EXCLUSION_CATEGORY_TO_GATES, getGateLabel } from './src/config/setupLabels';
+import { EXCLUSION_CATEGORY_TO_GATES, getGateLabel, validateGateCategoryMapping } from './src/config/setupLabels';
 import type { ExclusionCategory, SystemParameters } from './src/types/radar';
 import {
   applyParameterCorrections,
@@ -5843,6 +5843,16 @@ async function startServer() {
 
   syncShadowV2SummaryFromDisk(__dirname);
   aiLearnedMemory = await loadPersistentAIMemory();
+
+  // Mapping gate ↔ categoria: se e' incoerente lo si dice subito, non a runtime.
+  const gateMapping = validateGateCategoryMapping();
+  if (!gateMapping.valid) {
+    console.error(`[Mapping] Gate↔categoria incoerente: ${gateMapping.errors.join('; ')}`);
+  } else {
+    console.log(
+      `[Mapping] Gate↔categoria OK: ${gateMapping.gates} gate, ${gateMapping.vetoes} veti, ${gateMapping.categories} categorie.`
+    );
+  }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Intraday Radar] Server running at http://0.0.0.0:${PORT}`);

@@ -39,7 +39,7 @@ import {
   SetupVetoReason,
 } from '../types/radar';
 import { TRADING_PARAMS, adxThresholds, vwapMaxStaleMin, vwapMaxZeroVolumeBars } from '../config/tradingParams';
-import { getGateLabel } from '../config/setupLabels';
+import { getExclusionCategory, getGateLabel, getGatesForCategory } from '../config/setupLabels';
 
 export { adxThresholds };
 import { getMarketTime, getExchangeDateStr } from './timezone';
@@ -4601,7 +4601,8 @@ export function generateFilteringAuditReport(
       detail = `Sessione oltre l'orario di cutoff consentito (${isEU ? '11:30' : '17:30'} CET).`;
       countsByCategory.cutoffPassed++;
     } else {
-      primaryReasonCategory = 'CUTOFF_PASSED';
+      // Ultimo ramo: la categoria viene dal mapping centrale del gate (G3 -> CUTOFF_PASSED).
+      primaryReasonCategory = getExclusionCategory(blockedGate) ?? 'CUTOFF_PASSED';
       blockedGate = 'G3';
       primaryReasonLabel = orbPhase.phase === 'PRE_MARKET_MONITORING' || orbPhase.phase === 'ORB_15M_FORMATION'
         ? `In attesa chiusura finestra ORB (${orbPhase.label})`
@@ -5265,6 +5266,7 @@ export function runExcludedSetupsAutoAnalysis(
     categories.push({
       category: cat,
       label: categoryLabels[cat] || cat,
+      gates: getGatesForCategory(cat),
       totalExcluded,
       profitCount,
       lossCount,

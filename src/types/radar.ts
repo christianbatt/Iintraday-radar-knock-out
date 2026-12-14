@@ -953,6 +953,8 @@ export interface ExcludedCategoryAnalysis {
   winRate: number; // 0-100%
   missedPnlEur: number;
   savedPnlEur: number;
+  /** Gate del mapping centrale associati a questa categoria (es. G11 per SCORE_BELOW_MIN). */
+  gates?: string[];
   verdict: 'TOO_RESTRICTIVE' | 'EFFECTIVE_SHIELD' | 'BALANCED' | 'INSUFFICIENT_SAMPLE' | 'CALIBRATED';
   verdictTitle: string;
   verdictDescription: string;

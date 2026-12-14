@@ -31,7 +31,7 @@ import {
   ExclusionCategory,
   AILearnedInsight,
 } from '../types/radar';
-import { SETUP_VETO_LABELS } from '../config/setupLabels';
+import { getGatesForCategory, SETUP_VETO_LABELS } from '../config/setupLabels';
 import {
   fetchAIMemory,
   triggerAISpecialization,
@@ -378,6 +378,9 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
                           </div>
                           <p className="text-xs text-slate-400 font-sans mt-0.5">
                             {cat.verdictDescription}
+                          </p>
+                          <p className="text-[10px] text-slate-500 font-mono mt-0.5">
+                            Gate: {(cat.gates ?? getGatesForCategory(cat.category)).join(', ') || 'n.d.'}
                           </p>
                         </div>
 
