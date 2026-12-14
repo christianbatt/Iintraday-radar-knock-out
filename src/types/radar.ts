@@ -849,6 +849,12 @@ export interface ExcludedCandidateInfo {
   primaryReasonCategory: ExclusionCategory;
   primaryReasonLabel: string;
   detail: string;
+  /** Gate G1..G14 scattato per questo candidato (assente sui record storici). */
+  blockedGate?: string;
+  /** Etichetta leggibile del gate, da `getGateLabel`. */
+  blockedGateLabel?: string;
+  /** Codice del veto tecnico che ha bloccato il candidato (es. SUPERTREND_OPPOSED). */
+  gateVetoCode?: string;
 }
 
 export interface FilteringAuditReport {
@@ -912,6 +918,19 @@ export interface ExcludedSetupRecord {
   notes?: string;
   softCutoffExtended?: boolean;
   isBreakevenLocked?: boolean;
+
+  // Link al gate specifico che ha escluso il setup (campi opzionali: i record
+  // scritti prima di questa versione non li hanno e restano validi).
+  /** Gate che ha bloccato il setup, es. 'G4', 'G11', 'G1'. */
+  blockedGate?: string;
+  /** Etichetta leggibile del gate, es. 'Prezzo gia esteso oltre il trigger'. */
+  blockedGateLabel?: string;
+  /** Codice del veto tecnico: SUPERTREND_OPPOSED, ADX_BELOW_MARKET_THRESHOLD, ... */
+  gateVetoCode?: string;
+  /** true = senza questo gate il setup avrebbe chiuso in profitto (counterfactualR > 0). */
+  gatePassed?: boolean;
+  /** R che il setup avrebbe prodotto se il gate non lo avesse bloccato. */
+  counterfactualR?: number;
 }
 
 export interface ExcludedCategoryAnalysis {

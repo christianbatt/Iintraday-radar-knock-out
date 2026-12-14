@@ -15,6 +15,10 @@
  *   - trigger mai toccato -> THEORETICAL_EXPIRED (0R, nessun ingresso)
  *   - barre assenti/geometria invalida -> INSUFFICIENT_DATA
  *
+ * Counterfactual per gate: se il record ha `blockedGate`, il replay misura
+ * esattamente il trade che quel gate ha bloccato, quindi `counterfactualR`
+ * prende lo stesso R e `gatePassed` dice se sarebbe stato un profitto.
+ *
  * Idempotenza: tocca solo i record in MONITORING, quindi una seconda
  * esecuzione trova "0 record da risolvere" e non riscrive nulla.
  *
@@ -188,6 +192,11 @@ function classify(record: ExcludedSetupRecord): Resolution | { wait: string } | 
 // ---------------------------------------------------------------- main
 
 function applyResolution(record: ExcludedSetupRecord, resolution: Resolution): ExcludedSetupRecord {
+  // Il setup teorico viene emesso solo per un candidato escluso: il suo R e'
+  // gia' il controfattuale "se questo gate non ci fosse".
+  const counterfactual = record.blockedGate
+    ? { counterfactualR: resolution.rMultiple, gatePassed: resolution.rMultiple > 0 }
+    : {};
   return {
     ...record,
     outcomeStatus: resolution.outcomeStatus,
@@ -195,6 +204,7 @@ function applyResolution(record: ExcludedSetupRecord, resolution: Resolution): E
     theoreticalPnlEur: Number((resolution.rMultiple * RISK_PER_TRADE).toFixed(2)),
     resolvedAt: new Date().toISOString(),
     notes: resolution.note,
+    ...counterfactual,
     ...(resolution.currentPrice !== null ? { currentPrice: resolution.currentPrice } : {}),
   };
 }
@@ -253,7 +263,12 @@ async function main(): Promise<void> {
       changed.push(updated);
       stats.resolved++;
       stats.byStatus.set(outcome.outcomeStatus, (stats.byStatus.get(outcome.outcomeStatus) ?? 0) + 1);
-      console.log(`  + ${label}: ${outcome.outcomeStatus} ${outcome.rMultiple >= 0 ? '+' : ''}${outcome.rMultiple}R`);
+      const gateNote = record.blockedGate ? ` [${record.blockedGate}]` : '';
+      console.log(
+        `  + ${label}${gateNote}: ${outcome.outcomeStatus} ` +
+          `${outcome.rMultiple >= 0 ? '+' : ''}${outcome.rMultiple}R` +
+          (record.blockedGate ? ` (controfattuale ${outcome.rMultiple > 0 ? 'vincente' : 'perdente'})` : '')
+      );
     } catch (error) {
       stats.failed++;
       const message = error instanceof Error ? error.message : String(error);

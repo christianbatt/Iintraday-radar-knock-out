@@ -31,6 +31,8 @@ import { computeVwapDataQuality, formatVwapDataQualityScan, calculateCandidateSc
 import { computeSetupIndicators, filterRegularSessionBars, loadWarmupBars, selectWarmupBars, WarmupSeriesResult } from './src/utils/indicators';
 import { getExchangeDateStr, getMarketTime } from './src/utils/timezone';
 import { TRADING_PARAMS } from './src/config/tradingParams';
+import { EXCLUSION_CATEGORY_TO_GATES, getGateLabel } from './src/config/setupLabels';
+import type { ExclusionCategory } from './src/types/radar';
 import { VWAP_PROMPT_BLOCK } from './src/config/vwapPrompt';
 import { SETUP_PROMPT_BLOCK } from './src/config/setupPrompt';
 import {
@@ -278,6 +280,22 @@ function sanitizeParameters(params: any): any {
 }
 
 const sharedAppStates = new Map<string, SharedAppState>();
+
+/**
+ * Un record escluso che arriva dal client senza `blockedGate` lo riceve dalla
+ * sua categoria: cosi ogni escluso punta a un gate anche sui record storici.
+ * Restituisce lo stesso oggetto quando non c'e' nulla da aggiungere.
+ */
+function withBlockedGate(record: Record<string, unknown>): Record<string, unknown> {
+  if (!record || typeof record !== 'object') return record;
+  if (typeof record.blockedGate === 'string' && record.blockedGate.length > 0) return record;
+  const category = record.primaryReasonCategory;
+  if (typeof category !== 'string') return record;
+  const gates = EXCLUSION_CATEGORY_TO_GATES[category as ExclusionCategory];
+  if (!Array.isArray(gates) || gates.length === 0) return record;
+  const gate = gates[0];
+  return { ...record, blockedGate: gate, blockedGateLabel: getGateLabel(gate) ?? undefined };
+}
 
 function createEmptySharedAppState(): SharedAppState {
   return { version: 1, updatedAt: new Date().toISOString() };
@@ -3011,7 +3029,7 @@ app.post('/api/sync/state', requireApiAuth, async (req: Request, res: Response) 
       const map = new Map<string, any>();
       (sharedAppState.excludedRecords || []).forEach((r: any) => map.set(r.id || `${r.ticker}_${r.timestamp}`, r));
       patch.excludedRecords.forEach((r: any) => map.set(r.id || `${r.ticker}_${r.timestamp}`, r));
-      sharedAppState.excludedRecords = Array.from(map.values()).slice(-500);
+      sharedAppState.excludedRecords = Array.from(map.values()).slice(-500).map(withBlockedGate);
       hasChanged = true;
     }
     if (patch.pendingProposal !== undefined) {

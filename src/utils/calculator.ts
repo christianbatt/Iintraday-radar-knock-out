@@ -39,6 +39,7 @@ import {
   SetupVetoReason,
 } from '../types/radar';
 import { TRADING_PARAMS, adxThresholds, vwapMaxStaleMin, vwapMaxZeroVolumeBars } from '../config/tradingParams';
+import { getGateLabel } from '../config/setupLabels';
 
 export { adxThresholds };
 import { getMarketTime, getExchangeDateStr } from './timezone';
@@ -4519,35 +4520,45 @@ export function generateFilteringAuditReport(
     let primaryReasonCategory: ExclusionCategory = 'SCORE_BELOW_MIN';
     let primaryReasonLabel = `Punteggio complessivo sotto soglia (${isEU ? 'EU' : 'US'})`;
     let detail = `Punteggio quantitativo ${score}/100 inferiore alla soglia minima richiesta di ${minScore}/100 per ${isEU ? 'Europa' : 'USA'}.`;
+    // Gate G1..G14 che ha bloccato il candidato: serve a legare l'escluso al gate
+    // specifico (prima si perdeva la categoria generica). Il veto tecnico resta a parte.
+    let blockedGate = 'G11';
+    let gateVetoCode: string | undefined;
 
     // Hierarchy of exclusions (100% aligned with Gate G1..G13 & scoring vetoes, zero silent RVOL 1.0 fallback):
     if (q.currentPrice == null && q.preMarketPrice == null) {
       primaryReasonCategory = 'PRICE_UNAVAILABLE';
+      blockedGate = 'G2';
       primaryReasonLabel = 'Prezzo non disponibile';
       detail = 'Quotazione assente dal feed in tempo reale di borsa.';
       countsByCategory.priceUnavailable++;
     } else if (q.atr14 == null || q.atr14 <= 0) {
       primaryReasonCategory = 'ATR_INSUFFICIENT';
+      blockedGate = 'G2';
       primaryReasonLabel = 'Volatilità ATR insufficiente o non calcolabile';
       detail = 'Storico sedute o volatilità media non calcolabile per definire lo stop.';
       countsByCategory.atrInsufficient++;
     } else if (isRsiFilterActive && isRsiExtreme(rsi)) {
       primaryReasonCategory = 'RSI_EXTREME';
+      blockedGate = 'G11';
       primaryReasonLabel = `RSI fuori range (${rsi! >= 70 ? 'Ipercomprato' : 'Ipervenduto'}: ${rsi})`;
       detail = `RSI a ${rsi}: rischio elevato di inversione brusca e knock-out anticipato sul certificato.`;
       countsByCategory.rsiExtreme++;
     } else if (absGap < minGap) {
       primaryReasonCategory = 'GAP_INSUFFICIENT';
+      blockedGate = 'G4';
       primaryReasonLabel = `Gap % insufficiente (${gap.toFixed(2)}% vs min ±${minGap}%)`;
       detail = `Il sottostante non presenta un gap d'apertura minimo per attivare strategie Gap & Go o ORB.`;
       countsByCategory.gapInsufficient++;
     } else if (rvol == null) {
       primaryReasonCategory = 'RVOL_INSUFFICIENT';
+      blockedGate = 'G2';
       primaryReasonLabel = `Volume Relativo non disponibile (nd vs min ${minRvol}x)`;
       detail = 'Storico volumi ORB a 20 sessioni insufficiente o volume non confermato dal feed reale.';
       countsByCategory.rvolInsufficient++;
     } else if (rvol < minRvol) {
       primaryReasonCategory = 'RVOL_INSUFFICIENT';
+      blockedGate = 'G11';
       primaryReasonLabel = `Volume Relativo basso (${rvol.toFixed(2)}x vs min ${minRvol}x)`;
       detail = `Scambi istituzionali inferiori alla soglia minima di ${minRvol}x; rischio falsa rottura.`;
       countsByCategory.rvolInsufficient++;
@@ -4561,16 +4572,20 @@ export function generateFilteringAuditReport(
          cat.rischi[0]?.toLowerCase().includes('assenza di notizie')))
     )) {
       primaryReasonCategory = 'CATALYST_UNVERIFIED';
+      blockedGate = 'G14';
       primaryReasonLabel = 'Rischio fondamentale avverso o trimestrale';
       detail = cat.catalizzatore || 'Rischio trimestrale o evento societario critico attivo nella giornata odierna.';
       countsByCategory.catalystUnverified++;
     } else if (scoreObj.warmupIncomplete) {
       primaryReasonCategory = 'SCORE_BELOW_MIN';
+      blockedGate = 'G2';
       primaryReasonLabel = 'Warm-up indicatori 5m incompleto';
       detail = 'Barre 5m chiuse insufficienti o serie stantia per calcolare Supertrend, ADX o StochRSI.';
       countsByCategory.scoreBelowMin++;
     } else if (scoreObj.veto != null) {
       primaryReasonCategory = 'SCORE_BELOW_MIN';
+      blockedGate = 'G11';
+      gateVetoCode = scoreObj.veto;
       primaryReasonLabel = `Veto tecnico attivo (${scoreObj.veto})`;
       detail = `Setup bloccato dal filtro quantitativo: ${scoreObj.veto}.`;
       countsByCategory.scoreBelowMin++;
@@ -4581,11 +4596,13 @@ export function generateFilteringAuditReport(
       countsByCategory.scoreBelowMin++;
     } else if (orbPhase.phase === 'CUTOFF_PASSED') {
       primaryReasonCategory = 'CUTOFF_PASSED';
+      blockedGate = 'G3';
       primaryReasonLabel = 'Orario di cutoff superato';
       detail = `Sessione oltre l'orario di cutoff consentito (${isEU ? '11:30' : '17:30'} CET).`;
       countsByCategory.cutoffPassed++;
     } else {
       primaryReasonCategory = 'CUTOFF_PASSED';
+      blockedGate = 'G3';
       primaryReasonLabel = orbPhase.phase === 'PRE_MARKET_MONITORING' || orbPhase.phase === 'ORB_15M_FORMATION'
         ? `In attesa chiusura finestra ORB (${orbPhase.label})`
         : 'Setup fuori finestra operativa';
@@ -4606,6 +4623,9 @@ export function generateFilteringAuditReport(
       primaryReasonCategory,
       primaryReasonLabel,
       detail,
+      blockedGate,
+      blockedGateLabel: getGateLabel(blockedGate) ?? undefined,
+      ...(gateVetoCode ? { gateVetoCode } : {}),
     });
   });
 
@@ -4717,6 +4737,10 @@ export function buildTheoreticalSetupForExcluded(
     primaryReasonCategory: candidate.primaryReasonCategory,
     primaryReasonLabel: candidate.primaryReasonLabel,
     detail: candidate.detail,
+    ...(candidate.blockedGate ? { blockedGate: candidate.blockedGate } : {}),
+    ...(candidate.blockedGateLabel ? { blockedGateLabel: candidate.blockedGateLabel } : {}),
+    ...(candidate.gateVetoCode ? { gateVetoCode: candidate.gateVetoCode } : {}),
+    gatePassed: false,
     direction,
     initialPrice: price,
     entryTrigger,
