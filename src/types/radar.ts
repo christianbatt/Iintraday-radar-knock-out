@@ -1,3 +1,5 @@
+import type { LearningPredicateId } from '../utils/learningValidator';
+
 export interface UnderlyingItem {
   ticker: string;
   nome: string;
@@ -745,6 +747,41 @@ export interface ParameterHistoryEntry {
     source: 'autoanalysis' | 'manual' | 'ml';
     appliedBy: 'cron' | 'user';
   }>;
+}
+
+/**
+ * ADDITIVO (Fase 3.2): proposta parametrica quantitativa.
+ *
+ * Nasce dal testo di una direttiva LLM (`source: 'llm'`) oppure da una analisi
+ * statistica o controfattuale. Il valore proposto e' gia' validato sul range
+ * del parametro: una proposta con valore fuori range non viene creata.
+ *
+ * `predicate` e `predicateThreshold` legano la proposta al predicato del
+ * learning che la giustifica; `category` e `gate` la legano alla categoria di
+ * esclusione, cosi' il pannello puo' mostrare da dove arriva.
+ */
+export interface ParameterProposal {
+  id: string;
+  parameterKey: keyof SystemParameters;
+  proposedValue: number | boolean | string;
+  currentValue: number | boolean | string;
+  reason: string;
+  category: ExclusionCategory;
+  gate?: string;
+  predicate?: LearningPredicateId;
+  predicateThreshold?: number;
+  /** 0-1, dalla confidenza della LLM (default 0.7). */
+  confidence: number;
+  source: 'llm' | 'statistical' | 'counterfactual';
+  createdAt: string;
+  status: 'PROPOSED' | 'VALIDATED' | 'APPLIED' | 'REJECTED';
+  appliedAt?: string;
+  validationStats?: {
+    avgR: number;
+    winRate: number;
+    profitFactor: number;
+    sampleSize: number;
+  };
 }
 
 export interface OptimizationMetrics {

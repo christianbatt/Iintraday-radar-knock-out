@@ -2,11 +2,95 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AILearnedInsight } from '../types/radar';
+import { AILearnedInsight, ParameterProposal, SystemParameters } from '../types/radar';
 import { LearningResult, MIN_REAL_TRADE_SAMPLE } from './learningValidator';
 import { applyLifecycleDefaults } from '../server/aiMemoryLifecycle';
+import { parseLLMDirectives } from './llmProposalParser';
 
 const DEFAULT_MEMORY_FILE = fileURLToPath(new URL('../../ai_specialization_memory.json', import.meta.url));
+
+/** Fase 3.2: archivio delle proposte parametriche, accanto alla memoria. */
+export const DEFAULT_PROPOSALS_FILE = fileURLToPath(
+  new URL('../../ai_parameter_proposals.json', import.meta.url)
+);
+
+/** Massimo numero di proposte conservate: le piu' vecchie cadono. */
+const MAX_PROPOSALS = 200;
+
+/** Opzioni additive: chi non le passa ottiene il comportamento di prima. */
+export interface AIMemoryUpdateOptions {
+  /** Proposte gia' pronte da salvare. */
+  proposals?: readonly ParameterProposal[];
+  /** Direttive testuali della LLM: il parser le trasforma in proposte. */
+  directives?: readonly string[];
+  /** Parametri correnti, necessari per calcolare il valore proposto. */
+  parameters?: SystemParameters;
+  proposalsPath?: string;
+  now?: Date;
+}
+
+/**
+ * Salva le proposte su disco in modo atomico (file temporaneo + rename).
+ * Deduplica per `parameterKey` + valore ancora `PROPOSED`: una direttiva
+ * ripetuta a ogni run non riempie l'archivio. Non lancia sul contenuto sporco.
+ */
+export function saveParameterProposals(
+  proposals: readonly ParameterProposal[],
+  proposalsPath: string = DEFAULT_PROPOSALS_FILE
+): { saved: number; skipped: number; total: number } {
+  let existing: ParameterProposal[] = [];
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(proposalsPath, 'utf8'));
+    if (Array.isArray(parsed)) {
+      existing = parsed.filter(
+        (entry): entry is ParameterProposal =>
+          Boolean(entry) && typeof entry === 'object' && typeof (entry as ParameterProposal).id === 'string'
+      );
+    }
+  } catch {
+    existing = [];
+  }
+
+  const seen = new Set(
+    existing
+      .filter((entry) => entry.status === 'PROPOSED')
+      .map((entry) => `${String(entry.parameterKey)}|${String(entry.proposedValue)}`)
+  );
+  let saved = 0;
+  let skipped = 0;
+  for (const proposal of proposals) {
+    if (
+      !proposal ||
+      typeof proposal !== 'object' ||
+      typeof proposal.id !== 'string' ||
+      typeof proposal.parameterKey !== 'string' ||
+      typeof proposal.status !== 'string'
+    ) {
+      skipped += 1;
+      continue;
+    }
+    const key = `${String(proposal.parameterKey)}|${String(proposal.proposedValue)}`;
+    if (seen.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    seen.add(key);
+    existing.push(proposal);
+    saved += 1;
+  }
+
+  const capped = existing.length > MAX_PROPOSALS ? existing.slice(-MAX_PROPOSALS) : existing;
+  const directory = path.dirname(proposalsPath);
+  const temporaryPath = `${proposalsPath}.tmp-${process.pid}-${randomUUID()}`;
+  fs.mkdirSync(directory, { recursive: true });
+  try {
+    fs.writeFileSync(temporaryPath, JSON.stringify(capped, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(temporaryPath, proposalsPath);
+  } finally {
+    if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+  }
+  return { saved, skipped, total: capped.length };
+}
 
 /**
  * Fase 3: chi scrive. Quando presente, la regola dichiara il proprietario e
@@ -21,8 +105,9 @@ export interface AIMemoryOwner {
 export function updateAIMemory(
   results: LearningResult[],
   memoryPath: string = DEFAULT_MEMORY_FILE,
-  owner: AIMemoryOwner | null = null
-): void {
+  owner: AIMemoryOwner | null = null,
+  options: AIMemoryUpdateOptions = {}
+): { proposalsSaved: number; proposalsSkipped: number } {
   let memory: AILearnedInsight[] = [];
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(memoryPath, 'utf8'));
@@ -144,4 +229,14 @@ export function updateAIMemory(
   } finally {
     if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
   }
+
+  // Fase 3.2: le direttive della LLM diventano proposte parametriche.
+  const parsed =
+    options.parameters && Array.isArray(options.directives) && options.directives.length > 0
+      ? parseLLMDirectives(options.directives, options.parameters, { now: options.now })
+      : [];
+  const proposals = [...(options.proposals ?? []), ...parsed];
+  if (proposals.length === 0) return { proposalsSaved: 0, proposalsSkipped: 0 };
+  const written = saveParameterProposals(proposals, options.proposalsPath ?? DEFAULT_PROPOSALS_FILE);
+  return { proposalsSaved: written.saved, proposalsSkipped: written.skipped };
 }

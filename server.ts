@@ -29,6 +29,7 @@ import {
   VwapBar,
 } from './src/utils/calculator';
 import { computeVwapDataQuality, formatVwapDataQualityScan, calculateCandidateScore, adxThresholds, DEFAULT_SYSTEM_PARAMETERS } from './src/utils/calculator';
+import { parseLLMDirectives } from './src/utils/llmProposalParser';
 import { computeSetupIndicators, filterRegularSessionBars, loadWarmupBars, selectWarmupBars, WarmupSeriesResult } from './src/utils/indicators';
 import { getExchangeDateStr, getMarketTime } from './src/utils/timezone';
 import { TRADING_PARAMS } from './src/config/tradingParams';
@@ -3986,16 +3987,36 @@ ${AI_SPECIALIZE_INSTRUCTIONS}`;
       },
     }));
 
+    // ADDITIVO (Fase 3.2): le direttive vincenti diventano proposte parametriche
+    // quantitative. Il valore e' gia' validato sul range; le direttive senza un
+    // parametro riconoscibile non producono proposte.
+    const proposalParameters = loadSystemParameters(memoryScopeUid);
+    const parameterProposals = parseLLMDirectives(
+      winnerResults.map((entry) => entry.directive),
+      proposalParameters
+    );
+
     let persistedCount = 0;
     // Non scrivere regole in memoria quando nessun modello AI ha risposto (evita
     // direttive non attribuibili con model=null su disco/Firestore).
     if (winnerResults.length > 0 && usedModel !== null) {
       // R3: persistenza tramite le funzioni esistenti; i gate (n, q, avgR, profitFactor) sono dentro updateAIMemory.
-      updateAIMemory(winnerResults, aiMemoryFilePathFor(memoryScopeUid), {
-        ownerUid: memoryScopeUid,
-        datasetHash: memoryDatasetHash,
-        runId: memoryRunId,
-      });
+      updateAIMemory(
+        winnerResults,
+        aiMemoryFilePathFor(memoryScopeUid),
+        {
+          ownerUid: memoryScopeUid,
+          datasetHash: memoryDatasetHash,
+          runId: memoryRunId,
+        },
+        {
+          proposals: parameterProposals,
+          proposalsPath: path.join(
+            path.dirname(aiMemoryFilePathFor(memoryScopeUid)),
+            `ai_parameter_proposals.${memoryScopeUid}.json`
+          ),
+        }
+      );
       aiLearnedMemory = loadAIMemoryFromDisk(memoryScopeUid);
       if (firebaseAdminFirestore) {
         try {
@@ -4059,6 +4080,8 @@ ${AI_SPECIALIZE_INSTRUCTIONS}`;
       addedCount: persistedCount,
       newInsightsCount: persistedCount,
       proposedDirectives,
+      // ADDITIVO (Fase 3.2): proposte parametriche quantitative derivate dalle direttive.
+      parameterProposals,
       sampleDecisive: decisiveSample,
       minSample: MIN_REAL_TRADE_SAMPLE,
       memory: aiLearnedMemory,
