@@ -28,16 +28,14 @@ import { fileURLToPath } from 'node:url';
 import { resolveExcludedRecords } from './resolve_excluded';
 import { runLiveCounterfactual } from './counterfactual_live';
 import { loadSharedState, runNightlyLearning } from './nightly_learning';
+import { computeExcludedAutoAnalysis } from '../src/utils/excludedAnalysis';
+import type { ParameterCorrectionInput } from '../src/utils/paramCorrections';
+import { parametersOf, readStore } from '../src/utils/sharedStateStore';
 import {
-  buildCorrectionsFromAnalysis,
-  computeExcludedAutoAnalysis,
-} from '../src/utils/excludedAnalysis';
-import {
-  applyParameterCorrections,
-  type ParameterCorrectionInput,
-} from '../src/utils/paramCorrections';
-import { DEFAULT_SYSTEM_PARAMETERS } from '../src/utils/calculator';
-import type { ExcludedSetupRecord, SystemParameters, TradeJournalEntry } from '../src/types/radar';
+  applyPendingCorrections,
+  DEFAULT_PENDING_FILE,
+  persistPendingCorrections,
+} from '../src/utils/autoCorrections';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STATE_FILE = path.resolve(path.join(SCRIPT_DIR, '..', 'shared_radar_state.json'));
@@ -61,6 +59,8 @@ export interface NightlyPipelineOptions {
     userId: string,
     corrections: ParameterCorrectionInput[]
   ) => Promise<ApplyOutcome> | ApplyOutcome;
+  /** Coda delle correzioni; default `pending_auto_corrections.json` nella cartella di lavoro. */
+  pendingFilePath?: string;
 }
 
 export interface PipelineStep {
@@ -77,52 +77,6 @@ export interface PipelineSummary {
   finishedAt: string;
   steps: PipelineStep[];
   users: Array<{ userId: string; version: number; excluded: number; applied: number }>;
-}
-
-interface StoredUserState {
-  journalEntries?: TradeJournalEntry[];
-  excludedRecords?: ExcludedSetupRecord[];
-  parameters?: SystemParameters;
-  [key: string]: unknown;
-}
-
-interface DiskStore {
-  version: number;
-  users: Record<string, StoredUserState>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function readStore(filePath: string): DiskStore {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (!isRecord(parsed)) return { version: 1, users: {} };
-    const version = typeof parsed.version === 'number' ? parsed.version : 1;
-    if (isRecord(parsed.users)) {
-      const users: Record<string, StoredUserState> = {};
-      for (const [userId, value] of Object.entries(parsed.users)) {
-        if (isRecord(value)) users[userId] = value as StoredUserState;
-      }
-      return { version, users };
-    }
-    return { version, users: { legacy: parsed as StoredUserState } };
-  } catch {
-    return { version: 1, users: {} };
-  }
-}
-
-function writeStore(filePath: string, store: DiskStore): void {
-  const temporaryPath = `${filePath}.tmp-${process.pid}`;
-  fs.writeFileSync(temporaryPath, JSON.stringify({ version: store.version, users: store.users }, null, 2), 'utf8');
-  fs.renameSync(temporaryPath, filePath);
-}
-
-function parametersOf(userId: string, state: StoredUserState | undefined): SystemParameters {
-  const raw = state?.parameters;
-  if (raw && typeof raw === 'object') return raw;
-  return { ...DEFAULT_SYSTEM_PARAMETERS, lastUpdated: new Date().toISOString() };
 }
 
 function logStep(step: string, detail: string): void {
@@ -173,14 +127,13 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
     return `pattern validati=${validated.length}`;
   });
 
-  // 3. APPLY
+  // 3. APPLY — coda persistita, poi applicazione atomica
   await timed('3/5 apply', async () => {
     if (!fs.existsSync(statePath)) return 'file di stato assente: nessuna correzione';
+    const pendingPath = options.pendingFilePath ?? DEFAULT_PENDING_FILE;
     const store = readStore(statePath);
-    let changed = false;
-    let totalApplied = 0;
-    let totalRejected = 0;
-    const reasons: string[] = [];
+    let queued = 0;
+    let alreadyPending = 0;
 
     for (const [userId, userState] of Object.entries(store.users)) {
       const parameters = parametersOf(userId, userState);
@@ -189,42 +142,37 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
         userState.journalEntries ?? [],
         parameters
       );
-      const corrections = buildCorrectionsFromAnalysis(analysis);
-      if (corrections.length === 0) {
-        users.push({ userId, version: parameters.version, excluded: analysis.totalTracked, applied: 0 });
-        continue;
-      }
-      if (dryRun) {
-        reasons.push(`${userId}: ${corrections.length} correzioni pronte (${corrections.map((c) => String(c.parameterKey)).join(', ')})`);
-        users.push({ userId, version: parameters.version, excluded: analysis.totalTracked, applied: 0 });
-        continue;
-      }
+      const persisted = await persistPendingCorrections(analysis, { userId, filePath: pendingPath, dryRun });
+      queued += persisted.persisted;
+      alreadyPending += persisted.skipped;
 
-      let outcome: ApplyOutcome;
-      if (options.applyCorrections) {
-        outcome = await options.applyCorrections(userId, corrections);
-      } else {
-        const result = applyParameterCorrections(parameters, corrections, { appliedBy: 'cron', now: new Date() });
-        if (result.rejected.length > 0) {
-          reasons.push(`${userId}: rifiutate (${result.rejected.map((r) => `${r.parameterKey}: ${r.reason}`).join('; ')})`);
-          users.push({ userId, version: parameters.version, excluded: analysis.totalTracked, applied: 0 });
-          continue;
-        }
-        userState.parameters = result.parameters;
-        store.users[userId] = userState;
-        changed = true;
-        outcome = { applied: result.applied.length, rejected: 0, version: result.parameters.version };
-      }
-
-      totalApplied += outcome.applied;
-      totalRejected += outcome.rejected;
-      users.push({ userId, version: outcome.version, excluded: analysis.totalTracked, applied: outcome.applied });
-      reasons.push(`${userId}: ${outcome.applied} applicate -> V${outcome.version}`);
+      const existing = users.find((entry) => entry.userId === userId);
+      if (existing) existing.excluded = analysis.totalTracked;
+      else users.push({ userId, version: parameters.version, excluded: analysis.totalTracked, applied: 0 });
     }
 
-    if (changed) writeStore(statePath, store);
-    const detail = `applicate=${totalApplied} rifiutate=${totalRejected}${reasons.length ? ` — ${reasons.join(' | ')}` : ''}`;
-    return dryRun ? `dry-run: ${detail}` : detail;
+    if (dryRun) {
+      return `coda: ${queued} nuove, ${alreadyPending} gia in attesa (dry-run: nessuna scrittura)`;
+    }
+
+    const applied = await applyPendingCorrections({
+      filePath: pendingPath,
+      statePath,
+      ...(options.applyCorrections ? { apply: options.applyCorrections } : {}),
+    });
+
+    for (const entry of applied.entries) {
+      if (entry.status !== 'APPLIED') continue;
+      const target = users.find((row) => row.userId === entry.userId);
+      if (!target) continue;
+      target.applied += 1;
+      if (typeof entry.version === 'number') target.version = Math.max(target.version, entry.version);
+    }
+
+    return (
+      `coda=${queued} gia_in_attesa=${alreadyPending} applicate=${applied.applied} ` +
+      `rifiutate=${applied.rejected} fallite=${applied.failed} V${applied.newVersion}`
+    );
   });
 
   // 4. SYNC
@@ -287,10 +235,12 @@ for (const arg of process.argv.slice(2)) {
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 if (invokedPath === fileURLToPath(import.meta.url)) {
   const stateArg = ARGS.get('state');
+  const pendingArg = ARGS.get('pending');
   runNightlyPipeline({
     // Sicurezza: senza --apply il job non scrive nulla.
     dryRun: !ARGS.has('apply'),
     ...(stateArg ? { statePath: stateArg } : {}),
+    ...(pendingArg ? { pendingFilePath: pendingArg } : {}),
   })
     .then((summary) => {
       if (!summary.success) process.exitCode = 1;
