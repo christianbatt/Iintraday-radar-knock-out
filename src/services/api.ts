@@ -6,6 +6,8 @@ import {
   SessionInfo,
   MacroCalendarState,
   AILearnedInsight,
+  ExclusionCategory,
+  SystemParameters,
 } from '../types/radar';
 import { auth } from './firebaseSync';
 import { setShadowV1LiveAuthTokenGetter } from '../utils/shadowV1LiveBridge';
@@ -424,6 +426,43 @@ export async function fetchDeskPostMortem(
       error: err?.message || 'Errore di connessione',
     };
   }
+}
+
+// Fase 1.3: correzioni parametriche applicate dal server, tutte o nessuna.
+export interface ParameterCorrectionPayload {
+  parameterKey: keyof SystemParameters;
+  proposedValue: number | boolean | string;
+  reason: string;
+  category: ExclusionCategory;
+  gate?: string;
+  source?: 'autoanalysis' | 'manual' | 'ml';
+}
+
+export interface ApplyCorrectionsResponse {
+  success: boolean;
+  applied: Array<{
+    parameterKey: string;
+    from: number | boolean | string;
+    to: number | boolean | string;
+    version: number;
+  }>;
+  rejected: Array<{ parameterKey: string; reason: string }>;
+  newVersion: number;
+  /** Parametri completi dopo l'applicazione, pronti per il client. */
+  parameters?: SystemParameters;
+  message: string;
+}
+
+export async function applyParameterCorrections(
+  corrections: ParameterCorrectionPayload[],
+  appliedBy: 'cron' | 'user' = 'user'
+): Promise<ApplyCorrectionsResponse> {
+  const res = await fetchWithFirebaseAuth('/api/params/apply-corrections', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ corrections, appliedBy, timestamp: new Date().toISOString() }),
+  });
+  return safeJson<ApplyCorrectionsResponse>(res, 'Errore durante l\'applicazione delle correzioni');
 }
 
 

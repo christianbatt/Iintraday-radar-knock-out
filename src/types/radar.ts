@@ -715,6 +715,15 @@ export interface ParameterHistoryEntry {
   version: number;
   proposalId?: string | null;
   changes: { parameterKey: keyof SystemParameters; from: number | boolean; to: number | boolean }[];
+  /** Motivo, categoria e gate di ogni correzione applicata (Fase 1.3). */
+  corrections?: Array<{
+    parameterKey: string;
+    reason: string;
+    category: ExclusionCategory;
+    gate?: string;
+    source: 'autoanalysis' | 'manual' | 'ml';
+    appliedBy: 'cron' | 'user';
+  }>;
 }
 
 export interface OptimizationMetrics {

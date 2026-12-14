@@ -52,6 +52,7 @@ import {
   fetchSharedAppState,
   pushSharedAppState,
   fetchMacroCalendar,
+  applyParameterCorrections,
 } from './services/api';
 import { hasNewsWithinHours, NEWS_TODAY_AGE_HOURS } from './utils/newsFilter';
 import {
@@ -1841,31 +1842,53 @@ export default function App() {
     setTimeout(() => setOptimizationNotification(null), 6000);
   };
 
-  const handleApplyAllUrgentCorrections = () => {
+  const handleApplyAllUrgentCorrections = async () => {
     if (excludedAutoAnalysis.urgentCorrections.length === 0) return;
 
-    let updated = { ...parameters };
-    let newRsiActive = rsiFilterActive;
+    // Fase 1.3: le correzioni passano dal server (atomiche + audit trail). Se il
+    // server non risponde, si applica in locale come prima, senza perdere il click.
+    const corrections = excludedAutoAnalysis.urgentCorrections.map((corr) => ({
+      parameterKey: corr.parameterKey,
+      proposedValue: corr.proposedValue,
+      reason: corr.description,
+      category: corr.category,
+      source: 'autoanalysis' as const,
+    }));
 
-    excludedAutoAnalysis.urgentCorrections.forEach((corr) => {
-      let val = corr.proposedValue;
-      if (corr.parameterKey === 'rsiFilterActive') {
-        val = val === true || val === 'true' || val === 'Attivo';
-        newRsiActive = val;
-        setRsiFilterActive(val);
-      } else if (typeof val === 'string') {
-        if (val.includes('x')) val = parseFloat(val.replace('x', ''));
-        else if (val.includes('%')) val = parseFloat(val.replace('%', ''));
-        else if (val.includes('/100')) val = parseFloat(val.replace('/100', ''));
-        else if (!isNaN(Number(val))) val = Number(val);
+    let updated: SystemParameters = { ...parameters };
+    let appliedOnServer = false;
+    try {
+      const response = await applyParameterCorrections(corrections, 'user');
+      if (response.success && response.parameters) {
+        updated = response.parameters;
+        appliedOnServer = true;
       }
-      updated = {
-        ...updated,
-        [corr.parameterKey]: val,
-      };
-    });
-    updated.lastUpdated = new Date().toISOString();
-    updated.version = parameters.version + 1;
+    } catch (error) {
+      console.warn('[Params] Applicazione server non riuscita, ripiego locale:', error);
+    }
+
+    if (!appliedOnServer) {
+      excludedAutoAnalysis.urgentCorrections.forEach((corr) => {
+        let val = corr.proposedValue;
+        if (corr.parameterKey === 'rsiFilterActive') {
+          val = val === true || val === 'true' || val === 'Attivo';
+        } else if (typeof val === 'string') {
+          if (val.includes('x')) val = parseFloat(val.replace('x', ''));
+          else if (val.includes('%')) val = parseFloat(val.replace('%', ''));
+          else if (val.includes('/100')) val = parseFloat(val.replace('/100', ''));
+          else if (!isNaN(Number(val))) val = Number(val);
+        }
+        updated = {
+          ...updated,
+          [corr.parameterKey]: val,
+        };
+      });
+      updated.lastUpdated = new Date().toISOString();
+      updated.version = parameters.version + 1;
+    }
+
+    const newRsiActive = updated.rsiFilterActive;
+    setRsiFilterActive(newRsiActive);
 
     // 1. Immediately close the modal
     setIsExcludedAnalyzerOpen(false);
@@ -1931,7 +1954,8 @@ export default function App() {
     }
 
     setOptimizationNotification(
-      `🚀 Applicate ${excludedAutoAnalysis.urgentCorrections.length} calibrazioni di filtro in tempo reale! Setup ricalcolati.`
+      `🚀 Applicate ${excludedAutoAnalysis.urgentCorrections.length} calibrazioni di filtro (V${updated.version}` +
+        `${appliedOnServer ? ', salvate sul server' : ', solo in locale'})! Setup ricalcolati.`
     );
     setTimeout(() => setOptimizationNotification(null), 7000);
   };

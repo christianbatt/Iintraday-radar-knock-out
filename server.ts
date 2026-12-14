@@ -27,12 +27,18 @@ import {
   calculateAtr5m,
   VwapBar,
 } from './src/utils/calculator';
-import { computeVwapDataQuality, formatVwapDataQualityScan, calculateCandidateScore, adxThresholds } from './src/utils/calculator';
+import { computeVwapDataQuality, formatVwapDataQualityScan, calculateCandidateScore, adxThresholds, DEFAULT_SYSTEM_PARAMETERS } from './src/utils/calculator';
 import { computeSetupIndicators, filterRegularSessionBars, loadWarmupBars, selectWarmupBars, WarmupSeriesResult } from './src/utils/indicators';
 import { getExchangeDateStr, getMarketTime } from './src/utils/timezone';
 import { TRADING_PARAMS } from './src/config/tradingParams';
 import { EXCLUSION_CATEGORY_TO_GATES, getGateLabel } from './src/config/setupLabels';
-import type { ExclusionCategory } from './src/types/radar';
+import type { ExclusionCategory, SystemParameters } from './src/types/radar';
+import {
+  applyParameterCorrections,
+  type AppliedCorrection,
+  type ParameterCorrectionInput,
+  type RejectedCorrection,
+} from './src/utils/paramCorrections';
 import { VWAP_PROMPT_BLOCK } from './src/config/vwapPrompt';
 import { SETUP_PROMPT_BLOCK } from './src/config/setupPrompt';
 import {
@@ -323,6 +329,41 @@ try {
   }
 } catch (e) {
   console.info('[Sync] Inizializzato nuovo stato condiviso.');
+}
+
+/**
+ * Cache dei parametri per utente. Il server tiene i parametri dentro lo stato
+ * condiviso: questa mappa evita di ricalcolare i default a ogni richiesta e
+ * viene svuotata quando i parametri cambiano (resolve live al primo uso dopo
+ * una scrittura).
+ */
+const parameterCache = new Map<string, SystemParameters>();
+
+function loadSystemParameters(userId: string): SystemParameters {
+  const cached = parameterCache.get(userId);
+  if (cached) return cached;
+  const shared = getSharedAppState(userId);
+  const raw = shared.parameters;
+  const parameters: SystemParameters =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as SystemParameters)
+      : DEFAULT_SYSTEM_PARAMETERS;
+  parameterCache.set(userId, parameters);
+  return parameters;
+}
+
+function saveSystemParameters(userId: string, parameters: SystemParameters): void {
+  const shared = getSharedAppState(userId);
+  shared.parameters = parameters;
+  shared.version = (shared.version || 1) + 1;
+  shared.updatedAt = new Date().toISOString();
+  parameterCache.set(userId, parameters);
+  saveSharedAppStateToDisk();
+}
+
+function invalidateParameterCache(userId?: string): void {
+  if (userId) parameterCache.delete(userId);
+  else parameterCache.clear();
 }
 
 function getSharedAppState(userId: string): SharedAppState {
@@ -3056,6 +3097,8 @@ app.post('/api/sync/state', requireApiAuth, async (req: Request, res: Response) 
     if (hasChanged) {
       sharedAppState.version = (sharedAppState.version || 1) + 1;
       sharedAppState.updatedAt = new Date().toISOString();
+      // I parametri possono arrivare anche da qui: la cache deve rileggerli.
+      invalidateParameterCache(userId);
       saveSharedAppStateToDisk();
     }
 
@@ -3089,6 +3132,82 @@ app.post('/api/sync/state', requireApiAuth, async (req: Request, res: Response) 
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || String(err) });
   }
+});
+
+/**
+ * POST /api/params/apply-corrections: applica in modo atomico le correzioni
+ * proposte dall'autoanalisi degli esclusi (Fase 1.3).
+ * Tutte valide -> tutte applicate, versione +1, audit in `parameterHistory`.
+ * Una sola non valida -> nessuna applicata e HTTP 400 con i motivi.
+ */
+app.post('/api/params/apply-corrections', requireApiAuth, (req: Request, res: Response) => {
+  const userId = typeof res.locals.authenticatedUid === 'string' ? res.locals.authenticatedUid : 'legacy';
+  const current = loadSystemParameters(userId);
+  const body: unknown = req.body;
+  const payload = body && typeof body === 'object' && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
+  const rawCorrections = Array.isArray(payload.corrections) ? payload.corrections : [];
+  const appliedBy = payload.appliedBy === 'cron' ? 'cron' : 'user';
+
+  if (rawCorrections.length === 0) {
+    return res.status(400).json({
+      success: false,
+      applied: [] as AppliedCorrection[],
+      rejected: [{ parameterKey: '-', reason: 'Nessuna correzione ricevuta' }] as RejectedCorrection[],
+      newVersion: current.version,
+      message: 'Nessuna correzione ricevuta.',
+    });
+  }
+
+  const corrections: ParameterCorrectionInput[] = rawCorrections.map((item) => {
+    const entry = item && typeof item === 'object' && !Array.isArray(item)
+      ? (item as Record<string, unknown>)
+      : {};
+    const source = entry.source === 'manual' || entry.source === 'ml' ? entry.source : 'autoanalysis';
+    const category = typeof entry.category === 'string'
+      ? (entry.category as ExclusionCategory)
+      : ('SCORE_BELOW_MIN' as ExclusionCategory);
+    const proposed = entry.proposedValue;
+    return {
+      parameterKey: String(entry.parameterKey ?? '') as keyof SystemParameters,
+      proposedValue:
+        typeof proposed === 'number' || typeof proposed === 'boolean' || typeof proposed === 'string'
+          ? proposed
+          : String(proposed ?? ''),
+      reason: typeof entry.reason === 'string' ? entry.reason : 'Motivo non dichiarato',
+      category,
+      ...(typeof entry.gate === 'string' && entry.gate.length > 0 ? { gate: entry.gate } : {}),
+      source,
+    };
+  });
+
+  const result = applyParameterCorrections(current, corrections, { appliedBy, now: new Date() });
+
+  if (result.rejected.length > 0) {
+    return res.status(400).json({
+      success: false,
+      applied: [] as AppliedCorrection[],
+      rejected: result.rejected,
+      newVersion: current.version,
+      message: `Atomicita: nessuna correzione applicata (${result.rejected.length} non valide).`,
+    });
+  }
+
+  saveSystemParameters(userId, result.parameters);
+  invalidateParameterCache(userId);
+  console.info(
+    `[Params] ${result.applied.length} correzioni applicate da ${appliedBy} per ${userId}: V${current.version} -> V${result.parameters.version}`
+  );
+
+  return res.json({
+    success: true,
+    applied: result.applied,
+    rejected: [] as RejectedCorrection[],
+    newVersion: result.parameters.version,
+    parameters: result.parameters,
+    message: `${result.applied.length} correzioni applicate. Parametri ora alla versione V${result.parameters.version}.`,
+  });
 });
 
 // GET /api/ai/memory: Restituisce le regole auree di trading e le direttive apprese dall'AI
