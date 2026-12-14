@@ -54,12 +54,26 @@ for (const arg of process.argv.slice(2)) {
   if (match) ARGS.set(match[1], match[2] ?? 'true');
 }
 
-const DRY_RUN = ARGS.has('dry-run');
-const VERBOSE = ARGS.has('verbose');
-const STATE_ARG = ARGS.get('state');
-const STATE_FILE = STATE_ARG ? resolve(STATE_ARG) : DEFAULT_STATE_FILE;
-const LIMIT = Number(ARGS.get('limit') ?? '0');
-const MAX_RECORDS = Number.isFinite(LIMIT) && LIMIT > 0 ? Math.floor(LIMIT) : Infinity;
+export interface ResolveOptions {
+  statePath?: string;
+  dryRun?: boolean;
+  verbose?: boolean;
+  limit?: number;
+}
+
+export interface ResolveSummary {
+  monitoring: number;
+  resolved: number;
+  waitingBars: number;
+  insufficient: number;
+  failed: number;
+  written: number;
+  byStatus: Record<string, number>;
+}
+
+function emptySummary(monitoring = 0): ResolveSummary {
+  return { monitoring, resolved: 0, waitingBars: 0, insufficient: 0, failed: 0, written: 0, byStatus: {} };
+}
 
 // ---------------------------------------------------------------- tipi
 
@@ -209,23 +223,32 @@ function applyResolution(record: ExcludedSetupRecord, resolution: Resolution): E
   };
 }
 
-async function main(): Promise<void> {
-  console.log(`[Resolve Excluded] Stato: ${STATE_FILE}${DRY_RUN ? ' (dry-run)' : ''}`);
-  if (!existsSync(STATE_FILE)) {
+/**
+ * Risolve i setup in MONITORING e scrive gli esiti. Funzione riusabile: la usa
+ * sia la CLI sia scripts/nightly_pipeline.ts.
+ */
+export async function resolveExcludedRecords(options: ResolveOptions = {}): Promise<ResolveSummary> {
+  const statePath = options.statePath ? resolve(options.statePath) : DEFAULT_STATE_FILE;
+  const dryRun = options.dryRun === true;
+  const verbose = options.verbose === true;
+  const limit = typeof options.limit === 'number' && options.limit > 0 ? Math.floor(options.limit) : Infinity;
+
+  console.log(`[Resolve Excluded] Stato: ${statePath}${dryRun ? ' (dry-run)' : ''}`);
+  if (!existsSync(statePath)) {
     console.log('[Resolve Excluded] File di stato assente: niente da risolvere.');
-    return;
+    return emptySummary();
   }
 
-  const state = await loadSharedState(STATE_FILE);
+  const state = await loadSharedState(statePath);
   const records = state.excludedRecords ?? [];
   const monitoring = records.filter((record) => record.outcomeStatus === 'MONITORING');
   console.log(
     `[Resolve Excluded] Record totali: ${records.length}, in MONITORING: ${monitoring.length}` +
-      (Number.isFinite(MAX_RECORDS) ? `, limite per run: ${MAX_RECORDS}` : '')
+      (Number.isFinite(limit) ? `, limite per run: ${limit}` : '')
   );
   if (monitoring.length === 0) {
     console.log('[Resolve Excluded] 0 record in MONITORING da risolvere.');
-    return;
+    return emptySummary();
   }
 
   const stats: RunStats = {
@@ -238,13 +261,13 @@ async function main(): Promise<void> {
   };
   const changed: ExcludedSetupRecord[] = [];
 
-  for (const record of monitoring.slice(0, Number.isFinite(MAX_RECORDS) ? MAX_RECORDS : monitoring.length)) {
+  for (const record of monitoring.slice(0, Number.isFinite(limit) ? limit : monitoring.length)) {
     const label = `${record.ticker} ${record.direction} ${record.sessionDate}`;
     try {
       const outcome = classify(record);
       if ('wait' in outcome) {
         stats.waitingBars++;
-        if (VERBOSE) console.log(`  ~ ${label}: in attesa (${outcome.wait})`);
+        if (verbose) console.log(`  ~ ${label}: in attesa (${outcome.wait})`);
         continue;
       }
       if ('error' in outcome) {
@@ -276,10 +299,12 @@ async function main(): Promise<void> {
     }
   }
 
-  if (DRY_RUN) {
+  let written = 0;
+  if (dryRun) {
     console.log(`[Resolve Excluded] Dry-run: ${changed.length} record sarebbero scritti, nessuna scrittura eseguita.`);
   } else if (changed.length > 0) {
-    const saved = await saveSharedState(changed, STATE_FILE);
+    const saved = await saveSharedState(changed, statePath);
+    written = saved.disk;
     console.log(
       `[Resolve Excluded] Scritti ${saved.disk} record su disco, ${saved.firestore} su Firestore` +
         (saved.firestoreError ? ` (errore Firestore: ${saved.firestoreError})` : '') +
@@ -297,10 +322,37 @@ async function main(): Promise<void> {
       (byStatus ? ` (${byStatus})` : '') +
       `, senza dati ${stats.insufficient}, in attesa di barre ${stats.waitingBars}, errori ${stats.failed}.`
   );
-  if (stats.failed > 0) process.exitCode = 1;
+
+  return {
+    monitoring: stats.monitoring,
+    resolved: stats.resolved,
+    waitingBars: stats.waitingBars,
+    insufficient: stats.insufficient,
+    failed: stats.failed,
+    written,
+    byStatus: Object.fromEntries(stats.byStatus),
+  };
 }
 
-main().catch((error: unknown) => {
-  console.error('[Resolve Excluded] Errore fatale:', error);
-  process.exitCode = 1;
-});
+function cliOptions(): ResolveOptions {
+  const stateArg = ARGS.get('state');
+  const limitArg = Number(ARGS.get('limit') ?? '0');
+  return {
+    ...(stateArg ? { statePath: stateArg } : {}),
+    dryRun: ARGS.has('dry-run'),
+    verbose: ARGS.has('verbose'),
+    ...(Number.isFinite(limitArg) && limitArg > 0 ? { limit: limitArg } : {}),
+  };
+}
+
+const invokedPath = process.argv[1] ? resolve(process.argv[1]) : '';
+if (invokedPath === fileURLToPath(import.meta.url)) {
+  resolveExcludedRecords(cliOptions())
+    .then((summary) => {
+      if (summary.failed > 0) process.exitCode = 1;
+    })
+    .catch((error: unknown) => {
+      console.error('[Resolve Excluded] Errore fatale:', error);
+      process.exitCode = 1;
+    });
+}

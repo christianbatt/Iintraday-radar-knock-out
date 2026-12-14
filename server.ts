@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
 import rateLimit from 'express-rate-limit';
 import cron from 'node-cron';
+import { runNightlyPipeline } from './scripts/nightly_pipeline';
 import { getApps as getFirebaseAdminApps, initializeApp as initializeFirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth as getFirebaseAdminAuth } from 'firebase-admin/auth';
 import { getFirestore as getFirebaseAdminFirestore } from 'firebase-admin/firestore';
@@ -5623,6 +5624,34 @@ async function executeNightlyLearning() {
   }
 }
 
+/**
+ * Loop notturno completo (Fase 1.4): resolve -> learning -> apply -> sync.
+ * Le correzioni si applicano nella copia in memoria del server, cosi' il salvataggio
+ * successivo di /api/sync/state non sovrascrive i parametri appena scritti.
+ */
+async function executeNightlyPipeline(): Promise<void> {
+  const summary = await runNightlyPipeline({
+    dryRun: false,
+    statePath: SHARED_STATE_FILE,
+    applyCorrections: (userId, corrections) => {
+      const current = loadSystemParameters(userId);
+      const result = applyParameterCorrections(current, corrections, { appliedBy: 'cron', now: new Date() });
+      if (result.rejected.length > 0) {
+        return { applied: 0, rejected: result.rejected.length, version: current.version };
+      }
+      saveSystemParameters(userId, result.parameters);
+      invalidateParameterCache(userId);
+      return { applied: result.applied.length, rejected: 0, version: result.parameters.version };
+    },
+  });
+  // Il learning puo' aver aggiunto regole: la copia in memoria va riletta.
+  aiLearnedMemory = loadAIMemoryFromDisk();
+  console.info(
+    `[Cron] Nightly pipeline ${summary.success ? 'completata' : 'con errori'}: ` +
+      summary.steps.map((step) => `${step.step}=${step.ok ? 'ok' : 'ko'}`).join(' ')
+  );
+}
+
 app.post('/api/ai/learning/run', requireServerApiKey, async (_req: Request, res: Response) => {
   try {
     const results = await executeNightlyLearning();
@@ -5635,12 +5664,14 @@ app.post('/api/ai/learning/run', requireServerApiKey, async (_req: Request, res:
 if (process.env.K_SERVICE) {
   console.warn('[Cron] Cloud Run: configura Cloud Scheduler su POST /api/ai/learning/run (cron in-process disabilitato per evitare duplicati e cold start).');
 } else {
-  cron.schedule('0 2 * * 1-5', () => {
-    void executeNightlyLearning().catch((error: unknown) => {
-      console.error('[Cron] Nightly learning fallito:', error);
+  // Un solo cron notturno: la pipeline contiene gia' il nightly learning, quindi
+  // non c'e' un secondo giro alle 02:00 che rifarebbe lo stesso lavoro.
+  cron.schedule('30 2 * * 1-5', () => {
+    void executeNightlyPipeline().catch((error: unknown) => {
+      console.error('[Cron] Nightly pipeline fallita:', error);
     });
   }, { timezone: 'Europe/Rome' });
-  console.log('[Cron] Nightly learning schedulato: 02:00 Europe/Rome lun-ven');
+  console.log('[Cron] Nightly pipeline schedulato: 02:30 Europe/Rome lun-ven (resolve -> learning -> apply -> sync)');
 }
 
 // Sola lettura export Shadow V2 (CSV o JSONL da artifacts/shadow_v2/signals.jsonl)
