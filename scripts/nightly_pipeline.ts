@@ -2,13 +2,14 @@
 /**
  * scripts/nightly_pipeline.ts — Piano Master, Fase 1.4
  *
- * Loop notturno completo, quattro step:
+ * Loop notturno completo, sei step:
  *   1. resolve   — risolve i setup esclusi in MONITORING con le barre storiche
  *   2. learning  — valida i pattern sui trade chiusi + controfattuali risolti
  *   3. apply     — calcola l'autoanalisi degli esclusi e applica le correzioni
  *                  parametriche in modo atomico (versione +1, audit trail)
  *   4. sync      — rilegge lo stato scritto e riporta versioni e conteggi
  *   5. counterfactual — R degli esclusi risolti per gate (report artifacts)
+ *   6. approval queue — mette le proposte ML in coda per l'approvazione umana
  *
  * Regole:
  *   - best effort: uno step che fallisce non ferma i successivi;
@@ -36,9 +37,27 @@ import {
   DEFAULT_PENDING_FILE,
   persistPendingCorrections,
 } from '../src/utils/autoCorrections';
+import { createApprovalQueue } from '../src/utils/mlApprovalWorkflow';
+import type { ParameterProposal } from '../src/types/radar';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STATE_FILE = path.resolve(path.join(SCRIPT_DIR, '..', 'shared_radar_state.json'));
+const DEFAULT_PROPOSALS_FILE = path.resolve(path.join(SCRIPT_DIR, '..', 'ai_parameter_proposals.json'));
+
+/** Proposte parametriche scritte dall'AI specialization, tolleranti a file assente o corrotto. */
+function readProposalFile(filePath: string): ParameterProposal[] {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is ParameterProposal => {
+      if (!entry || typeof entry !== 'object') return false;
+      const record = entry as Record<string, unknown>;
+      return typeof record.parameterKey === 'string' && record.proposedValue !== undefined;
+    });
+  } catch {
+    return [];
+  }
+}
 
 export interface ApplyOutcome {
   applied: number;
@@ -61,6 +80,10 @@ export interface NightlyPipelineOptions {
   ) => Promise<ApplyOutcome> | ApplyOutcome;
   /** Coda delle correzioni; default `pending_auto_corrections.json` nella cartella di lavoro. */
   pendingFilePath?: string;
+  /** Proposte ML da mettere in coda di approvazione (step 6). */
+  proposalsFilePath?: string;
+  approvalQueuePath?: string;
+  approvalHistoryPath?: string;
 }
 
 export interface PipelineStep {
@@ -108,13 +131,13 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   };
 
   // 1. RESOLVE
-  await timed('1/5 resolve', async () => {
+  await timed('1/6 resolve', async () => {
     const summary = await resolveExcludedRecords({ statePath, dryRun });
     return `monitoring=${summary.monitoring} risolti=${summary.resolved} senza_dati=${summary.insufficient} attesa_barre=${summary.waitingBars} scritti=${summary.written}`;
   });
 
   // 2. LEARNING
-  await timed('2/5 learning', async () => {
+  await timed('2/6 learning', async () => {
     if (dryRun) {
       const state = await loadSharedState(statePath);
       const completed = (state.journalEntries ?? []).filter((trade) => trade.status !== 'OPEN');
@@ -128,7 +151,7 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   });
 
   // 3. APPLY — coda persistita, poi applicazione atomica
-  await timed('3/5 apply', async () => {
+  await timed('3/6 apply', async () => {
     if (!fs.existsSync(statePath)) return 'file di stato assente: nessuna correzione';
     const pendingPath = options.pendingFilePath ?? DEFAULT_PENDING_FILE;
     const store = readStore(statePath);
@@ -176,7 +199,7 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   });
 
   // 4. SYNC
-  await timed('4/5 sync', async () => {
+  await timed('4/6 sync', async () => {
     if (!fs.existsSync(statePath)) return 'file di stato assente: nulla da sincronizzare';
     const store = readStore(statePath);
     for (const [userId, userState] of Object.entries(store.users)) {
@@ -200,11 +223,29 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   });
 
   // 5. LIVE COUNTERFACTUAL
-  await timed('5/5 counterfactual', async () => {
+  await timed('5/6 counterfactual', async () => {
     const report = await runLiveCounterfactual({ statePath, dryRun });
     return (
       `gate=${report.gates.length} record=${report.source.usable}` +
       (dryRun ? ' (dry-run: report non scritto)' : ' report=artifacts/i3_barrier_counterfactual_live.json')
+    );
+  });
+
+  // 6. ML APPROVAL QUEUE — nessuna applicazione: solo voci da approvare a mano.
+  await timed('6/6 approval queue', async () => {
+    const proposalsPath = options.proposalsFilePath ?? DEFAULT_PROPOSALS_FILE;
+    const proposals = readProposalFile(proposalsPath);
+    if (proposals.length === 0) {
+      return `nessuna proposta in ${path.basename(proposalsPath)}: coda invariata`;
+    }
+    const queued = createApprovalQueue(proposals, {
+      dryRun,
+      ...(options.approvalQueuePath ? { queuePath: options.approvalQueuePath } : {}),
+      ...(options.approvalHistoryPath ? { historyPath: options.approvalHistoryPath } : {}),
+    });
+    return (
+      `proposte=${proposals.length} nuove=${queued.queued} gia_in_coda=${queued.skipped} ` +
+      `scadute=${queued.expired}${dryRun ? ' (dry-run: coda non scritta)' : ''}`
     );
   });
 

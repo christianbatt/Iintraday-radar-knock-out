@@ -465,4 +465,72 @@ export async function applyParameterCorrections(
   return safeJson<ApplyCorrectionsResponse>(res, 'Errore durante l\'applicazione delle correzioni');
 }
 
+// Fase 3.3 (HITL): coda di approvazione delle proposte ML.
+// Il tipo arriva dal modulo del workflow: `import type` sparisce a runtime, quindi
+// il client non trascina `node:fs` nel bundle.
+export type { ApprovalQueueItem, ApprovalAuditEntry } from '../utils/mlApprovalWorkflow';
+import type { ApprovalQueueItem, ApprovalAuditEntry } from '../utils/mlApprovalWorkflow';
+
+export interface ApprovalDecisionResponse {
+  success: boolean;
+  version?: number;
+  error?: string;
+}
+
+export interface BulkApprovalResponse {
+  success: boolean;
+  applied?: number;
+  version?: number;
+  rejected?: number;
+  errors?: string[];
+}
+
+/** Voci in attesa di approvazione umana. */
+export async function fetchApprovalQueue(): Promise<ApprovalQueueItem[]> {
+  const res = await fetchWithFirebaseAuth('/api/ml/approval-queue');
+  const items = await safeJson<ApprovalQueueItem[]>(res, 'Errore durante il recupero della coda ML');
+  return Array.isArray(items) ? items : [];
+}
+
+/** Storico delle decisioni, dalla piu' recente. */
+export async function fetchApprovalHistory(): Promise<ApprovalAuditEntry[]> {
+  const res = await fetchWithFirebaseAuth('/api/ml/approval-history');
+  const entries = await safeJson<ApprovalAuditEntry[]>(res, 'Errore durante il recupero dello storico ML');
+  return Array.isArray(entries) ? entries : [];
+}
+
+export async function approveMlProposal(itemId: string): Promise<ApprovalDecisionResponse> {
+  const res = await fetchWithFirebaseAuth(`/api/ml/approval-queue/${encodeURIComponent(itemId)}/approve`, {
+    method: 'POST',
+  });
+  return safeJson<ApprovalDecisionResponse>(res, 'Errore durante l\'approvazione della proposta');
+}
+
+export async function rejectMlProposal(itemId: string, reason: string): Promise<ApprovalDecisionResponse> {
+  const res = await fetchWithFirebaseAuth(`/api/ml/approval-queue/${encodeURIComponent(itemId)}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  return safeJson<ApprovalDecisionResponse>(res, 'Errore durante il rifiuto della proposta');
+}
+
+export async function bulkApproveMlProposals(itemIds: string[]): Promise<BulkApprovalResponse> {
+  const res = await fetchWithFirebaseAuth('/api/ml/approval-queue/bulk-approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemIds }),
+  });
+  return safeJson<BulkApprovalResponse>(res, 'Errore durante l\'approvazione multipla');
+}
+
+export async function bulkRejectMlProposals(itemIds: string[], reason: string): Promise<BulkApprovalResponse> {
+  const res = await fetchWithFirebaseAuth('/api/ml/approval-queue/bulk-reject', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemIds, reason }),
+  });
+  return safeJson<BulkApprovalResponse>(res, 'Errore durante il rifiuto multiplo');
+}
+
 

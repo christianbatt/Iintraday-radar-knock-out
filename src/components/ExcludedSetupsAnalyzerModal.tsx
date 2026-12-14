@@ -36,7 +36,15 @@ import {
   fetchAIMemory,
   triggerAISpecialization,
   getLastMarketScanRunId,
+  fetchApprovalQueue,
+  fetchApprovalHistory,
+  approveMlProposal,
+  rejectMlProposal,
+  bulkApproveMlProposals,
+  bulkRejectMlProposals,
   type DeskAnalysisPayload,
+  type ApprovalQueueItem,
+  type ApprovalAuditEntry,
 } from '../services/api';
 import { DeskPostMortemCard } from './DeskPostMortemCard';
 // ADDITIVO (P2): candidati della scansione forniti da App.tsx.
@@ -70,7 +78,9 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
   trades = [],
   scanCandidates,
 }) => {
-  const [activeTab, setActiveTab] = useState<'CATEGORIES' | 'CANDIDATES' | 'AI_SPECIALIZATION'>('CATEGORIES');
+  const [activeTab, setActiveTab] = useState<
+    'CATEGORIES' | 'CANDIDATES' | 'AI_SPECIALIZATION' | 'ML_PROPOSALS'
+  >('CATEGORIES');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('ALL');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -85,11 +95,132 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
   const [specializeSample, setSpecializeSample] = useState<string | null>(null);
   const [specializeDeskAnalysis, setSpecializeDeskAnalysis] = useState<DeskAnalysisPayload>(null);
 
+  // Fase 3.3 (HITL): coda di approvazione delle proposte ML.
+  const [approvalItems, setApprovalItems] = useState<ApprovalQueueItem[]>([]);
+  const [approvalHistory, setApprovalHistory] = useState<ApprovalAuditEntry[]>([]);
+  const [approvalSelected, setApprovalSelected] = useState<string[]>([]);
+  const [isLoadingApproval, setIsLoadingApproval] = useState<boolean>(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [approvalFeedback, setApprovalFeedback] = useState<string | null>(null);
+  const [isApprovalBusy, setIsApprovalBusy] = useState<boolean>(false);
+
   useEffect(() => {
     if (isOpen) {
       loadAIMemory();
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'ML_PROPOSALS') {
+      loadApprovalData();
+    }
+  }, [isOpen, activeTab]);
+
+  const loadApprovalData = async () => {
+    setIsLoadingApproval(true);
+    setApprovalError(null);
+    try {
+      const [queue, history] = await Promise.all([fetchApprovalQueue(), fetchApprovalHistory()]);
+      setApprovalItems(queue);
+      setApprovalHistory(history);
+      setApprovalSelected((selected) => selected.filter((id) => queue.some((item) => item.id === id)));
+    } catch (error) {
+      setApprovalError(error instanceof Error ? error.message : 'Errore di connessione');
+    } finally {
+      setIsLoadingApproval(false);
+    }
+  };
+
+  const handleApproveOne = async (id: string) => {
+    setIsApprovalBusy(true);
+    setApprovalFeedback(null);
+    try {
+      const result = await approveMlProposal(id);
+      setApprovalFeedback(
+        result.success
+          ? `Proposta applicata. Parametri ora alla versione V${result.version}.`
+          : `Approvazione non riuscita: ${result.error ?? 'motivo non dichiarato'}`
+      );
+      await loadApprovalData();
+    } catch (error) {
+      setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
+    } finally {
+      setIsApprovalBusy(false);
+    }
+  };
+
+  const handleRejectOne = async (id: string) => {
+    const reason = window.prompt('Motivo del rifiuto (obbligatorio):', '');
+    if (reason === null) return;
+    if (reason.trim().length === 0) {
+      setApprovalFeedback('Il rifiuto richiede un motivo.');
+      return;
+    }
+    setIsApprovalBusy(true);
+    setApprovalFeedback(null);
+    try {
+      const result = await rejectMlProposal(id, reason.trim());
+      setApprovalFeedback(result.success ? 'Proposta rifiutata.' : `Rifiuto non riuscito: ${result.error ?? 'motivo non dichiarato'}`);
+      await loadApprovalData();
+    } catch (error) {
+      setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
+    } finally {
+      setIsApprovalBusy(false);
+    }
+  };
+
+  const handleBulkApprove = async () => {
+    if (approvalSelected.length === 0) return;
+    setIsApprovalBusy(true);
+    setApprovalFeedback(null);
+    try {
+      const result = await bulkApproveMlProposals(approvalSelected);
+      setApprovalFeedback(
+        `Approvate ${result.applied ?? 0} proposte. Parametri alla versione V${result.version ?? 0}.`
+      );
+      setApprovalSelected([]);
+      await loadApprovalData();
+    } catch (error) {
+      setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
+    } finally {
+      setIsApprovalBusy(false);
+    }
+  };
+
+  const handleBulkReject = async () => {
+    if (approvalSelected.length === 0) return;
+    const reason = window.prompt('Motivo del rifiuto multiplo (obbligatorio):', '');
+    if (reason === null) return;
+    if (reason.trim().length === 0) {
+      setApprovalFeedback('Il rifiuto richiede un motivo.');
+      return;
+    }
+    setIsApprovalBusy(true);
+    setApprovalFeedback(null);
+    try {
+      const result = await bulkRejectMlProposals(approvalSelected, reason.trim());
+      setApprovalFeedback(`Rifiutate ${result.rejected ?? 0} proposte.`);
+      setApprovalSelected([]);
+      await loadApprovalData();
+    } catch (error) {
+      setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
+    } finally {
+      setIsApprovalBusy(false);
+    }
+  };
+
+  const toggleApprovalSelected = (id: string) => {
+    setApprovalSelected((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
+    );
+  };
+
+  const approvalStats = {
+    pending: approvalItems.length,
+    applied: approvalHistory.filter((entry) => entry.action === 'APPLIED').length,
+    rejected: approvalHistory.filter((entry) => entry.action === 'REJECTED').length,
+    expired: approvalHistory.filter((entry) => entry.action === 'EXPIRED').length,
+  };
 
   const loadAIMemory = async () => {
     setIsLoadingAIMemory(true);
@@ -328,6 +459,18 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
             >
               <Brain className="w-3.5 h-3.5 text-purple-300" />
               <span>Specializzazione AI ({aiMemory.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ML_PROPOSALS')}
+              className={`shrink-0 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'ML_PROPOSALS'
+                  ? 'bg-purple-600 text-white shadow-md'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+              <span>ML Proposals ({approvalStats.pending})</span>
             </button>
           </div>
 
@@ -847,6 +990,214 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: ML Proposals — approvazione umana (HITL, Fase 3.3) */}
+          {activeTab === 'ML_PROPOSALS' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-800/60 text-xs space-y-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  <span className="font-bold text-white uppercase tracking-wider text-xs">
+                    Approvazione umana delle proposte ML
+                  </span>
+                </div>
+                <p className="text-slate-300 font-sans leading-relaxed">
+                  Nessuna soglia cambia senza una decisione esplicita. Approvare applica la proposta ai
+                  parametri in modo atomico e incrementa la versione; le proposte non decise scadono dopo
+                  24 ore.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                  <span className="text-[10px] text-slate-400 uppercase block">In attesa</span>
+                  <span className="text-lg font-bold text-amber-400">{approvalStats.pending}</span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                  <span className="text-[10px] text-slate-400 uppercase block">Applicate</span>
+                  <span className="text-lg font-bold text-emerald-400">{approvalStats.applied}</span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                  <span className="text-[10px] text-slate-400 uppercase block">Rifiutate</span>
+                  <span className="text-lg font-bold text-rose-400">{approvalStats.rejected}</span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                  <span className="text-[10px] text-slate-400 uppercase block">Scadute</span>
+                  <span className="text-lg font-bold text-slate-400">{approvalStats.expired}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadApprovalData}
+                  disabled={isLoadingApproval}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingApproval ? 'animate-spin' : ''}`} />
+                  Ricarica
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkApprove}
+                  disabled={isApprovalBusy || approvalSelected.length === 0}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Approva selezionate ({approvalSelected.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkReject}
+                  disabled={isApprovalBusy || approvalSelected.length === 0}
+                  className="px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Rifiuta selezionate ({approvalSelected.length})
+                </button>
+              </div>
+
+              {approvalFeedback && (
+                <div className="p-3 rounded-xl bg-slate-950 border border-emerald-800/60 text-[11px] text-emerald-200 font-mono">
+                  {approvalFeedback}
+                </div>
+              )}
+
+              {approvalError && (
+                <div className="p-3 rounded-xl bg-slate-950 border border-rose-800/60 text-[11px] text-rose-300 font-mono">
+                  Errore: {approvalError}
+                </div>
+              )}
+
+              {isLoadingApproval && approvalItems.length === 0 ? (
+                <div className="p-8 text-center text-slate-400">
+                  <RefreshCw className="w-8 h-8 mx-auto mb-2 text-slate-500 animate-spin" />
+                  <p className="text-xs">Caricamento coda ML...</p>
+                </div>
+              ) : approvalItems.length === 0 ? (
+                <div className="p-8 text-center text-slate-400">
+                  <CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-emerald-600" />
+                  <p className="text-xs">Nessuna proposta in attesa. La pipeline notturna crea la coda.</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {approvalItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <input
+                            type="checkbox"
+                            checked={approvalSelected.includes(item.id)}
+                            onChange={() => toggleApprovalSelected(item.id)}
+                            className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+                            aria-label={`Seleziona proposta ${item.parameterKey}`}
+                          />
+                          <span className="px-2 py-0.5 rounded bg-purple-950 text-purple-300 font-bold border border-purple-800 text-[10px] font-mono">
+                            {item.parameterKey}
+                          </span>
+                          <span className="text-[11px] text-slate-300 font-mono">
+                            {String(item.currentValue)} &rarr; {String(item.proposedValue)}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-bold">
+                            {item.category}
+                          </span>
+                          {item.gate && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 text-[10px] font-mono">
+                              {item.gate}
+                            </span>
+                          )}
+                          {item.predicate && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-800 text-[10px] font-mono">
+                              {item.predicate}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <Clock className="w-3 h-3" />
+                          <span className="font-mono">
+                            scade {new Date(item.expiresAt).toLocaleString('it-IT')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-slate-300 font-sans">{item.reason}</div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          confidenza {(item.confidence * 100).toFixed(0)}% · origine {item.source}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleApproveOne(item.id)}
+                            disabled={isApprovalBusy}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approva
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectOne(item.id)}
+                            disabled={isApprovalBusy}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Rifiuta
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <h4 className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                  Storico decisioni ({approvalHistory.length})
+                </h4>
+                {approvalHistory.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">Nessuna decisione registrata.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-slate-800">
+                    <table className="w-full text-[11px] font-mono">
+                      <thead className="bg-slate-900 text-slate-400">
+                        <tr>
+                          <th className="text-left px-2 py-1.5">Quando</th>
+                          <th className="text-left px-2 py-1.5">Chi</th>
+                          <th className="text-left px-2 py-1.5">Azione</th>
+                          <th className="text-left px-2 py-1.5">Parametro</th>
+                          <th className="text-left px-2 py-1.5">Da &rarr; A</th>
+                          <th className="text-left px-2 py-1.5">Conf.</th>
+                          <th className="text-left px-2 py-1.5">V</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-slate-300">
+                        {[...approvalHistory].reverse().slice(0, 50).map((entry) => (
+                          <tr key={entry.id} className="border-t border-slate-800/70">
+                            <td className="px-2 py-1.5 whitespace-nowrap">
+                              {new Date(entry.at).toLocaleString('it-IT')}
+                            </td>
+                            <td className="px-2 py-1.5">{entry.actor}</td>
+                            <td className="px-2 py-1.5">{entry.action}</td>
+                            <td className="px-2 py-1.5">{entry.parameterKey}</td>
+                            <td className="px-2 py-1.5 whitespace-nowrap">
+                              {String(entry.fromValue)} &rarr; {String(entry.toValue)}
+                            </td>
+                            <td className="px-2 py-1.5">{(entry.confidence * 100).toFixed(0)}%</td>
+                            <td className="px-2 py-1.5">{entry.version ?? '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             </div>

@@ -41,6 +41,16 @@ import {
   type ParameterCorrectionInput,
   type RejectedCorrection,
 } from './src/utils/paramCorrections';
+import {
+  approveApprovalItem,
+  bulkApproveItems,
+  bulkRejectItems,
+  computeApprovalStats,
+  loadApprovalHistory,
+  pendingApprovalItems,
+  rejectApprovalItem,
+  type CorrectionsApplier,
+} from './src/utils/mlApprovalWorkflow';
 import { VWAP_PROMPT_BLOCK } from './src/config/vwapPrompt';
 import { SETUP_PROMPT_BLOCK } from './src/config/setupPrompt';
 import {
@@ -3210,6 +3220,156 @@ app.post('/api/params/apply-corrections', requireApiAuth, (req: Request, res: Re
     parameters: result.parameters,
     message: `${result.applied.length} correzioni applicate. Parametri ora alla versione V${result.parameters.version}.`,
   });
+});
+
+/**
+ * ADDITIVO (Fase 3.3): percorsi della coda di approvazione, accanto alla memoria
+ * AI dell'utente. Una coda per utente: la decisione umana vale per i suoi parametri.
+ */
+function mlApprovalPathsFor(uid: string): { queuePath: string; historyPath: string } {
+  const directory = path.dirname(aiMemoryFilePathFor(uid));
+  return {
+    queuePath: path.join(directory, `ml_approval_queue.${uid}.json`),
+    historyPath: path.join(directory, `ml_approval_history.${uid}.json`),
+  };
+}
+
+/**
+ * ADDITIVO (Fase 3.3): scrittura dei parametri quando una voce viene approvata.
+ * Riusa `applyParameterCorrections` (atomicità, versione +1, audit).
+ */
+function mlApprovalApplyFor(uid: string): CorrectionsApplier {
+  return (_targetUid, corrections) => {
+    const current = loadSystemParameters(uid);
+    const result = applyParameterCorrections(current, corrections, {
+      appliedBy: 'user',
+      now: new Date(),
+    });
+    if (result.rejected.length > 0) {
+      throw new Error(
+        `Atomicita: nessuna correzione applicata (${result.rejected.map((entry) => entry.reason).join('; ')})`
+      );
+    }
+    saveSystemParameters(uid, result.parameters);
+    invalidateParameterCache(uid);
+    console.info(
+      `[ML Approval] ${result.applied.length} correzioni applicate a ${uid}: V${current.version} -> V${result.parameters.version}`
+    );
+    return { applied: result.applied.length, rejected: 0, version: result.parameters.version };
+  };
+}
+
+/** Id del chiamante autenticato: stessa regola di /api/params/apply-corrections. */
+function mlApprovalUidOf(res: Response): string {
+  return typeof res.locals.authenticatedUid === 'string' ? res.locals.authenticatedUid : 'legacy';
+}
+
+/** Lista di id da corpo JSON: rifiuta tutto ciò che non è un array di stringhe. */
+function mlApprovalIdsOf(body: unknown): string[] | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const raw = (body as Record<string, unknown>).itemIds;
+  if (!Array.isArray(raw)) return null;
+  const ids = raw.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
+  return ids.length === raw.length ? ids : null;
+}
+
+// GET /api/ml/approval-queue: solo le voci in attesa di una decisione umana.
+app.get('/api/ml/approval-queue', requireApiAuth, (_req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const paths = mlApprovalPathsFor(uid);
+  const pending = pendingApprovalItems(paths.queuePath);
+  console.info(`[ML Approval] coda ${uid}: ${pending.length} in attesa`);
+  return res.json(pending);
+});
+
+// GET /api/ml/approval-history: audit trail, più recente per primo.
+app.get('/api/ml/approval-history', requireApiAuth, (_req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const history = loadApprovalHistory(mlApprovalPathsFor(uid).historyPath).sort((a, b) =>
+    b.at.localeCompare(a.at)
+  );
+  return res.json(history);
+});
+
+// GET /api/ml/approval-stats: conteggi della coda (pending, applied, expired...).
+app.get('/api/ml/approval-stats', requireApiAuth, (_req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  return res.json({ success: true, scope: uid, stats: computeApprovalStats(mlApprovalPathsFor(uid)) });
+});
+
+// POST /api/ml/approval-queue/:id/approve: applica la voce ai parametri dell'utente.
+app.post('/api/ml/approval-queue/:id/approve', requireApiAuth, (req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const paths = mlApprovalPathsFor(uid);
+  const itemId = typeof req.params.id === 'string' ? req.params.id : '';
+  if (itemId.length === 0) {
+    return res.status(400).json({ success: false, error: 'Id voce mancante' });
+  }
+  const result = approveApprovalItem(itemId, {
+    ...paths,
+    actor: uid,
+    apply: mlApprovalApplyFor(uid),
+  });
+  if (!result.success) {
+    return res.status(409).json({ success: false, error: result.error ?? 'Approvazione fallita' });
+  }
+  return res.json({ success: true, version: result.version });
+});
+
+// POST /api/ml/approval-queue/:id/reject: nessun parametro cambia.
+app.post('/api/ml/approval-queue/:id/reject', requireApiAuth, (req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const paths = mlApprovalPathsFor(uid);
+  const itemId = typeof req.params.id === 'string' ? req.params.id : '';
+  const body: unknown = req.body;
+  const reason =
+    body && typeof body === 'object' && !Array.isArray(body) && typeof (body as Record<string, unknown>).reason === 'string'
+      ? String((body as Record<string, unknown>).reason).slice(0, 500)
+      : 'Rifiutata senza motivo';
+  if (itemId.length === 0) {
+    return res.status(400).json({ success: false, error: 'Id voce mancante' });
+  }
+  const result = rejectApprovalItem(itemId, { ...paths, actor: uid, reason });
+  if (!result.success) {
+    return res.status(409).json({ success: false, error: result.error ?? 'Rifiuto fallito' });
+  }
+  return res.json({ success: true });
+});
+
+// POST /api/ml/approval-queue/bulk-approve: approvazione multipla, una voce per volta.
+app.post('/api/ml/approval-queue/bulk-approve', requireApiAuth, (req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const paths = mlApprovalPathsFor(uid);
+  const itemIds = mlApprovalIdsOf(req.body);
+  if (itemIds === null) {
+    return res.status(400).json({ success: false, error: 'itemIds deve essere un array di stringhe' });
+  }
+  const result = bulkApproveItems(itemIds, {
+    ...paths,
+    actor: uid,
+    apply: mlApprovalApplyFor(uid),
+  });
+  return res.json({
+    success: result.applied > 0,
+    applied: result.applied,
+    version: result.newVersion,
+    failed: result.failed,
+    errors: result.errors,
+  });
+});
+
+// POST /api/ml/approval-queue/bulk-reject: rifiuto multiplo con un motivo comune.
+app.post('/api/ml/approval-queue/bulk-reject', requireApiAuth, (req: Request, res: Response) => {
+  const uid = mlApprovalUidOf(res);
+  const paths = mlApprovalPathsFor(uid);
+  const itemIds = mlApprovalIdsOf(req.body);
+  if (itemIds === null) {
+    return res.status(400).json({ success: false, error: 'itemIds deve essere un array di stringhe' });
+  }
+  const body = req.body as Record<string, unknown>;
+  const reason = typeof body.reason === 'string' ? body.reason.slice(0, 500) : 'Rifiutata senza motivo';
+  const result = bulkRejectItems(itemIds, { ...paths, actor: uid, reason });
+  return res.json({ success: result.rejected > 0, rejected: result.rejected, failed: result.failed });
 });
 
 // GET /api/ai/memory: Restituisce le regole auree di trading e le direttive apprese dall'AI
