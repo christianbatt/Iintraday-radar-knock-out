@@ -40,6 +40,7 @@ for (const a of process.argv.slice(2)) {
 }
 const PROBE          = ARGS.has('probe');
 const COUNTERFACTUAL = ARGS.has('counterfactual');
+const LIVE = ARGS.has('live');
 const JACKKNIFE      = ARGS.has('jackknife');
 
 // Orizzonte della BARRIERA: numero di secondi oppure 'resolution'
@@ -676,6 +677,30 @@ function runJackknife() {
   log(`report scritto in ${join(ART, 'i3_barrier_jackknife.json')}`);
 }
 
+// ---------------------------------------------------------------- live counterfactual
+
+/**
+ * `--live`: counterfactual sui setup esclusi gia' risolti (Fase 2.1).
+ * Import dinamico per non creare un ciclo statico: `counterfactual_live.ts`
+ * importa `loadBars` da questo file.
+ */
+function runCounterfactualLive(): void {
+  void import('./counterfactual_live')
+    .then((module) =>
+      module.runLiveCounterfactual({
+        dryRun: !ARGS.has('apply'),
+        ...(ARGS.get('state') ? { statePath: ARGS.get('state') } : {}),
+      })
+    )
+    .then((report) => {
+      log(`counterfactual live: ${report.gates.length} gate analizzati, ${report.source.usable} record usabili`);
+    })
+    .catch((error: unknown) => {
+      console.error('[i3_barrier] counterfactual live fallito:', error);
+      process.exitCode = 1;
+    });
+}
+
 // ---------------------------------------------------------------- main
 
 function main() {
@@ -684,6 +709,7 @@ function main() {
       `(mark fisso ${MARK_HORIZON}s) be-trigger=${BE_TRIGGER ?? 'off'} boot=${BOOT} pair-key=${PAIR_KEY}`);
   log('');
 
+  if (LIVE) { runCounterfactualLive(); return; }
   if (PROBE) { probe(); return; }
   if (COUNTERFACTUAL) { runCounterfactual(); return; }
   if (JACKKNIFE) { runJackknife(); return; }

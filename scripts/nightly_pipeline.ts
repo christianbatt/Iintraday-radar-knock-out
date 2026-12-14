@@ -8,6 +8,7 @@
  *   3. apply     — calcola l'autoanalisi degli esclusi e applica le correzioni
  *                  parametriche in modo atomico (versione +1, audit trail)
  *   4. sync      — rilegge lo stato scritto e riporta versioni e conteggi
+ *   5. counterfactual — R degli esclusi risolti per gate (report artifacts)
  *
  * Regole:
  *   - best effort: uno step che fallisce non ferma i successivi;
@@ -25,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveExcludedRecords } from './resolve_excluded';
+import { runLiveCounterfactual } from './counterfactual_live';
 import { loadSharedState, runNightlyLearning } from './nightly_learning';
 import {
   buildCorrectionsFromAnalysis,
@@ -152,13 +154,13 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   };
 
   // 1. RESOLVE
-  await timed('1/4 resolve', async () => {
+  await timed('1/5 resolve', async () => {
     const summary = await resolveExcludedRecords({ statePath, dryRun });
     return `monitoring=${summary.monitoring} risolti=${summary.resolved} senza_dati=${summary.insufficient} attesa_barre=${summary.waitingBars} scritti=${summary.written}`;
   });
 
   // 2. LEARNING
-  await timed('2/4 learning', async () => {
+  await timed('2/5 learning', async () => {
     if (dryRun) {
       const state = await loadSharedState(statePath);
       const completed = (state.journalEntries ?? []).filter((trade) => trade.status !== 'OPEN');
@@ -172,7 +174,7 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   });
 
   // 3. APPLY
-  await timed('3/4 apply', async () => {
+  await timed('3/5 apply', async () => {
     if (!fs.existsSync(statePath)) return 'file di stato assente: nessuna correzione';
     const store = readStore(statePath);
     let changed = false;
@@ -226,7 +228,7 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
   });
 
   // 4. SYNC
-  await timed('4/4 sync', async () => {
+  await timed('4/5 sync', async () => {
     if (!fs.existsSync(statePath)) return 'file di stato assente: nulla da sincronizzare';
     const store = readStore(statePath);
     for (const [userId, userState] of Object.entries(store.users)) {
@@ -247,6 +249,15 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
     return store.users && Object.keys(store.users).length > 0
       ? `${Object.keys(store.users).length} utenti pronti per GET /api/sync/state`
       : 'nessun utente nello stato condiviso';
+  });
+
+  // 5. LIVE COUNTERFACTUAL
+  await timed('5/5 counterfactual', async () => {
+    const report = await runLiveCounterfactual({ statePath, dryRun });
+    return (
+      `gate=${report.gates.length} record=${report.source.usable}` +
+      (dryRun ? ' (dry-run: report non scritto)' : ' report=artifacts/i3_barrier_counterfactual_live.json')
+    );
   });
 
   const failed = steps.filter((step) => !step.ok).length;
