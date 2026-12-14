@@ -404,9 +404,19 @@ export function benjaminiHochberg(pValues: number[]): number[] {
   return adjusted;
 }
 
-export async function runNightlyLearning(dryRun = false): Promise<LearningResult[]> {
+export interface NightlyLearningOptions {
+  /** Stato da leggere; default `shared_radar_state.json` del processo. */
+  statePath?: string;
+  /** Memoria da scrivere; default `ai_specialization_memory.json`. */
+  memoryPath?: string;
+}
+
+export async function runNightlyLearning(
+  dryRun = false,
+  options: NightlyLearningOptions = {}
+): Promise<LearningResult[]> {
   console.log('[Nightly Learning] Avvio...');
-  const state = await loadSharedState();
+  const state = await loadSharedState(options.statePath);
   const completedTrades = (state.journalEntries || []).filter((trade) =>
     trade.status !== 'OPEN' &&
     (trade.outcome === 'WIN' || trade.outcome === 'LOSS' || trade.outcome === 'BREAKEVEN' || trade.outcome === 'EXPIRED')
@@ -458,7 +468,7 @@ export async function runNightlyLearning(dryRun = false): Promise<LearningResult
 
   console.log(`[Nightly Learning] Pattern validati dopo FDR: ${validated.length}/${candidates.length}`);
   if (!dryRun && validated.length > 0) {
-    updateAIMemory(validated, AI_MEMORY_FILE);
+    updateAIMemory(validated, options.memoryPath ?? AI_MEMORY_FILE);
     console.log('[Nightly Learning] Memoria aggiornata con pattern supportati da trade reali');
   } else if (dryRun) {
     console.log('[Nightly Learning] Dry-run: nessuna scrittura eseguita');

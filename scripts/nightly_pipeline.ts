@@ -84,6 +84,8 @@ export interface NightlyPipelineOptions {
   proposalsFilePath?: string;
   approvalQueuePath?: string;
   approvalHistoryPath?: string;
+  /** Memoria scritta dallo step 2; default `ai_specialization_memory.json`. */
+  learningMemoryPath?: string;
 }
 
 export interface PipelineStep {
@@ -146,7 +148,10 @@ export async function runNightlyPipeline(options: NightlyPipelineOptions = {}): 
       );
       return `dry-run: ${completed.length} trade chiusi, ${resolved.length} controfattuali risolti (nessun pattern scritto)`;
     }
-    const validated = await runNightlyLearning(false);
+    const validated = await runNightlyLearning(false, {
+      statePath,
+      ...(options.learningMemoryPath ? { memoryPath: options.learningMemoryPath } : {}),
+    });
     return `pattern validati=${validated.length}`;
   });
 
