@@ -676,6 +676,27 @@ export interface TradeJournalEntry {
   barrierRecommended?: number | null; // B_rec
   selectedLeverage?: number | null; // L_sel
   gateResults?: Record<string, { passed: boolean; label: string; message?: string }>;
+
+  // Campi per i predicati quantitativi del learning (Fase 3.1).
+  // Opzionali: i record scritti prima non li hanno e restano validi.
+  /** Punteggio totale del setup al momento dell'ingresso (0-100). */
+  score?: number;
+  /** Volume relativo al momento dell'ingresso. */
+  rvol?: number;
+  /** Distanza percentuale dal VWAP: (entry - VWAP) / VWAP * 100. */
+  vwapDist?: number;
+  /** ADX al momento dell'ingresso. */
+  adx?: number;
+  /** Direzione Supertrend: 1 = rialzo, -1 = ribasso, 0 = piatto. */
+  supertrendDir?: 1 | -1 | 0;
+  /** Distanza percentuale dalla linea Supertrend. */
+  supertrendDist?: number;
+  /** Tipo di rottura ORB al momento dell'ingresso. */
+  orbBreakout?: 'HIGH' | 'LOW' | 'INSIDE';
+  /** Gap percentuale di apertura. */
+  gapPercent?: number;
+  /** Direzione dei futures al momento dell'ingresso. */
+  futuresDir?: 'LONG' | 'SHORT' | null;
 }
 
 export interface SystemParameters {

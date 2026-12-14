@@ -91,8 +91,8 @@ describe('versioni prompt derivate dall\'hash', () => {
     // che la versione cambi. Aggiornare i valori qui sotto e verificare che la
     // calibrazione debba davvero separare le nuove righe dalle vecchie.
     assert.equal(AI_CATALYST_PROMPT_VERSION, 'ai-catalyst@c231c05b846b');
-    assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@ab3deb929b9b');
-    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@cdd485604198');
+    assert.equal(AI_SPECIALIZE_PROMPT_VERSION, 'ai-specialize@3c785d88de17');
+    assert.equal(AI_DESK_POSTMORTEM_PROMPT_VERSION, 'ai-desk-postmortem@2bf2f0af3044');
     // Il vincolo sull'IC95 V2 fa parte del testo: senza, il desk tornerebbe a
     // leggere solo il p-value.
     assert.ok(

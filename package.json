@@ -75,6 +75,7 @@
     "validate:counterfactual-shared": "tsx scripts/validate_counterfactual_shared.ts",
     "test:cf-shared": "tsx src/utils/__tests__/counterfactual_shared.test.ts",
     "test:gate-mapping": "tsx src/config/__tests__/gateCategoryMapping.test.ts",
+    "test:learning-predicates": "tsx src/utils/__tests__/learning_predicates_extended.test.ts",
     "nightly:pipeline": "tsx scripts/nightly_pipeline.ts --apply",
     "nightly:pipeline:dry": "tsx scripts/nightly_pipeline.ts",
     "nightly:resolve": "tsx scripts/resolve_excluded.ts",

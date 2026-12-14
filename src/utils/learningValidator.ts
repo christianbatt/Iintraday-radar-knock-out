@@ -9,8 +9,10 @@ export const MIN_REAL_TRADE_SAMPLE = 30;
  * ADDITIVO (v9, Parte 2.2): enum CHIUSO dei predicati.
  * Ogni id corrisponde a una condizione semplice su un campo verificato di
  * TradeJournalEntry (src/types/radar.ts:512-575).
- * `score` NON è un campo di TradeJournalEntry: nessun predicato di score è
- * definito qui (dichiarato in Parte 1.3).
+ *
+ * Fase 3.1: aggiunti i predicati quantitativi su score, RVOL, VWAP, ADX,
+ * Supertrend, ORB, gap e futures. I campi sono opzionali su TradeJournalEntry:
+ * se mancano, il predicato vale false (mai eccezione).
  */
 export const LEARNING_PREDICATES = {
   MARKET_EU: 'MARKET_EU',
@@ -27,6 +29,35 @@ export const LEARNING_PREDICATES = {
   ENTRY_SNAPSHOT_0915: 'ENTRY_SNAPSHOT_0915',
   ENTRY_UNFROZEN_LATE: 'ENTRY_UNFROZEN_LATE',
   ENTRY_MANUAL_FREEZE: 'ENTRY_MANUAL_FREEZE',
+  // --- Quantitativi: score ---
+  SCORE_ABOVE_40: 'SCORE_ABOVE_40',
+  SCORE_ABOVE_50: 'SCORE_ABOVE_50',
+  SCORE_ABOVE_60: 'SCORE_ABOVE_60',
+  SCORE_BELOW_50: 'SCORE_BELOW_50',
+  // --- Quantitativi: RVOL ---
+  RVOL_ABOVE_1_0: 'RVOL_ABOVE_1_0',
+  RVOL_ABOVE_1_2: 'RVOL_ABOVE_1_2',
+  RVOL_BELOW_1_2: 'RVOL_BELOW_1_2',
+  // --- Quantitativi: VWAP ---
+  VWAP_ABOVE: 'VWAP_ABOVE',
+  VWAP_BELOW: 'VWAP_BELOW',
+  // --- Quantitativi: ADX ---
+  ADX_ABOVE_25: 'ADX_ABOVE_25',
+  ADX_BELOW_20: 'ADX_BELOW_20',
+  // --- Quantitativi: Supertrend ---
+  ST_UP: 'ST_UP',
+  ST_DOWN: 'ST_DOWN',
+  // --- Quantitativi: rottura ORB ---
+  ORB_BREAKOUT_HIGH: 'ORB_BREAKOUT_HIGH',
+  ORB_BREAKOUT_LOW: 'ORB_BREAKOUT_LOW',
+  ORB_INSIDE: 'ORB_INSIDE',
+  // --- Quantitativi: gap ---
+  GAP_ABOVE_0_5: 'GAP_ABOVE_0_5',
+  GAP_ABOVE_1_0: 'GAP_ABOVE_1_0',
+  GAP_BELOW_0_5: 'GAP_BELOW_0_5',
+  // --- Quantitativi: futures ---
+  FUTURES_ALIGNED: 'FUTURES_ALIGNED',
+  FUTURES_OPPOSED: 'FUTURES_OPPOSED',
 } as const;
 
 export type LearningPredicateId = keyof typeof LEARNING_PREDICATES;
@@ -51,6 +82,11 @@ const PREDICATE_LEVERAGE: Partial<Record<LearningPredicateId, number>> = {
  * Funzione pura: vero solo se il trade soddisfa il predicato chiuso.
  * Campo mancante, valore non finito o predicato sconosciuto => false, mai eccezione.
  */
+/** Numero finito oppure `null`: un campo assente non fa eccezione e non passa. */
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 export function applyPredicate(trade: TradeJournalEntry, predicateId: string): boolean {
   if (!trade || typeof trade !== 'object') return false;
   if (!isLearningPredicateId(predicateId)) return false;
@@ -78,6 +114,81 @@ export function applyPredicate(trade: TradeJournalEntry, predicateId: string): b
         return trade.entryMode === 'UNFROZEN_LATE';
       case 'ENTRY_MANUAL_FREEZE':
         return trade.entryMode === 'MANUAL_FREEZE';
+      // --- Quantitativi (Fase 3.1): campo mancante o non finito => false ---
+      case 'SCORE_ABOVE_40': {
+        const score = finiteOrNull(trade.score);
+        return score !== null && score > 40;
+      }
+      case 'SCORE_ABOVE_50': {
+        const score = finiteOrNull(trade.score);
+        return score !== null && score > 50;
+      }
+      case 'SCORE_ABOVE_60': {
+        const score = finiteOrNull(trade.score);
+        return score !== null && score > 60;
+      }
+      case 'SCORE_BELOW_50': {
+        const score = finiteOrNull(trade.score);
+        return score !== null && score < 50;
+      }
+      case 'RVOL_ABOVE_1_0': {
+        const rvol = finiteOrNull(trade.rvol);
+        return rvol !== null && rvol > 1.0;
+      }
+      case 'RVOL_ABOVE_1_2': {
+        const rvol = finiteOrNull(trade.rvol);
+        return rvol !== null && rvol > 1.2;
+      }
+      case 'RVOL_BELOW_1_2': {
+        const rvol = finiteOrNull(trade.rvol);
+        return rvol !== null && rvol < 1.2;
+      }
+      case 'VWAP_ABOVE': {
+        const vwapDist = finiteOrNull(trade.vwapDist);
+        return vwapDist !== null && vwapDist > 0;
+      }
+      case 'VWAP_BELOW': {
+        const vwapDist = finiteOrNull(trade.vwapDist);
+        return vwapDist !== null && vwapDist < 0;
+      }
+      case 'ADX_ABOVE_25': {
+        const adx = finiteOrNull(trade.adx);
+        return adx !== null && adx > 25;
+      }
+      case 'ADX_BELOW_20': {
+        const adx = finiteOrNull(trade.adx);
+        return adx !== null && adx < 20;
+      }
+      case 'ST_UP':
+        return trade.supertrendDir === 1;
+      case 'ST_DOWN':
+        return trade.supertrendDir === -1;
+      case 'ORB_BREAKOUT_HIGH':
+        return trade.orbBreakout === 'HIGH';
+      case 'ORB_BREAKOUT_LOW':
+        return trade.orbBreakout === 'LOW';
+      case 'ORB_INSIDE':
+        return trade.orbBreakout === 'INSIDE';
+      case 'GAP_ABOVE_0_5': {
+        const gap = finiteOrNull(trade.gapPercent);
+        return gap !== null && gap > 0.5;
+      }
+      case 'GAP_ABOVE_1_0': {
+        const gap = finiteOrNull(trade.gapPercent);
+        return gap !== null && gap > 1.0;
+      }
+      case 'GAP_BELOW_0_5': {
+        const gap = finiteOrNull(trade.gapPercent);
+        return gap !== null && gap < 0.5;
+      }
+      case 'FUTURES_ALIGNED':
+        return trade.futuresDir === 'LONG' || trade.futuresDir === 'SHORT'
+          ? trade.futuresDir === trade.direction
+          : false;
+      case 'FUTURES_OPPOSED':
+        return trade.futuresDir === 'LONG' || trade.futuresDir === 'SHORT'
+          ? trade.futuresDir !== trade.direction
+          : false;
       default:
         return false;
     }

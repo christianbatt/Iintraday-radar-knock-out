@@ -189,6 +189,28 @@ const predicateFixtures: Array<[string, Partial<TradeJournalEntry>, Partial<Trad
   ['ENTRY_SNAPSHOT_0915', { entryMode: 'SNAPSHOT_0915' }, { entryMode: 'MANUAL_FREEZE' }],
   ['ENTRY_UNFROZEN_LATE', { entryMode: 'UNFROZEN_LATE' }, { entryMode: 'SNAPSHOT_0915' }],
   ['ENTRY_MANUAL_FREEZE', { entryMode: 'MANUAL_FREEZE' }, { entryMode: 'UNFROZEN_LATE' }],
+  // Fase 3.1: predicati quantitativi.
+  ['SCORE_ABOVE_40', { score: 55 }, { score: 30 }],
+  ['SCORE_ABOVE_50', { score: 60 }, { score: 45 }],
+  ['SCORE_ABOVE_60', { score: 70 }, { score: 55 }],
+  ['SCORE_BELOW_50', { score: 40 }, { score: 60 }],
+  ['RVOL_ABOVE_1_0', { rvol: 1.5 }, { rvol: 0.8 }],
+  ['RVOL_ABOVE_1_2', { rvol: 1.5 }, { rvol: 1.1 }],
+  ['RVOL_BELOW_1_2', { rvol: 1.0 }, { rvol: 1.5 }],
+  ['VWAP_ABOVE', { vwapDist: 0.3 }, { vwapDist: -0.3 }],
+  ['VWAP_BELOW', { vwapDist: -0.3 }, { vwapDist: 0.3 }],
+  ['ADX_ABOVE_25', { adx: 30 }, { adx: 18 }],
+  ['ADX_BELOW_20', { adx: 15 }, { adx: 30 }],
+  ['ST_UP', { supertrendDir: 1 }, { supertrendDir: -1 }],
+  ['ST_DOWN', { supertrendDir: -1 }, { supertrendDir: 1 }],
+  ['ORB_BREAKOUT_HIGH', { orbBreakout: 'HIGH' }, { orbBreakout: 'LOW' }],
+  ['ORB_BREAKOUT_LOW', { orbBreakout: 'LOW' }, { orbBreakout: 'HIGH' }],
+  ['ORB_INSIDE', { orbBreakout: 'INSIDE' }, { orbBreakout: 'HIGH' }],
+  ['GAP_ABOVE_0_5', { gapPercent: 0.8 }, { gapPercent: 0.2 }],
+  ['GAP_ABOVE_1_0', { gapPercent: 1.5 }, { gapPercent: 0.8 }],
+  ['GAP_BELOW_0_5', { gapPercent: 0.2 }, { gapPercent: 1.5 }],
+  ['FUTURES_ALIGNED', { futuresDir: 'LONG' }, { futuresDir: 'SHORT' }],
+  ['FUTURES_OPPOSED', { futuresDir: 'SHORT' }, { futuresDir: 'LONG' }],
 ];
 
 check(
