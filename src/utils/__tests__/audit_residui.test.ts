@@ -61,7 +61,7 @@ const sec = (iso: string) => Date.parse(iso) / 1000;
   };
   const contrib = calculateVwapScoreContribution(neutralState, 'LONG');
   const weight = TRADING_PARAMS.VWAP_SCORE_WEIGHT;
-  assert.equal(weight, 10, 'V7: il peso VWAP atteso e\' 10');
+  assert.equal(weight, 15, 'V7: il peso VWAP atteso e\' 15 (vwap_score.test.ts)');
   assert.equal(contrib.score, 0, 'V7: NEUTRAL non regala punti');
   assert.equal(contrib.state, 'NEUTRAL');
   assert.ok(contrib.detail.includes(`0/${weight}`), `V7: detail riporta 0/${weight}`);

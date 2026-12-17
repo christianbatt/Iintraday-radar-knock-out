@@ -206,15 +206,9 @@ check('fallback Top EU: un titolo sotto MIN_SCORE_EU resta visibile ma G11 lo bl
       stochRsi: { status: 'OK', reason: null, k: 85, d: 80, lastCross: 'NONE', barsSinceCross: 9 },
       psar: { status: 'OK', reason: null, value: 99.4, direction: 1, barsSinceFlip: 2 },
     },
-    vwapState: {
-      state: 'BELOW',
-      distAtr: -0.8,
-      slopeAtr: -0.1,
-      coverage: 1,
-      volumeRatio: 0.7,
-      flags: [],
-      vwapLevel: 100.4,
-    },
+    // VWAP assente: con VWAP_HARD_GATE attivo uno stato BELOW su LONG verrebbe
+    // scartato a monte dal ranking e non arriverebbe mai al fallback.
+    vwapState: null,
     ema20Daily: null,
   });
   const weakCandidate: ScoredCandidate = {
