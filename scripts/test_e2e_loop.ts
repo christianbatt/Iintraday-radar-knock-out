@@ -27,8 +27,12 @@ import { runNightlyPipeline } from './nightly_pipeline';
 import { approveApprovalItem, computeApprovalStats, pendingApprovalItems } from '../src/utils/mlApprovalWorkflow';
 import { parseLLMDirectives } from '../src/utils/llmProposalParser';
 import { parametersOf, readStore } from '../src/utils/sharedStateStore';
-import { DEFAULT_SYSTEM_PARAMETERS } from '../src/utils/calculator';
-import type { ExcludedSetupRecord, ParameterProposal, SystemParameters, TradeJournalEntry } from '../src/types/radar';
+import {
+  DEFAULT_SYSTEM_PARAMETERS,
+  calculateCandidateScore,
+  isCandidateCompliantWithParameters,
+} from '../src/utils/calculator';
+import type { ExcludedSetupRecord, ParameterProposal, RawQuoteData, SystemParameters, TradeJournalEntry } from '../src/types/radar';
 
 interface PhaseResult {
   phase: string;
@@ -96,6 +100,38 @@ function buildTrades(count: number): TradeJournalEntry[] {
       adx: isWin ? 31 : 17,
     });
   }
+  // Secondo topic: US SHORT pomeridiano (18:30 UTC = 13:30 a New York d'inverno).
+  // 32 trade decisivi con 24 vincite: anche questo pattern passa i gate.
+  const usStart = SEED_START_MS + 11 * 3_600_000;
+  for (let index = 0; index < 32; index += 1) {
+    const isWin = index % 4 !== 0;
+    const entry = 200 + index * 0.5;
+    trades.push({
+      id: `seed-us-trade-${index}`,
+      timestamp: new Date(usStart + index * 60_000).toISOString(),
+      date: TODAY,
+      session: 'US',
+      market: 'US',
+      ticker: `USE${index}`,
+      direction: 'SHORT',
+      strategy: 'ORB',
+      entryPrice: entry,
+      exitPrice: isWin ? entry - 0.8 : entry + 0.4,
+      stopLoss: entry + 0.4,
+      target1: entry - 0.8,
+      pnlEur: isWin ? 80 : -40,
+      rMultiple: isWin ? 2 : -1,
+      outcome: isWin ? 'WIN' : 'LOSS',
+      status: 'CLOSED',
+      notes: 'seed e2e us',
+      isPaper: true,
+      entryMode: 'SNAPSHOT_0915',
+      selectedLeverage: 10,
+      score: isWin ? 63 : 46,
+      rvol: isWin ? 1.7 : 0.8,
+      adx: isWin ? 32 : 15,
+    });
+  }
   return trades;
 }
 
@@ -138,6 +174,93 @@ function buildExcluded(count: number): ExcludedSetupRecord[] {
     });
   }
   return records;
+}
+
+// Tre candidati EU realistici: solo lo score cambia, gap e RVOL restano forti cosi'
+// la conformità dipende dalla soglia di punteggio.
+function buildScreeningQuotes(): RawQuoteData[] {
+  const make = (ticker: string, gapPercent: number, rvol: number): RawQuoteData => ({
+    ticker,
+    name: `Screening ${ticker}`,
+    market: 'EU',
+    currency: 'EUR',
+    prevClose: 99.0,
+    currentPrice: 100.1,
+    preMarketPrice: 100.0,
+    prevHigh: 99.5,
+    prevLow: 98.0,
+    preMarketHigh: 100.0,
+    preMarketLow: 99.5,
+    todayOpen: 100.0,
+    todayHigh: 100.1,
+    todayLow: 99.9,
+    vwap: 100.0,
+    ema20Daily: 98.0,
+    avgVolume20d: 250_000,
+    preMarketVolume: 50_000,
+    atr14: 1.3,
+    adr14: 10.0,
+    liqEur20d: 5_000_000,
+    completedBarsCount: 20,
+    orbHigh: 100.0,
+    orbLow: 99.799599,
+    T: 100.0,
+    E: 100.0,
+    S: 99.6,
+    orbBreakoutTime: new Date(SEED_START_MS).toISOString(),
+    gapPercent,
+    rvol,
+    rvol20m: 1.2,
+    rsi14: 55,
+    rsi5m: 55,
+    orderFlow: null,
+    setupIndicators: {
+      barsUsed: 120,
+      atr: { value: 1.3, status: 'OK', reason: null },
+      supertrend: { status: 'OK', reason: null, direction: 1, barsSinceFlip: 2, value: 99.5 },
+      adx: { status: 'OK', reason: null, value: 28, plusDI: 30, minusDI: 12 },
+      stochRsi: { status: 'OK', reason: null, k: 45, d: 40, lastCross: 'LONG', barsSinceCross: 1 },
+      psar: { status: 'OK', reason: null, value: 99.2, direction: 1, barsSinceFlip: 4 },
+    },
+    vwapState: {
+      state: 'ABOVE',
+      distAtr: 0.5,
+      slopeAtr: 0.1,
+      coverage: 1,
+      volumeRatio: 2.1,
+      flags: [],
+      vwapLevel: 100,
+    },
+    timestamp: new Date(SEED_START_MS).toISOString(),
+    source: 'e2e screening fixture',
+  });
+  const strong = [make('SCR-STRONG.MI', 1.5, 1.8), make('SCR-MID.MI', 0.9, 1.3)];
+  // Candidato di confine: con i valori deboli ma validi dello score vale 49 punti.
+  // Non passa alla soglia EU 50 (baseline V2), passa alla soglia EU 44 (dopo l'approvazione).
+  const edge = make('SCR-EDGE.MI', 0.5, 1.1);
+  const edgeQuote: RawQuoteData = {
+    ...edge,
+    currentPrice: 100.02,
+    todayHigh: 100.02,
+    ema20Daily: null,
+    setupIndicators: edge.setupIndicators
+      ? {
+          ...edge.setupIndicators,
+          adx: { status: 'OK', reason: null, value: 17, plusDI: 18, minusDI: 16 },
+          stochRsi: { status: 'OK', reason: null, k: 85, d: 80, lastCross: 'NONE', barsSinceCross: 9 },
+        }
+      : edge.setupIndicators,
+    vwapState: {
+      state: 'ABOVE',
+      distAtr: 0.05,
+      slopeAtr: 0,
+      coverage: 1,
+      volumeRatio: 1.0,
+      flags: [],
+      vwapLevel: 100,
+    },
+  };
+  return [...strong, edgeQuote];
 }
 
 function seedTestData(dir: string): { statePath: string; baseline: SystemParameters; trades: number; excluded: number } {
@@ -292,18 +415,32 @@ async function main(): Promise<number> {
     return `${target.parameterKey} ${String(target.currentValue)}->${String(target.proposedValue)} V${before.version}->V${after.version}`;
   });
 
-  // ---- 5. SCREENING con i nuovi parametri
+  // ---- 5. SCREENING con i nuovi parametri (punteggio e conformità reali)
   await timed('5/6 screening', () => {
     const parameters = readParameters(ctx.statePath);
-    const threshold = parameters.minScoreEurope;
-    const candidates = [threshold - 10, threshold, threshold + 5];
-    const admitted = candidates.filter((score) => score >= threshold);
-    const refused = candidates.filter((score) => score < threshold);
-    if (admitted.length === 0 || refused.length === 0) {
-      throw new Error(`screening non discrimina: ammessi=${admitted.length} rifiutati=${refused.length}`);
+    const quotes = buildScreeningQuotes();
+    const scored = quotes.map((quote) => ({
+      ticker: quote.ticker,
+      score: calculateCandidateScore(quote, 0, null).total,
+    }));
+    const admittedWith = (params: SystemParameters): string[] =>
+      scored
+        .filter((entry) => {
+          const quote = quotes.find((candidate) => candidate.ticker === entry.ticker);
+          return quote ? isCandidateCompliantWithParameters(quote, entry.score, params, false).compliant : false;
+        })
+        .map((entry) => entry.ticker);
+    const before = admittedWith(ctx.baseline);
+    const after = admittedWith(parameters);
+    const dropped = before.filter((ticker) => !after.includes(ticker));
+    if (dropped.length > 0) {
+      throw new Error(`parametri nuovi piu' restrittivi: ${dropped.join(', ')} non piu' ammessi`);
     }
-    if (admitted.some((score) => score < threshold)) throw new Error('candidato sotto soglia ammesso');
-    return `soglia EU=${threshold}: ammessi=${admitted.join('/')} rifiutati=${refused.join('/')}`;
+    if (after.length <= before.length) {
+      throw new Error(`la soglia ${parameters.minScoreEurope} non cambia gli ammessi: ${after.length}`);
+    }
+    const scoresText = scored.map((entry) => `${entry.ticker}=${entry.score}`).join(' ');
+    return `soglia EU ${ctx.baseline.minScoreEurope}->${parameters.minScoreEurope}: ammessi ${before.length}->${after.length} | ${scoresText}`;
   });
 
   // ---- 6. METRICS
