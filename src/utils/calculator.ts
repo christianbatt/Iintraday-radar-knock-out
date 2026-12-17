@@ -562,6 +562,28 @@ export function createJournalEntryFromSetup(
   const resolvedBarrier = tradeData.barrierRecommended ?? tradeData.barrierStrike ?? null;
   const resolvedLeverage = tradeData.selectedLeverage ?? tradeData.leverage ?? null;
 
+  // Fase 3.1: campi quantitativi per i predicati del learning. Solo se presenti
+  // e finiti nel setup: mai inventati.
+  const finiteField = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  const scoreSnapshot = finiteField(tradeData.score);
+  const rvolSnapshot = finiteField(tradeData.rvol);
+  const vwapDistSnapshot = finiteField(tradeData.vwapDist);
+  const adxSnapshot = finiteField(tradeData.adx);
+  const rawStDir = finiteField(tradeData.supertrendDir);
+  const supertrendDirSnapshot: 1 | -1 | 0 | undefined =
+    rawStDir === 1 || rawStDir === -1 || rawStDir === 0 ? rawStDir : undefined;
+  const supertrendDistSnapshot = finiteField(tradeData.supertrendDist);
+  const orbBreakoutSnapshot: 'HIGH' | 'LOW' | 'INSIDE' | undefined =
+    tradeData.orbBreakout === 'HIGH' || tradeData.orbBreakout === 'LOW' || tradeData.orbBreakout === 'INSIDE'
+      ? tradeData.orbBreakout
+      : undefined;
+  const gapPercentSnapshot = finiteField(tradeData.gapPercent);
+  const futuresDirSnapshot: 'LONG' | 'SHORT' | null | undefined =
+    tradeData.futuresDir === 'LONG' || tradeData.futuresDir === 'SHORT' || tradeData.futuresDir === null
+      ? tradeData.futuresDir
+      : undefined;
+
   return {
     id: tradeData.id || `trade-${now.getTime()}`,
     timestamp: tradeData.timestamp || now.toISOString(),
@@ -608,6 +630,15 @@ export function createJournalEntryFromSetup(
     barrierRecommended: resolvedBarrier,
     selectedLeverage: resolvedLeverage,
     gateResults: tradeData.gateResults,
+    ...(scoreSnapshot !== undefined ? { score: scoreSnapshot } : {}),
+    ...(rvolSnapshot !== undefined ? { rvol: rvolSnapshot } : {}),
+    ...(vwapDistSnapshot !== undefined ? { vwapDist: vwapDistSnapshot } : {}),
+    ...(adxSnapshot !== undefined ? { adx: adxSnapshot } : {}),
+    ...(supertrendDirSnapshot !== undefined ? { supertrendDir: supertrendDirSnapshot } : {}),
+    ...(supertrendDistSnapshot !== undefined ? { supertrendDist: supertrendDistSnapshot } : {}),
+    ...(orbBreakoutSnapshot !== undefined ? { orbBreakout: orbBreakoutSnapshot } : {}),
+    ...(gapPercentSnapshot !== undefined ? { gapPercent: gapPercentSnapshot } : {}),
+    ...(futuresDirSnapshot !== undefined ? { futuresDir: futuresDirSnapshot } : {}),
   };
 }
 

@@ -244,6 +244,37 @@ export const SingleMarketHeroCard: React.FC<SingleMarketHeroCardProps> = ({
       barrierRecommended: setup.barrierRecommended,
       selectedLeverage: setup.selectedLeverage,
       gateResults: setup.gateResults,
+      // Fase 3.1: fotografia dei valori al momento dell'ingresso per il learning.
+      score: candidate?.score?.total,
+      rvol: quote?.rvol,
+      adx: quote?.setupIndicators?.adx?.status === 'OK' ? quote.setupIndicators.adx.value : undefined,
+      supertrendDir:
+        quote?.setupIndicators?.supertrend?.status === 'OK'
+          ? quote.setupIndicators.supertrend.direction
+          : undefined,
+      supertrendDist:
+        quote?.setupIndicators?.supertrend?.status === 'OK' &&
+        typeof quote.setupIndicators.supertrend.value === 'number' &&
+        quote.setupIndicators.supertrend.value > 0 &&
+        typeof setup.triggerLevel === 'number'
+          ? +(((setup.triggerLevel - quote.setupIndicators.supertrend.value) / quote.setupIndicators.supertrend.value) * 100).toFixed(2)
+          : undefined,
+      vwapDist:
+        quote?.vwapState &&
+        typeof quote.vwapState.vwapLevel === 'number' &&
+        quote.vwapState.vwapLevel > 0 &&
+        typeof setup.triggerLevel === 'number'
+          ? +(((setup.triggerLevel - quote.vwapState.vwapLevel) / quote.vwapState.vwapLevel) * 100).toFixed(2)
+          : undefined,
+      orbBreakout:
+        quote && typeof quote.orbHigh === 'number' && typeof quote.orbLow === 'number' && typeof quote.currentPrice === 'number'
+          ? quote.currentPrice >= quote.orbHigh
+            ? 'HIGH'
+            : quote.currentPrice <= quote.orbLow
+            ? 'LOW'
+            : 'INSIDE'
+          : undefined,
+      gapPercent: quote?.gapPercent,
       notes: isNoTrade
         ? `Setup NESSUN_TRADE (${setup.reasonNoTrade || 'Non conforme'}). Registrato a scopo didattico / osservazione.`
         : undefined,
