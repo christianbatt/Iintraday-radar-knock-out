@@ -103,6 +103,9 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [approvalFeedback, setApprovalFeedback] = useState<string | null>(null);
   const [isApprovalBusy, setIsApprovalBusy] = useState<boolean>(false);
+  // Rifiuto in linea: niente finestra del browser, il motivo si scrive nel tab.
+  const [rejectTarget, setRejectTarget] = useState<string[] | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
@@ -149,18 +152,38 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
     }
   };
 
-  const handleRejectOne = async (id: string) => {
-    const reason = window.prompt('Motivo del rifiuto (obbligatorio):', '');
-    if (reason === null) return;
-    if (reason.trim().length === 0) {
+  const startReject = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setRejectTarget(ids);
+    setRejectReason('');
+    setApprovalFeedback(null);
+  };
+
+  const cancelReject = () => {
+    setRejectTarget(null);
+    setRejectReason('');
+  };
+
+  const confirmReject = async () => {
+    if (rejectTarget === null || rejectTarget.length === 0) return;
+    const reason = rejectReason.trim();
+    if (reason.length === 0) {
       setApprovalFeedback('Il rifiuto richiede un motivo.');
       return;
     }
     setIsApprovalBusy(true);
     setApprovalFeedback(null);
     try {
-      const result = await rejectMlProposal(id, reason.trim());
-      setApprovalFeedback(result.success ? 'Proposta rifiutata.' : `Rifiuto non riuscito: ${result.error ?? 'motivo non dichiarato'}`);
+      if (rejectTarget.length === 1) {
+        const result = await rejectMlProposal(rejectTarget[0], reason);
+        setApprovalFeedback(result.success ? 'Proposta rifiutata.' : `Rifiuto non riuscito: ${result.error ?? 'motivo non dichiarato'}`);
+      } else {
+        const result = await bulkRejectMlProposals(rejectTarget, reason);
+        setApprovalFeedback(`Rifiutate ${result.rejected ?? 0} proposte.`);
+        setApprovalSelected([]);
+      }
+      setRejectTarget(null);
+      setRejectReason('');
       await loadApprovalData();
     } catch (error) {
       setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
@@ -187,26 +210,8 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
     }
   };
 
-  const handleBulkReject = async () => {
-    if (approvalSelected.length === 0) return;
-    const reason = window.prompt('Motivo del rifiuto multiplo (obbligatorio):', '');
-    if (reason === null) return;
-    if (reason.trim().length === 0) {
-      setApprovalFeedback('Il rifiuto richiede un motivo.');
-      return;
-    }
-    setIsApprovalBusy(true);
-    setApprovalFeedback(null);
-    try {
-      const result = await bulkRejectMlProposals(approvalSelected, reason.trim());
-      setApprovalFeedback(`Rifiutate ${result.rejected ?? 0} proposte.`);
-      setApprovalSelected([]);
-      await loadApprovalData();
-    } catch (error) {
-      setApprovalFeedback(error instanceof Error ? error.message : 'Errore di connessione');
-    } finally {
-      setIsApprovalBusy(false);
-    }
+  const handleBulkReject = () => {
+    startReject(approvalSelected);
   };
 
   const toggleApprovalSelected = (id: string) => {
@@ -1061,6 +1066,49 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
                 </button>
               </div>
 
+              {rejectTarget !== null && (
+                <div className="p-3 rounded-xl bg-slate-900 border border-rose-800/60 space-y-2">
+                  <label
+                    htmlFor="ml-reject-reason"
+                    className="block text-[11px] font-bold text-rose-200"
+                  >
+                    Motivo del rifiuto ({rejectTarget.length === 1 ? 'obbligatorio' : `${rejectTarget.length} proposte`})
+                  </label>
+                  <input
+                    id="ml-reject-reason"
+                    type="text"
+                    value={rejectReason}
+                    onChange={(event) => setRejectReason(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void confirmReject();
+                      if (event.key === 'Escape') cancelReject();
+                    }}
+                    autoFocus
+                    maxLength={500}
+                    placeholder="Scrivi il motivo del rifiuto"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-600"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void confirmReject()}
+                      disabled={isApprovalBusy || rejectReason.trim().length === 0}
+                      className="px-3 py-1.5 rounded-lg bg-rose-800 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Conferma rifiuto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelReject}
+                      disabled={isApprovalBusy}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {approvalFeedback && (
                 <div className="p-3 rounded-xl bg-slate-950 border border-emerald-800/60 text-[11px] text-emerald-200 font-mono">
                   {approvalFeedback}
@@ -1145,7 +1193,7 @@ export const ExcludedSetupsAnalyzerModal: React.FC<ExcludedSetupsAnalyzerModalPr
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleRejectOne(item.id)}
+                            onClick={() => startReject([item.id])}
                             disabled={isApprovalBusy}
                             className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
