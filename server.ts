@@ -3308,6 +3308,7 @@ app.post('/api/ml/approval-queue/:id/approve', requireApiAuth, (req: Request, re
   const result = approveApprovalItem(itemId, {
     ...paths,
     actor: uid,
+    targetUserId: uid,
     apply: mlApprovalApplyFor(uid),
   });
   if (!result.success) {
@@ -3347,6 +3348,7 @@ app.post('/api/ml/approval-queue/bulk-approve', requireApiAuth, (req: Request, r
   const result = bulkApproveItems(itemIds, {
     ...paths,
     actor: uid,
+    targetUserId: uid,
     apply: mlApprovalApplyFor(uid),
   });
   return res.json({

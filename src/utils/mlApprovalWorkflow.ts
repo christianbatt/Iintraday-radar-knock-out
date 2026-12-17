@@ -114,6 +114,11 @@ export interface ApprovalDecisionOptions extends ApprovalPaths {
   now?: Date;
   dryRun?: boolean;
   statePath?: string;
+  /**
+   * Utente a cui applicare la correzione; default `item.userId` (quello della coda).
+   * Il server lo imposta all'utente autenticato: chi decide scrive sui propri parametri.
+   */
+  targetUserId?: string;
   /** Scrittura dei parametri; default: stato condiviso su disco. */
   apply?: CorrectionsApplier;
 }
@@ -185,7 +190,7 @@ function audit(
   action: ApprovalAction,
   actor: string,
   at: Date,
-  extra: { reason?: string; version?: number } = {}
+  extra: { reason?: string; version?: number; targetUserId?: string } = {}
 ): ApprovalAuditEntry {
   return {
     id: `audit-${randomUUID()}`,
@@ -193,7 +198,7 @@ function audit(
     itemId: item.id,
     action,
     actor,
-    userId: item.userId,
+    userId: extra.targetUserId ?? item.userId,
     parameterKey: item.parameterKey,
     fromValue: item.currentValue,
     toValue: item.proposedValue,
@@ -447,7 +452,8 @@ function applyToParameters(
   };
   const applier = options.apply ?? defaultApply;
   const statePath = options.statePath ?? DEFAULT_STATE_FILE;
-  const outcome = applier(item.userId, [correction], {
+  const targetUserId = options.targetUserId ?? item.userId;
+  const outcome = applier(targetUserId, [correction], {
     now,
     proposalId: item.id,
     statePath,
@@ -476,6 +482,7 @@ export function approveApprovalItem(
   const history = loadApprovalHistory(historyPath);
   history.push(audit(item, 'APPROVED', actor, now));
 
+  const targetUserId = options.targetUserId ?? item.userId;
   let applied: { applied: number; version: number };
   try {
     applied = applyToParameters(item, options, now);
@@ -489,7 +496,7 @@ export function approveApprovalItem(
       error: message,
     };
     queue[index] = failed;
-    history.push(audit(failed, 'FAILED', actor, now, { reason: message }));
+    history.push(audit(failed, 'FAILED', actor, now, { reason: message, targetUserId }));
     if (!dryRun) {
       saveQueue(queue, queuePath);
       saveHistory(history, historyPath, false);
@@ -506,7 +513,7 @@ export function approveApprovalItem(
     appliedVersion: applied.version,
   };
   queue[index] = done;
-  history.push(audit(done, 'APPLIED', actor, now, { version: applied.version }));
+  history.push(audit(done, 'APPLIED', actor, now, { version: applied.version, targetUserId }));
   if (!dryRun) {
     saveQueue(queue, queuePath);
     saveHistory(history, historyPath, false);

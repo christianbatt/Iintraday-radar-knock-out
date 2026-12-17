@@ -166,7 +166,35 @@ try {
   assert.equal(stats.pending + stats.approved + stats.applied + stats.rejected + stats.expired, stats.total);
   assert.ok(stats.historyEntries > 0);
 
-  console.log('Test approvazione ML (10 gruppi): PASS');
+  // ---- 11. targetUserId: la correzione va all'utente indicato, non a quello della voce.
+  const targetDir = path.join(dir, 'target');
+  const targetPaths = {
+    queuePath: path.join(targetDir, 'q.json'),
+    historyPath: path.join(targetDir, 'h.json'),
+    notificationsPath: path.join(targetDir, 'n.jsonl'),
+  };
+  const targetItem = createApprovalQueue(parseLLMDirectives(['imposta minScore a 49'], params), {
+    ...targetPaths,
+    userId: 'system',
+  }).items[0] as ApprovalQueueItem;
+  let targetApplied = '';
+  const targetResult = approveApprovalItem(targetItem.id, {
+    ...targetPaths,
+    actor: 'uid-vero',
+    targetUserId: 'uid-vero',
+    apply: (userId, corrections) => {
+      targetApplied = userId;
+      return { applied: corrections.length, rejected: 0, version: 4 };
+    },
+  });
+  assert.equal(targetResult.success, true);
+  assert.equal(targetApplied, 'uid-vero', 'la correzione va al targetUserId');
+  const targetHistory = loadApprovalHistory(targetPaths.historyPath).filter((entry) => entry.action === 'APPLIED');
+  assert.equal(targetHistory.length, 1);
+  assert.equal(targetHistory[0].userId, 'uid-vero', 'lo storico registra l\'utente che ha ricevuto la correzione');
+  assert.equal(targetHistory[0].actor, 'uid-vero');
+
+  console.log('Test approvazione ML (11 gruppi): PASS');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
