@@ -24,7 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runNightlyPipeline } from './nightly_pipeline';
-import { createApprovalQueue, approveApprovalItem, computeApprovalStats, pendingApprovalItems } from '../src/utils/mlApprovalWorkflow';
+import { approveApprovalItem, computeApprovalStats, pendingApprovalItems } from '../src/utils/mlApprovalWorkflow';
 import { parseLLMDirectives } from '../src/utils/llmProposalParser';
 import { parametersOf, readStore } from '../src/utils/sharedStateStore';
 import { DEFAULT_SYSTEM_PARAMETERS } from '../src/utils/calculator';
@@ -56,6 +56,9 @@ for (const arg of process.argv.slice(2)) {
 const KEEP = ARGS.has('apply');
 const NOW = new Date();
 const TODAY = NOW.toISOString().slice(0, 10);
+// Stessa finestra mattutina (07:30 UTC): a Roma sono le 08:30 d'inverno e le 09:30 d'estate,
+// sempre MORNING. Così tutti i trade finiscono nello stesso topic.
+const SEED_START_MS = Date.UTC(NOW.getUTCFullYear(), NOW.getUTCMonth(), NOW.getUTCDate(), 7, 30, 0);
 // Lo step 5 scrive questo report a percorso fisso: si ripristina alla fine.
 const COUNTERFACTUAL_REPORT = path.join(process.cwd(), 'artifacts', 'i3_barrier_counterfactual_live.json');
 const COUNTERFACTUAL_BACKUP = fs.existsSync(COUNTERFACTUAL_REPORT)
@@ -69,7 +72,7 @@ function buildTrades(count: number): TradeJournalEntry[] {
     const entry = 100 + index * 0.5;
     trades.push({
       id: `seed-trade-${index}`,
-      timestamp: new Date(NOW.getTime() - (count - index) * 3_600_000).toISOString(),
+      timestamp: new Date(SEED_START_MS + index * 60_000).toISOString(),
       date: TODAY,
       session: 'EU',
       market: 'EU',
@@ -108,7 +111,7 @@ function buildExcluded(count: number): ExcludedSetupRecord[] {
       market: 'EU',
       currency: 'EUR',
       sessionDate: TODAY,
-      timestamp: new Date(NOW.getTime() - (count - index) * 1_800_000).toISOString(),
+      timestamp: new Date(SEED_START_MS + (count + index) * 60_000).toISOString(),
       score: profitable ? 48 : 30,
       gapPercent: 0.7,
       rvol: 1.1,
@@ -241,22 +244,18 @@ async function main(): Promise<number> {
     const failed = summary.steps.filter((step) => !step.ok);
     if (summary.steps.length !== 6) throw new Error(`step eseguiti ${summary.steps.length}/6`);
     if (failed.length > 0) throw new Error(`step falliti: ${failed.map((step) => step.step).join(', ')}`);
-    return summary.steps.map((step) => `${step.step} ${step.ms}ms`).join(' | ');
+    const memory: unknown = fs.existsSync(ctx.memoryPath)
+      ? JSON.parse(fs.readFileSync(ctx.memoryPath, 'utf8'))
+      : null;
+    const validated = Array.isArray(memory) ? memory.length : 0;
+    if (validated === 0) throw new Error('learning non ha validato nessun pattern: seed non abbastanza forte');
+    return `pattern=${validated} | ` + summary.steps.map((step) => `${step.step} ${step.ms}ms`).join(' | ');
   });
 
   // ---- 3. QUEUE
   await timed('3/6 queue', () => {
     const pending = pendingApprovalItems(ctx.queuePath);
-    if (pending.length === 0) {
-      // Fallback esplicito: la coda può essere vuota se le proposte sono già identiche.
-      const retry = createApprovalQueue(parseLLMDirectives(['riduci minScore a 48'], ctx.baseline), {
-        queuePath: ctx.queuePath,
-        historyPath: ctx.historyPath,
-        userId: 'system',
-      });
-      if (retry.queued === 0) throw new Error('coda vuota: nessuna proposta accodata');
-      return `fallback: nuove=${retry.queued}`;
-    }
+    if (pending.length === 0) throw new Error('coda vuota: la pipeline non ha accodato proposte');
     return `in_attesa=${pending.length} ` + pending.map((item) => `${item.parameterKey} ${String(item.currentValue)}->${String(item.proposedValue)}`).join(', ');
   });
 
